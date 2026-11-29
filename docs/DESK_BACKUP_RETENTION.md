@@ -21,3 +21,7 @@ Disable future cleanup by omitting the role or selecting no scopes. Previously
 pruned backups cannot be restored by reverting code; export any required older
 backup before pruning. Keep the node's newly retained rollback artifact when
 reverting a deployment; do not prune during rescue.
+
+Ad-hoc `/var/backups/desk-*` backups outside the catalog occupied about 0.76 MiB
+across the cluster in the 2026-11-29 audit. They are retained as the last rollback
+copies for those deployments; they are not deleted automatically.

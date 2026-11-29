@@ -213,3 +213,15 @@
 - name: Verify the targeted segment TTS subscriber without synthesizing audio
   ansible.builtin.include_tasks: tts_verify.yml
   when: xiaozhi_worker_tts_enabled and not ansible_check_mode
+
+- name: Require no dangling Xiaozhi links after deployment
+  ansible.builtin.shell: |
+    for root in /opt/xiaozhi-core /opt/xiaozhi-worker-tts /opt/xiaozhi-worker; do
+      if [ -e "$root" ] || [ -L "$root" ]; then
+        find "$root" -maxdepth 4 -xtype l || exit $?
+      fi
+    done
+  register: xiaozhi_dangling_links
+  changed_when: false
+  failed_when: xiaozhi_dangling_links.rc != 0 or (xiaozhi_dangling_links.stdout | trim | length > 0)
+  when: not ansible_check_mode

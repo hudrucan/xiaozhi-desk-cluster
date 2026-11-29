@@ -195,6 +195,21 @@ updates, not general dependency upgrades. Retain any venv still referenced by a
 release. Inspect installed source and runtime metadata before choosing a revision;
 role defaults do not establish which optional source is running.
 
+### Shared venvs and release cleanup
+
+A release's `venv` can reference another release. Deleting that target caused
+ASR failures even while already-running processes retained imported libraries.
+Core and worker deployments now fail if a dangling symlink is found within depth
+four of `/opt/xiaozhi-core`, `/opt/xiaozhi-worker-tts` or `/opt/xiaozhi-worker`;
+absent roots are skipped. The failed task prints the broken paths. This guard
+detects damage after deployment; it cannot prevent concurrent or later cleanup.
+
+No release pruner is installed. Any future pruner must keep the active/rollback
+releases, the newest N reviewed releases, and the transitive closure of all venv
+targets referenced by retained releases. Resolve and recheck references before
+deletion, reject broken/cyclic/unexpected targets, and coordinate with deployment.
+Age or directory names alone cannot establish that a release is unused.
+
 Restore compatible source/env/bundle generations together. An old source must not
 read newer incompatible runtime fields. Preserve node-local secrets, Cloud
 pointers and root-owned rollback journals. Session state is ephemeral; recovery
