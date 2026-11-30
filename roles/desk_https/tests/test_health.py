@@ -18,7 +18,7 @@ from fixture_env import fixture_env
 from test_https import probe, proxy, render
 from test_transport import PlainBackend
 
-NAMES=['cluster.huynm.dev','ntfy.cluster.huynm.dev','ha.cluster.huynm.dev','herdr.huynm.dev']
+NAMES=['cluster.huynm.dev','ntfy.cluster.huynm.dev','ha.cluster.huynm.dev','herdr.huynm.dev','jira.huynm.dev']
 NODES=['deskb1x','deskb2x','deskb3x']
 
 
@@ -47,6 +47,9 @@ class EndToEndHealth(unittest.TestCase):
             pc=http.server.ThreadingHTTPServer(('127.0.0.1',0),PlainBackend)
             pc_port=pc.server_port
             pc_thread=threading.Thread(target=pc.serve_forever,daemon=True);pc_thread.start()
+            jira=http.server.ThreadingHTTPServer(('127.0.0.1',0),PlainBackend)
+            jira_port=jira.server_port
+            jira_thread=threading.Thread(target=jira.serve_forever,daemon=True);jira_thread.start()
             def start(binary,config):
                 log=(tmp/(config.name+'.log')).open('ab');logs.append(log)
                 args=[binary,'run','--config',str(config)] if binary==os.environ['CADDY_BIN'] else [binary,'-db','-f',str(config)]
@@ -90,6 +93,7 @@ class EndToEndHealth(unittest.TestCase):
                         elif isinstance(value,list):return [localize(v) for v in value]
                         elif isinstance(value,str):
                             if value=='192.168.1.168:7317':return f'127.0.0.1:{pc_port}'
+                            if value=='192.168.1.174:5173':return f'127.0.0.1:{jira_port}'
                             if value.startswith('10.10.10.'):return '127.0.0.1/32' if value.endswith('/32') else '127.0.0.1'
                             if value.startswith('unix//run/haproxy/desk-https-'):
                                 suffix=value.split('desk-https-')[1].removesuffix('.sock');return 'unix/'+str(tmp/(node+'-'+suffix+'.sock'))
@@ -110,20 +114,20 @@ class EndToEndHealth(unittest.TestCase):
                             data+=chunk
                     rows=csv.DictReader(io.StringIO(data.decode().replace('# ', '', 1)))
                     return {(r['pxname'],r['svname']):r['status'] for r in rows if r['svname'] in NODES}
-                await_state(lambda: len(states())==12 and set(states().values())=={'UP'})
+                await_state(lambda: len(states())==15 and set(states().values())=={'UP'})
                 context=ssl.create_default_context(cafile=str(cert))
                 with socket.create_connection(('127.0.0.1',plain_port),timeout=3) as raw:
                     raw.sendall(b'GET /__desk_https_health HTTP/1.1\r\nHost: cluster.huynm.dev\r\nX-Forwarded-For: 10.10.10.11\r\nConnection: close\r\n\r\n')
                     self.assertIn(b' 404 ',raw.makefile('rb').readline())
-                def herdr_request():
+                def pc_request(name=NAMES[3]):
                     with socket.create_connection(('127.0.0.1',public_port),timeout=3) as raw:
-                        with context.wrap_socket(raw,server_hostname=NAMES[3]) as tls:
-                            tls.sendall(f'GET / HTTP/1.1\r\nHost: {NAMES[3]}\r\nConnection: close\r\n\r\n'.encode())
+                        with context.wrap_socket(raw,server_hostname=name) as tls:
+                            tls.sendall(f'GET / HTTP/1.1\r\nHost: {name}\r\nConnection: close\r\n\r\n'.encode())
                             return tls.makefile('rb').readline()
-                def websocket_echo():
+                def websocket_echo(name=NAMES[3]):
                     with socket.create_connection(('127.0.0.1',public_port),timeout=3) as raw:
-                        with context.wrap_socket(raw,server_hostname=NAMES[3]) as tls:
-                            tls.sendall(f'GET /ws HTTP/1.1\r\nHost: {NAMES[3]}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n'.encode())
+                        with context.wrap_socket(raw,server_hostname=name) as tls:
+                            tls.sendall(f'GET /ws HTTP/1.1\r\nHost: {name}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n'.encode())
                             response=tls.makefile('rb');self.assertIn(b' 101 ',response.readline())
                             headers={}
                             while True:
@@ -137,13 +141,13 @@ class EndToEndHealth(unittest.TestCase):
                                 self.assertEqual(response.read(len(body)),body)
                             # Close the upgraded stream; the next call reconnects.
                             tls.sendall(b'\x88\x80abcd')
-                self.assertIn(b' 200 ',herdr_request());websocket_echo();websocket_echo()
+                self.assertIn(b' 200 ',pc_request());websocket_echo();websocket_echo()
                 pc.shutdown();pc.server_close();pc_thread.join(timeout=2)
-                self.assertIn(b' 502 ',herdr_request())
+                self.assertIn(b' 502 ',pc_request())
                 for _ in range(6):
                     time.sleep(.2)
-                    self.assertEqual(len(states()),12);self.assertEqual(set(states().values()),{'UP'})
-                    self.assertEqual(sum(backend!='desk_caddy_herdr' for backend,_ in states()),9)
+                    self.assertEqual(len(states()),15);self.assertEqual(set(states().values()),{'UP'})
+                    self.assertEqual(sum(backend in ['desk_caddy_cluster','desk_caddy_ntfy','desk_caddy_ha'] for backend,_ in states()),9)
                 for name,uri in zip(NAMES[:3],['/api/cluster/panel','/ready','/api/desk_cluster/ready']):
                     with socket.create_connection(('127.0.0.1',public_port),timeout=3) as raw:
                         with context.wrap_socket(raw,server_hostname=name) as tls:
@@ -152,7 +156,18 @@ class EndToEndHealth(unittest.TestCase):
                 # Recovery uses the same endpoint, without reloading either proxy.
                 pc=http.server.ThreadingHTTPServer(('127.0.0.1',pc_port),PlainBackend)
                 pc_thread=threading.Thread(target=pc.serve_forever,daemon=True);pc_thread.start()
-                self.assertIn(b' 200 ',herdr_request());websocket_echo()
+                self.assertIn(b' 200 ',pc_request());websocket_echo()
+                # Jira is a separate plain-HTTP fixture; its outage must not affect Herdr or TLS health.
+                self.assertIn(b' 200 ',pc_request(NAMES[4]));websocket_echo(NAMES[4]);websocket_echo(NAMES[4])
+                jira.shutdown();jira.server_close();jira_thread.join(timeout=2)
+                self.assertIn(b' 502 ',pc_request(NAMES[4]))
+                self.assertIn(b' 200 ',pc_request())
+                for _ in range(6):
+                    time.sleep(.2)
+                    self.assertEqual(len(states()),15);self.assertEqual(set(states().values()),{'UP'})
+                jira=http.server.ThreadingHTTPServer(('127.0.0.1',jira_port),PlainBackend)
+                jira_thread=threading.Thread(target=jira.serve_forever,daemon=True);jira_thread.start()
+                self.assertIn(b' 200 ',pc_request(NAMES[4]));websocket_echo(NAMES[4])
                 upstream.dashboard_available=False
                 for name,uri,status in [(NAMES[0],'/api/cluster/panel',503),(NAMES[0],'/dns/',200),(NAMES[1],'/ready',200),(NAMES[2],'/api/desk_cluster/ready',200)]:
                     with socket.create_connection(('127.0.0.1',public_port),timeout=3) as raw:
@@ -162,7 +177,7 @@ class EndToEndHealth(unittest.TestCase):
                 # More than fall=2 check intervals with Dashboard returning 503.
                 for _ in range(6):
                     time.sleep(.2)
-                    self.assertEqual(len(states()),12);self.assertEqual(set(states().values()),{'UP'})
+                    self.assertEqual(len(states()),15);self.assertEqual(set(states().values()),{'UP'})
                 upstream.dashboard_available=True
                 for name in NAMES:
                     with socket.create_connection(('127.0.0.1',caddy_ports['deskb1x']),timeout=3) as raw:
@@ -171,7 +186,7 @@ class EndToEndHealth(unittest.TestCase):
                             tls.sendall(f'GET /__desk_https_health HTTP/1.1\r\nHost: {name}\r\nX-Forwarded-For: 127.0.0.1\r\nConnection: close\r\n\r\n'.encode())
                             self.assertIn(b' 404 ',tls.makefile('rb').readline())
                 locals_['deskb1x'].terminate();locals_['deskb1x'].wait(timeout=5)
-                await_state(lambda: all(status==('DOWN' if node=='deskb1x' and backend!='desk_caddy_herdr' else 'UP') for (backend,node),status in states().items()))
+                await_state(lambda: all(status==('DOWN' if node=='deskb1x' and backend in ['desk_caddy_cluster','desk_caddy_ntfy','desk_caddy_ha'] else 'UP') for (backend,node),status in states().items()))
                 self.assertIsNone(caddys['deskb1x'].poll(),'Caddy must remain alive while its local HAProxy is down')
                 # TLS itself still succeeds on the failed node: this is the P1
                 # regression, not a Caddy process/network failure.
@@ -186,12 +201,13 @@ class EndToEndHealth(unittest.TestCase):
                             headers=response.read().decode().lower();self.assertNotIn('x-test-node: deskb1x',headers)
                             self.assertRegex(headers,r'x-test-node: deskb[23]x')
                 locals_['deskb1x']=start(os.environ['HAPROXY_BIN'],local_configs['deskb1x'])
-                await_state(lambda: len(states())==12 and set(states().values())=={'UP'})
+                await_state(lambda: len(states())==15 and set(states().values())=={'UP'})
             finally:
                 for p in reversed(processes):
                     if p.poll() is None:p.terminate();p.wait(timeout=5)
                 upstream.shutdown();upstream.server_close();thread.join(timeout=2)
                 pc.shutdown();pc.server_close();pc_thread.join(timeout=2)
+                jira.shutdown();jira.server_close();jira_thread.join(timeout=2)
                 for log in logs:log.close()
 
 

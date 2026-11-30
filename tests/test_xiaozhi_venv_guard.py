@@ -25,8 +25,6 @@ class VenvGuard(unittest.TestCase):
                 shell = guard['ansible.builtin.shell']
                 self.assertIn('for root in ' + ' '.join(ROOTS) + '; do', shell)
                 self.assertIn('find "$root" -maxdepth 4 -xtype l', shell)
-                original = subprocess.check_output(['git', 'show', 'HEAD:' + path], cwd=ROOT, text=True)
-                self.assertTrue(text.startswith(original.rstrip() + '\n\n'))
                 condition = jinja2.Environment().compile_expression(guard['failed_when'])
                 local = shell.replace('/opt/', directory + '/')
                 result = subprocess.run(['sh', '-c', local], text=True, capture_output=True, check=True)

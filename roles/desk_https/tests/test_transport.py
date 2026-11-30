@@ -77,7 +77,7 @@ class Transport(unittest.TestCase):
             plain_thread=threading.Thread(target=plain.serve_forever,daemon=True);plain_thread.start()
             caddy=None
             try:
-                names=['cluster.huynm.dev','ntfy.cluster.huynm.dev','ha.cluster.huynm.dev','herdr.huynm.dev']
+                names=['cluster.huynm.dev','ntfy.cluster.huynm.dev','ha.cluster.huynm.dev','herdr.huynm.dev','jira.huynm.dev']
                 cert,key=tmp/'cert.pem',tmp/'key.pem'
                 openssl=tmp/'openssl.cnf';openssl.write_text('[req]\ndistinguished_name=dn\n[dn]\n[SAN]\nsubjectAltName='+','.join('DNS:'+name for name in names)+'\n')
                 subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-keyout',str(key),'-out',str(cert),'-days','1','-subj','/CN=cluster.huynm.dev','-config',str(openssl),'-extensions','SAN'],check=True,capture_output=True)
@@ -94,7 +94,7 @@ class Transport(unittest.TestCase):
                 def localize(value):
                     if isinstance(value,dict):
                         if value.get('handler')=='reverse_proxy':
-                            if value['upstreams'][0]['dial']=='192.168.1.168:7317':
+                            if value['upstreams'][0]['dial'] in ['192.168.1.168:7317','192.168.1.174:5173']:
                                 self.assertNotIn('proxy_protocol',value.get('transport',{}))
                                 value['upstreams']=[{'dial':f'127.0.0.1:{plain.server_port}'}]
                             else:value['upstreams']=[{'dial':'unix/'+str(sock)}]
@@ -127,30 +127,32 @@ class Transport(unittest.TestCase):
                             self.assertEqual(result['headers']['x-forwarded-proto'],'https')
                             self.assertEqual(result['headers']['x-forwarded-host'],name)
                             self.assertNotIn('forwarded',result['headers']);self.assertNotIn('cf-connecting-ip',result['headers'])
-                    def request(client,path='/',local=False):
+                    def request(client,path='/',local=False,name=None):
+                        name=name or pc_name
                         prefix=SIGNATURE+b'\x20\x00\x00\x00' if local else SIGNATURE+b'\x21\x11\x00\x0c'+socket.inet_aton(client)+socket.inet_aton('127.0.0.1')+struct.pack('!HH',49152,port)
                         with socket.create_connection(('127.0.0.1',port),timeout=3) as raw:
                             raw.sendall(prefix)
-                            with context.wrap_socket(raw,server_hostname=names[3]) as tls:
-                                tls.sendall(f'GET {path} HTTP/1.1\r\nHost: {names[3]}\r\nX-Forwarded-For: 192.168.1.101\r\nX-Forwarded-Proto: http\r\nX-Forwarded-Host: evil.example\r\nForwarded: for=192.168.1.101\r\nCF-Connecting-IP: 192.168.1.101\r\nTrue-Client-IP: 192.168.1.101\r\nX-Real-IP: 192.168.1.101\r\nConnection: close\r\n\r\n'.encode())
+                            with context.wrap_socket(raw,server_hostname=name) as tls:
+                                tls.sendall(f'GET {path} HTTP/1.1\r\nHost: {name}\r\nX-Forwarded-For: 192.168.1.101\r\nX-Forwarded-Proto: http\r\nX-Forwarded-Host: evil.example\r\nForwarded: for=192.168.1.101\r\nCF-Connecting-IP: 192.168.1.101\r\nTrue-Client-IP: 192.168.1.101\r\nX-Real-IP: 192.168.1.101\r\nConnection: close\r\n\r\n'.encode())
                                 response=tls.makefile('rb');status=int(response.readline().split()[1])
                                 while response.readline()!=b'\r\n':pass
                                 return status,response.read()
-                    status,body=request('192.168.1.123');self.assertEqual(status,200)
-                    result=json.loads(body);self.assertEqual(result['requestline'],'GET / HTTP/1.1')
-                    headers=result['headers']
-                    self.assertEqual(headers['x-forwarded-for'],'192.168.1.123')
-                    self.assertEqual(headers['x-forwarded-proto'],'https')
-                    self.assertEqual(headers['x-forwarded-host'],names[3])
-                    for header in ['forwarded','cf-connecting-ip','true-client-ip','x-real-ip']:self.assertNotIn(header,headers)
-                    status,body=request('10.77.0.2');self.assertEqual(status,200)
-                    self.assertEqual(json.loads(body)['headers']['x-forwarded-for'],'10.77.0.2')
-                    for client in ['203.0.113.10','8.8.8.8','10.10.10.11']:
-                        self.assertEqual(request(client)[0],403)
-                    for client in ['192.168.1.123','10.77.0.2','203.0.113.10']:
-                        self.assertEqual(request(client,'/__desk_https_health')[0],404)
-                    for client in ['10.10.10.11','10.10.10.12','10.10.10.13']:
-                        self.assertEqual(request(client,'/__desk_https_health'),(200,b'ok'))
+                    for pc_name in names[3:]:
+                        status,body=request('192.168.1.123');self.assertEqual(status,200)
+                        result=json.loads(body);self.assertEqual(result['requestline'],'GET / HTTP/1.1')
+                        headers=result['headers']
+                        self.assertEqual(headers['x-forwarded-for'],'192.168.1.123')
+                        self.assertEqual(headers['x-forwarded-proto'],'https')
+                        self.assertEqual(headers['x-forwarded-host'],pc_name)
+                        for header in ['forwarded','cf-connecting-ip','true-client-ip','x-real-ip']:self.assertNotIn(header,headers)
+                        status,body=request('10.77.0.2');self.assertEqual(status,200)
+                        self.assertEqual(json.loads(body)['headers']['x-forwarded-for'],'10.77.0.2')
+                        for client in ['203.0.113.10','8.8.8.8','10.10.10.11']:
+                            self.assertEqual(request(client)[0],403)
+                        for client in ['192.168.1.123','10.77.0.2','203.0.113.10']:
+                            self.assertEqual(request(client,'/__desk_https_health')[0],404)
+                        for client in ['10.10.10.11','10.10.10.12','10.10.10.13']:
+                            self.assertEqual(request(client,'/__desk_https_health'),(200,b'ok'))
                     # LOCAL takes its identity from the authenticated peer socket.
                     def localize_health(value):
                         if isinstance(value,dict):
@@ -166,7 +168,7 @@ class Transport(unittest.TestCase):
                     for _ in range(100):
                         if caddy.poll() is not None:self.fail((tmp/'log').read_text())
                         try:
-                            if request('127.0.0.1','/__desk_https_health',local=True)[0]==200:break
+                            if all(request('127.0.0.1','/__desk_https_health',local=True,name=pc_name)[0]==200 for pc_name in names[3:]):break
                         except OSError:pass
                         time.sleep(.05)
                     else:self.fail('LOCAL health did not become ready')

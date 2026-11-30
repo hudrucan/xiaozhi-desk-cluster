@@ -41,7 +41,7 @@ The existing management VIP `192.168.1.186:443` runs HAProxy TCP passthrough to
 three native ARM64 Caddy instances on `10.10.10.11–13:8443`. Each of the four
 SNI names has its own three-member backend with trusted-certificate, hostname
 and SNI health checks. The three legacy hostnames require HTTP 200 through Caddy and their
-local Unix sockets; herdr uses Caddy-only synthetic health. Cluster ingress health ends at the HAProxy frontend and is
+local Unix sockets; herdr and Jira use Caddy-only synthetic health. Cluster ingress health ends at the HAProxy frontend and is
 independent of Dashboard state; NTFY and HA also require their existing application
 readiness. A live TLS listener
 alone cannot keep a node UP. Data and health checks send PROXY v2; `check-ssl` applies
@@ -110,7 +110,7 @@ sources; otherwise review only those sources on TCP 7317 separately.
 
 The reserved health path returns 200 locally only for trusted mesh identities,
 including PROXY LOCAL; client identities receive 404. It does not call the PC.
-PC failure can return 502 for herdr while all twelve TLS health members stay UP.
+PC failure can return 502 for herdr while all fifteen TLS health members stay UP.
 The role's verification gate deliberately requires only the nine legacy members;
 Keepalived readiness does not depend on herdr or PC uptime. HTTP upgrade supports
 WebSocket transport; real Ovis origin/cookie/authenticated WSS and reconnect,
@@ -190,6 +190,45 @@ renewal must retain the previous certificate; do not delete storage or force
 production renewals to test it. Real CA issuance/renewal and token scope remain
 live acceptance checks after approval.
 
+## Jira on the LAN PC
+
+`https://jira.huynm.dev` follows VIP `192.168.1.186:443` through its own SNI
+backend and Caddy site to ordinary HTTP `192.168.1.174:5173`. Like Herdr, it
+admits LAN `192.168.1.0/24` and WireGuard `10.77.0.0/24` clients, removes
+`Forwarded`, `CF-Connecting-IP`, `True-Client-IP` and `X-Real-IP`, and sends no
+upstream PROXY preamble. Its HTTP transport has only `dial_timeout 5s`;
+WebSocket upgrades, including Vite HMR, use Caddy's normal proxy support.
+Keep application authentication. Allow Host `jira.huynm.dev` in the app
+(Vite: `server.allowedHosts: ['jira.huynm.dev']`) and reserve DHCP address
+`192.168.1.174`. Verify authenticated application behavior and HMR over HTTPS
+before changing DNS; the offline echo fixture does not validate the actual app.
+
+The mesh-only `/__desk_https_health` response is independent of the PC; ordinary
+LAN/WG clients receive 404 there, and outside application clients receive 403.
+There are five SNI backends and fifteen checked TLS members. The verification
+gate still requires exactly the nine legacy members; neither PC controls VIP
+readiness. A stopped Jira app can return 502 while its three TLS members stay UP.
+
+The shared `certificate` snippet requests exact-host certificates through
+production ACME DNS-01 using the Cloudflare provider and
+`CLOUDFLARE_API_TOKEN`; this is not a wildcard certificate. Adding the Caddy
+site adds Jira to automatic issuance on each node. Deployment needs the existing
+ACME email/package inputs and valid token provisioning; issuance can publish
+DNS TXT challenges and exposes the hostname in certificate transparency.
+Preserve each node's `/var/lib/desk-caddy` and wait for a trusted Jira chain/SNI
+before continuing. A successful restart alone does not establish certificate
+readiness. DNS-01 needs no AdGuard rewrite or public A/AAAA record.
+
+After approved serial Caddy then ingress rollout and pre-DNS HTTPS/application
+checks, add the manually owned AdGuard UI rewrite
+`jira.huynm.dev → 192.168.1.186` **last**. Check for an existing record or ownership
+collision first. The DNS helper and journal retain only the three legacy names.
+To undo the manual DNS exposure, remove only this Jira rewrite; do not run the
+whole-role rollback or `--remove-https`. Removing deployed Jira configuration is
+a separate reviewed change. Stock HTTPS preflight requires all three inventory
+hosts and its mutation play uses sorted order (b1, b2, b3); a reverse canary
+(b3, b2, b1) needs a reviewed stepping plan or order override/wrapper before execution.
+
 ## Ordered deployment after approval
 
 Use one reviewed public vars file for the ACME email/package paths and phase
@@ -245,8 +284,8 @@ blanket response-body rewrites or treat every server-side HTTP URL as mixed cont
 
 Acceptance after approval includes:
 
-- Trusted chain, SAN/SNI and expiry for all nine node/name combinations, including
-  v2 address/LOCAL health header forms; all nine HAProxy servers UP.
+- Trusted chain, SAN/SNI and expiry for all fifteen node/name combinations, including
+  v2 address/LOCAL health header forms; all fifteen HAProxy servers UP (the automatic gate checks nine legacy members).
 - Every inventory path above, static assets, navigation, account/admin mutation,
   DNS policy readback, NetAlertX settings/scan, and node-operation prepare with no
   actual reboot. Reject foreign Origin, wrong Host and missing confirmation.
@@ -303,8 +342,8 @@ certificates, never production or public DNS. The Caddy adapter is exercised wit
 a synthetic token. The health fixture uses three real Caddys and local HAProxy
 processes; Dashboard 503 must leave cluster ingress UP while other UI paths work.
 Stopping one local proxy must withdraw its three legacy members while TLS
-still works and herdr remains UP; restarting restores the legacy members. The
-separate loopback PC fixture tests plain HTTP, failure isolation/recovery and
+still works and herdr/Jira remain UP; restarting restores the legacy members. The
+separate loopback PC fixtures test plain HTTP, failure isolation/recovery and
 WebSocket upgrade/echo/reconnect; transport fixtures verify source/header gates. The rollback
 fixture executes the play logic with command actions replaced, testing loss of
 deskb2x and deskb1x without performing system/DNS writes. Existing monitoring, NTFY ingress, dashboard, UI, node-control,
@@ -321,4 +360,4 @@ Each SNI backend uses verified TLS/HTTP checks every 5 seconds, with 2-second
 transition checks and 5-second down checks; fall/rise remain 2/2. Certificate,
 PROXY v2 and local HTTP readiness checks remain required. Initial fault detection
 can take 3 seconds longer than the former 2-second cadence; PC availability is
-still excluded from the synthetic herdr health response.
+still excluded from the synthetic herdr/Jira health responses.

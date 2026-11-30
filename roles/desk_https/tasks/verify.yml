@@ -4,7 +4,7 @@
     argv: [/usr/bin/python3, '-c', "{{ lookup('file', role_path + '/files/probe.py') }}", verify, --node, '{{ inventory_hostname }}']
   changed_when: false
 
-- name: Require all nine TLS backends UP on this HAProxy instance
+- name: Require all nine legacy TLS members UP on this HAProxy instance
   ansible.builtin.command:
     argv:
       - /usr/bin/python3

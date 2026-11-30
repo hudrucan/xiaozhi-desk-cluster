@@ -13,7 +13,7 @@ class Cadence(unittest.TestCase):
  def test_all_three_composed_nodes_keep_critical_checks_and_verified_tls(self):
   for node in ['deskb1x','deskb2x','deskb3x']:
    current,fragment,_=render(node);text=proxy.https_candidate(current,fragment)
-   for suffix in ['cluster','ntfy','ha','herdr']:
+   for suffix in ['cluster','ntfy','ha','herdr','jira']:
     lines=self.servers(text,'desk_caddy_'+suffix);self.check(lines,3,'inter 5s fastinter 2s downinter 5s fall 2 rise 2')
     for line in lines:
      self.assertIn('send-proxy-v2 check-send-proxy check-ssl check-sni ',line);self.assertIn('verify required verifyhost ',line)
