@@ -1,0 +1,74 @@
+---
+- name: Create private aquarium directories
+  ansible.builtin.file:
+    path: '{{ item }}'
+    state: directory
+    owner: root
+    group: root
+    mode: '0700'
+  loop: [/etc/desk-aquarium, /usr/local/libexec/desk-aquarium, /var/lib/desk-aquarium, /opt/desk-aquarium-wheels]
+- name: Copy reviewed binary wheels without network downloads
+  ansible.builtin.copy:
+    src: '{{ desk_aquarium_wheelhouse }}/'
+    dest: /opt/desk-aquarium-wheels/
+    owner: root
+    group: root
+    mode: '0600'
+- name: Copy complete real hash lock
+  ansible.builtin.copy:
+    src: '{{ desk_aquarium_requirements_lock }}'
+    dest: /etc/desk-aquarium/requirements.lock
+    owner: root
+    group: root
+    mode: '0600'
+- name: Create a private Python 3.11 venv using preinstalled distro support
+  ansible.builtin.command:
+    argv: [/usr/bin/python3.11, -m, venv, /opt/desk-aquarium]
+    creates: /opt/desk-aquarium/bin/python
+- name: Install only hash-verified binary wheelhouse dependencies
+  ansible.builtin.command:
+    argv: [/opt/desk-aquarium/bin/python, -m, pip, install, --no-index, '--only-binary=:all:', --require-hashes, --find-links=/opt/desk-aquarium-wheels, -r, /etc/desk-aquarium/requirements.lock]
+  register: aquarium_packages
+  changed_when: "'Successfully installed' in aquarium_packages.stdout"
+- name: Install aquarium sources and unchanged HA lease protocol helpers
+  ansible.builtin.copy:
+    src: '{{ item }}'
+    dest: '/usr/local/libexec/desk-aquarium/{{ item | basename }}'
+    owner: root
+    group: root
+    mode: '0600'
+    backup: true
+  loop: "{{ query('fileglob', role_path + '/files/*.py') + [desk_repo_root + '/roles/desk_homeassistant/files/lease.py', desk_repo_root + '/roles/desk_homeassistant/files/protocol.py', desk_repo_root + '/roles/desk_homeassistant/files/config_journal.py'] }}"
+- name: Render private aquarium config
+  ansible.builtin.template:
+    src: config.json.j2
+    dest: /etc/desk-aquarium/config.json
+    owner: root
+    group: root
+    mode: '0600'
+    backup: true
+  no_log: true
+- name: Install only stable-ID aquarium device secrets
+  ansible.builtin.copy:
+    content: '{{ vault_desk_aquarium_device_secrets | to_nice_json }}'
+    dest: /etc/desk-aquarium/device-secrets.json
+    owner: root
+    group: root
+    mode: '0600'
+  no_log: true
+- name: Install aquarium broker users for the separate ACL phase
+  ansible.builtin.copy:
+    content: '{{ vault_desk_aquarium_nats_users | to_nice_json }}'
+    dest: /etc/desk-aquarium/nats-users.json
+    owner: root
+    group: root
+    mode: '0600'
+  no_log: true
+- name: Install inactive aquarium systemd unit
+  ansible.builtin.template:
+    src: desk-aquarium.service.j2
+    dest: /etc/systemd/system/desk-aquarium.service
+    owner: root
+    group: root
+    mode: '0644'
+    backup: true

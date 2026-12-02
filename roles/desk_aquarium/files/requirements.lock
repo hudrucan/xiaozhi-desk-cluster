@@ -1,0 +1,5 @@
+# ARM64 CPython 3.11 binary wheelhouse lock (built 2026-12-02 via pip download --only-binary=:all:).
+cffi==2.1.1 --hash=sha256:3311ed60d36f83378794e1009ac6258bafbf81f7888b4caa7b35a521e3f95813
+cryptography==51.0.0 --hash=sha256:8f5676bf6cbd9ada7a24bd0e799acd64e806d8555fad50cae351b29ef52a2a43
+nats-py==2.13.1 --hash=sha256:838590cd4d3fae141fb3332c16c9861e0831b053a29cd844d51d1104dfc5b4d9
+pycparser==3.12 --hash=sha256:a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e

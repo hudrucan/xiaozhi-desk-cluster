@@ -1,0 +1,10 @@
+---
+# Run prepare on all three, then acl on all three, then start, then verify.
+# No site.yml import: opt-in only; no unrelated role or handler.
+- name: Prepare aquarium read-only replicas and broker ACLs in explicit phases
+  hosts: deskboxes
+  become: true
+  gather_facts: false
+  serial: 1
+  any_errors_fatal: true
+  roles: [desk_aquarium]
