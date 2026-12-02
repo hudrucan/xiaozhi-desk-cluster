@@ -1,7 +1,0 @@
-{{ {'schema': 1, 'node': inventory_hostname, 'members': desk_aquarium_members,
-    'eligible_nodes': desk_aquarium_eligible_nodes, 'devices': desk_aquarium_devices,
-    'write_enabled': desk_aquarium_write_enabled, 'poll_seconds': 5,
-    'bind': desk_aquarium_members[inventory_hostname], 'port': 20227,
-    'servers': desk_aquarium_members.values() | map('regex_replace', '^(.*)$', 'nats://\\1:4222') | list,
-    'key': vault_desk_aquarium_rpc_key,
-    'nats': vault_desk_aquarium_nats_users[inventory_hostname]} | to_nice_json }}

@@ -1,0 +1,28 @@
+---
+# Stage only. The existing agent hook activates this on a stopped Core generation.
+- name: Stage the optional smart devices stopped-Core installer
+  ansible.builtin.copy:
+    src: smart_devices_config.py
+    dest: /usr/local/libexec/desk-homeassistant/smart_devices_config.py
+    mode: '0600'
+- name: Create the isolated smart devices component source directory
+  ansible.builtin.file:
+    path: /usr/local/libexec/desk-homeassistant/desk_smart_devices
+    state: directory
+    mode: '0700'
+- name: Stage the read-only smart devices component allowlist
+  ansible.builtin.copy:
+    src: '{{ desk_repo_root }}/roles/desk_smart_devices/files/desk_smart_devices/{{ item }}'
+    dest: '/usr/local/libexec/desk-homeassistant/desk_smart_devices/{{ item }}'
+    mode: '0600'
+    directory_mode: '0700'
+  loop: [__init__.py, manifest.json, model.py, switch.py, config_flow.py, sensor.py, light.py]
+- name: Derive public Core discovery from the existing worker inventory
+  ansible.builtin.command:
+    argv: [python3, /usr/local/libexec/desk-homeassistant/smart_devices_config.py,
+           --prepare, /etc/desk-smart-devices/config.json,
+           --destination, /etc/desk-homeassistant/smart-devices.json]
+  register: homeassistant_smart_devices_catalog
+  changed_when: (homeassistant_smart_devices_catalog.stdout | from_json).changed | bool
+  no_log: true
+  when: not ansible_check_mode

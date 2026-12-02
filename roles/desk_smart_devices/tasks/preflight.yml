@@ -1,0 +1,47 @@
+---
+- name: Require explicit full-cluster read-only smart devices scope
+  ansible.builtin.assert:
+    that:
+      - ansible_play_hosts_all | sort == ['deskb1x','deskb2x','deskb3x']
+      - desk_smart_devices_devices | map(attribute='area') | difference(['aquarium','workshop']) | length == 0
+      - desk_smart_devices_phase in ['prepare','acl','start','verify']
+      - desk_smart_devices_write_enabled is sameas false
+      - desk_smart_devices_rebalance_enabled is boolean
+      - desk_smart_devices_rebalance_hold_seconds is number and desk_smart_devices_rebalance_hold_seconds is not boolean
+      - desk_smart_devices_rebalance_hold_seconds >= 1
+      - desk_smart_devices_rebalance_cooldown_seconds is number and desk_smart_devices_rebalance_cooldown_seconds is not boolean
+      - desk_smart_devices_rebalance_cooldown_seconds >= 60
+      - desk_smart_devices_eligible_nodes | length > 0
+      - desk_smart_devices_eligible_nodes | difference(desk_smart_devices_members.keys() | list) | length == 0
+      - desk_smart_devices_members == {'deskb1x':'10.10.10.11','deskb2x':'10.10.10.12','deskb3x':'10.10.10.13'}
+      - vault_desk_smart_devices_rpc_key is defined
+      - vault_desk_smart_devices_device_secrets is defined
+      - vault_desk_smart_devices_nats_users is defined
+- name: Check required secret schema without printing values
+  ansible.builtin.assert:
+    that:
+      - vault_desk_smart_devices_rpc_key | length >= 32
+      - vault_desk_smart_devices_nats_users.keys() | sort == desk_smart_devices_members.keys() | sort
+      - desk_smart_devices_devices | map(attribute='id') | unique | length == desk_smart_devices_devices | length
+      - desk_smart_devices_devices | rejectattr('driver','equalto','magic_home') | map(attribute='id') | difference(vault_desk_smart_devices_device_secrets.keys() | list) | length == 0
+  no_log: true
+- name: Require an existing builder wheelhouse and complete real hash lock before node tasks
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - -c
+      - |
+        import pathlib,re,sys
+        wheels=pathlib.Path(sys.argv[1]);lock=pathlib.Path(sys.argv[2])
+        assert sys.argv[1] and wheels.is_dir(), 'Set desk_smart_devices_wheelhouse to a reviewed ARM64 wheelhouse'
+        text='\n'.join(x for x in lock.read_text().splitlines() if not x.lstrip().startswith('#'))
+        for package in ('cryptography','nats-py'):
+            assert re.search(r'(?m)^'+package+r'==[^\s]+',text), 'requirements.lock placeholder: provide real pinned packages'
+        assert re.search(r'--hash=sha256:[a-f0-9]{64}',text), 'Provide real wheel hashes'
+        assert list(wheels.glob('*.whl')), 'Wheelhouse has no binary wheels'
+      - '{{ desk_smart_devices_wheelhouse }}'
+      - '{{ desk_smart_devices_requirements_lock }}'
+  delegate_to: localhost
+  become: false
+  changed_when: false
+  check_mode: false

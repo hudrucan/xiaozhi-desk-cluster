@@ -60,6 +60,10 @@ def configure(root):
    if destination.is_symlink():raise ValueError('Invalid observation target')
    shutil.copyfile(source_path,destination);destination.chmod(0o600)
  configure_ntfy(root)
+ smart_devices=pathlib.Path('/usr/local/libexec/desk-homeassistant/smart_devices_config.py')
+ if smart_devices.is_file():
+  from smart_devices_config import configure as configure_smart_devices
+  configure_smart_devices(root)
  # Retire only the duplicate media platform installed by the previous owned UI.
  (target/'media_source.py').unlink(missing_ok=True)
  camera=pathlib.Path('/usr/local/libexec/desk-homeassistant/camera_config.py')

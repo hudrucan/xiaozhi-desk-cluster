@@ -1,0 +1,121 @@
+{
+  "schema": 1,
+  "poll_seconds": 5,
+  "devices": [
+    {
+      "id": "aquarium_uv",
+      "name": "Aquarium UV",
+      "driver": "miio",
+      "model": "cuco.plug.cp1",
+      "ip": "192.168.1.9",
+      "did": 460526654,
+      "secret_ref": "aquarium_uv",
+      "area": "aquarium"
+    },
+    {
+      "id": "biotope_leds",
+      "name": "Biotope LEDs",
+      "driver": "miio",
+      "model": "cuco.plug.cp1",
+      "ip": "192.168.1.4",
+      "did": 482619622,
+      "secret_ref": "biotope_leds",
+      "area": "aquarium"
+    },
+    {
+      "id": "dosing",
+      "name": "Dosing",
+      "area": "aquarium",
+      "driver": "ewelink",
+      "model": "CK-BL602-4SW-HS",
+      "ip": "192.168.1.5",
+      "deviceid": "10025890d7",
+      "secret_ref": "dosing",
+      "capabilities": {
+        "channel_1": {
+          "platform": "switch",
+          "kind": "boolean"
+        },
+        "channel_2": {
+          "platform": "switch",
+          "kind": "boolean"
+        },
+        "channel_3": {
+          "platform": "switch",
+          "kind": "boolean"
+        },
+        "channel_4": {
+          "platform": "switch",
+          "kind": "boolean"
+        }
+      },
+      "labels": {
+        "channel_1": "Macros",
+        "channel_2": "Water change",
+        "channel_3": "Micros",
+        "channel_4": "FE"
+      }
+    },
+    {
+      "id": "co2_reactor",
+      "name": "CO2 reactor",
+      "area": "aquarium",
+      "driver": "tuya",
+      "model": "co2_reactor",
+      "protocol": "3.3",
+      "ip": "192.168.1.6",
+      "secret_ref": "co2_reactor",
+      "capabilities": {
+        "power": {
+          "platform": "switch",
+          "kind": "boolean"
+        }
+      }
+    },
+    {
+      "id": "printer_3d",
+      "name": "3D printer",
+      "area": "workshop",
+      "driver": "tuya",
+      "model": "printer_3d",
+      "protocol": "3.5",
+      "ip": "192.168.1.2",
+      "secret_ref": "printer_3d",
+      "capabilities": {
+        "power": {
+          "platform": "switch",
+          "kind": "boolean"
+        },
+        "power_w": {
+          "platform": "sensor",
+          "kind": "number",
+          "unit": "W"
+        },
+        "voltage_v": {
+          "platform": "sensor",
+          "kind": "number",
+          "unit": "V"
+        },
+        "current_a": {
+          "platform": "sensor",
+          "kind": "number",
+          "unit": "A"
+        }
+      }
+    },
+    {
+      "id": "bar_light",
+      "name": "Bar light",
+      "area": "aquarium",
+      "driver": "magic_home",
+      "model": "AK001-ZJ21413",
+      "ip": "192.168.1.8",
+      "capabilities": {
+        "power": {
+          "platform": "light",
+          "kind": "light"
+        }
+      }
+    }
+  ]
+}

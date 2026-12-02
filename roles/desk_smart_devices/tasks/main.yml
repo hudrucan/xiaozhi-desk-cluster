@@ -1,0 +1,31 @@
+---
+- name: Run smart devices preflight before any node changes
+  ansible.builtin.import_tasks: preflight.yml
+- name: Prepare isolated read-only service
+  ansible.builtin.include_tasks: prepare.yml
+  when: desk_smart_devices_phase == 'prepare'
+- name: Apply only the owned smart devices broker users
+  ansible.builtin.command:
+    argv: [python3, /usr/local/libexec/desk-smart-devices/install_nats.py]
+  register: smart_devices_acl
+  changed_when: smart_devices_acl.stdout == 'changed'
+  no_log: true
+  when: desk_smart_devices_phase == 'acl' and not ansible_check_mode
+- name: Start or refresh only this smart devices service
+  ansible.builtin.systemd_service:
+    name: desk-smart-devices
+    enabled: true
+    daemon_reload: true
+    state: restarted
+  when: desk_smart_devices_phase == 'start'
+- name: Verify metadata-only HTTP after activation
+  ansible.builtin.uri:
+    url: 'http://{{ desk_smart_devices_members[inventory_hostname] }}:20227/status'
+    use_proxy: false
+    timeout: 3
+  register: smart_devices_status
+  until: smart_devices_status.status == 200 and smart_devices_status.json.write_enabled is sameas false
+  retries: 15
+  delay: 2
+  changed_when: false
+  when: desk_smart_devices_phase in ['start','verify'] and not ansible_check_mode

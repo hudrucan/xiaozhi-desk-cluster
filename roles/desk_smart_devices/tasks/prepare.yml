@@ -1,0 +1,74 @@
+---
+- name: Create private smart devices directories
+  ansible.builtin.file:
+    path: '{{ item }}'
+    state: directory
+    owner: root
+    group: root
+    mode: '0700'
+  loop: [/etc/desk-smart-devices, /usr/local/libexec/desk-smart-devices, /var/lib/desk-smart-devices, /opt/desk-smart-devices-wheels]
+- name: Copy reviewed binary wheels without network downloads
+  ansible.builtin.copy:
+    src: '{{ desk_smart_devices_wheelhouse }}/'
+    dest: /opt/desk-smart-devices-wheels/
+    owner: root
+    group: root
+    mode: '0600'
+- name: Copy complete real hash lock
+  ansible.builtin.copy:
+    src: '{{ desk_smart_devices_requirements_lock }}'
+    dest: /etc/desk-smart-devices/requirements.lock
+    owner: root
+    group: root
+    mode: '0600'
+- name: Create a private Python 3.11 venv using preinstalled distro support
+  ansible.builtin.command:
+    argv: [/usr/bin/python3.11, -m, venv, /opt/desk-smart-devices]
+    creates: /opt/desk-smart-devices/bin/python
+- name: Install only hash-verified binary wheelhouse dependencies
+  ansible.builtin.command:
+    argv: [/opt/desk-smart-devices/bin/python, -m, pip, install, --no-index, '--only-binary=:all:', --require-hashes, --find-links=/opt/desk-smart-devices-wheels, -r, /etc/desk-smart-devices/requirements.lock]
+  register: smart_devices_packages
+  changed_when: "'Successfully installed' in smart_devices_packages.stdout"
+- name: Install smart devices sources and unchanged HA lease protocol helpers
+  ansible.builtin.copy:
+    src: '{{ item }}'
+    dest: '/usr/local/libexec/desk-smart-devices/{{ item | basename }}'
+    owner: root
+    group: root
+    mode: '0600'
+    backup: true
+  loop: "{{ query('fileglob', role_path + '/files/*.py') + [desk_repo_root + '/roles/desk_homeassistant/files/lease.py', desk_repo_root + '/roles/desk_homeassistant/files/protocol.py', desk_repo_root + '/roles/desk_homeassistant/files/config_journal.py'] }}"
+- name: Render private smart devices config
+  ansible.builtin.template:
+    src: config.json.j2
+    dest: /etc/desk-smart-devices/config.json
+    owner: root
+    group: root
+    mode: '0600'
+    backup: true
+  no_log: true
+- name: Install only stable-ID smart devices device secrets
+  ansible.builtin.copy:
+    content: '{{ vault_desk_smart_devices_device_secrets | to_nice_json }}'
+    dest: /etc/desk-smart-devices/device-secrets.json
+    owner: root
+    group: root
+    mode: '0600'
+  no_log: true
+- name: Install smart devices broker users for the separate ACL phase
+  ansible.builtin.copy:
+    content: '{{ vault_desk_smart_devices_nats_users | to_nice_json }}'
+    dest: /etc/desk-smart-devices/nats-users.json
+    owner: root
+    group: root
+    mode: '0600'
+  no_log: true
+- name: Install inactive smart devices systemd unit
+  ansible.builtin.template:
+    src: desk-smart-devices.service.j2
+    dest: /etc/systemd/system/desk-smart-devices.service
+    owner: root
+    group: root
+    mode: '0644'
+    backup: true

@@ -1,0 +1,11 @@
+{# devices carry optional labels unchanged; labels never participate in unique IDs. #}
+{{ {'schema': 1, 'node': inventory_hostname, 'members': desk_smart_devices_members,
+    'eligible_nodes': desk_smart_devices_eligible_nodes, 'devices': desk_smart_devices_devices,
+    'rebalance_enabled': desk_smart_devices_rebalance_enabled,
+    'rebalance_hold_seconds': desk_smart_devices_rebalance_hold_seconds,
+    'rebalance_cooldown_seconds': desk_smart_devices_rebalance_cooldown_seconds,
+    'write_enabled': desk_smart_devices_write_enabled, 'poll_seconds': 5,
+    'bind': desk_smart_devices_members[inventory_hostname], 'port': 20227,
+    'servers': desk_smart_devices_members.values() | map('regex_replace', '^(.*)$', 'nats://\\1:4222') | list,
+    'key': vault_desk_smart_devices_rpc_key,
+    'nats': vault_desk_smart_devices_nats_users[inventory_hostname]} | to_nice_json }}

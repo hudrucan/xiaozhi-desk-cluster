@@ -45,6 +45,9 @@
     mode: '0644'
     directory_mode: '0755'
   register: homeassistant_component
+- name: Stage optional smart devices Core discovery without restarting Core
+  ansible.builtin.include_tasks: smart_devices.yml
+  when: desk_homeassistant_smart_devices_enabled | bool
 - name: Install the distro cryptography library for encrypted checkpoints
   ansible.builtin.apt:
     name: python3-cryptography
