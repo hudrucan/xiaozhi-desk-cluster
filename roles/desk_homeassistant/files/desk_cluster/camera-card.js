@@ -92,7 +92,16 @@ class DeskCameraCard extends HTMLElement {
     this.lastRetry=performance.now();this.retry=Math.min(this.retry+1,3);this.mount();
   }
 }
-if(!customElements.get('desk-camera-card'))customElements.define('desk-camera-card',DeskCameraCard);
+// HA's app bundle swaps window.customElements for a scoped-registry polyfill.
+// This extra module can run before that swap; a definition on the native
+// registry is then invisible to Lovelace ("Configuration error" on reload).
+// home-assistant is defined after the swap, so define only once the current
+// registry has it (polled: the native registry may never learn that tag).
+(function defineCard(){
+  const registry=window.customElements;
+  if(!registry.get('home-assistant'))return setTimeout(defineCard,50);
+  if(!registry.get('desk-camera-card'))registry.define('desk-camera-card',DeskCameraCard);
+})();
 window.customCards=window.customCards||[];
 if(!window.customCards.some(c=>c.type==='desk-camera-card'))window.customCards.push({type:'desk-camera-card',name:'Cluster camera',description:'WebRTC camera with automatic stream recovery'});
 

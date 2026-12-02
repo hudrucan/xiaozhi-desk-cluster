@@ -1,7 +1,8 @@
 /* Meaningful watchdog cases with a fake DOM; no camera or browser connection. */
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 let cls,now=0;
-const context={HTMLElement:class{},customElements:{get:()=>false,define:(n,c)=>{cls=c;}},window:{},performance:{now:()=>now},document:{hidden:false},structuredClone,console};
+const registry={get:n=>n==='home-assistant',define:(n,c)=>{cls=c;}};
+const context={HTMLElement:class{},customElements:registry,window:{customElements:registry},performance:{now:()=>now},document:{hidden:false},structuredClone,console};
 vm.runInNewContext(fs.readFileSync(process.argv[2],'utf8'),context);
 function card(){const c=new cls();c.visible=true;c._hass={connection:{connected:true}};c.card={video:{currentTime:1,readyState:4,paused:false}};c.currentTime=1;c.lastProgress=0;c.retry=0;c.mount=()=>c.mounts=(c.mounts||0)+1;return c;}
 let c=card();now=21000;c.tick();assert.equal(c.mounts,1);
