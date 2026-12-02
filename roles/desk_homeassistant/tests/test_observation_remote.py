@@ -101,8 +101,9 @@ class IsolationTests(unittest.TestCase):
             return dict(v,state='pending',workload=W) if req['workload']==W else v
         with patch.object(self.m.time,'monotonic',side_effect=lambda:now[0]),patch.object(self.m.time,'sleep',side_effect=lambda seconds:now.__setitem__(0,now[0]+seconds)),patch.object(self.m,'rpc',side_effect=rpc):
             with self.assertRaisesRegex(ValueError,'Owner status unavailable'):slow.getMost([],[])
-            self.assertLessEqual(now[0],102.25)
-            self.assertTrue(all(0<limit<=2 for _,limit in calls))
+            self.assertLessEqual(now[0],100+self.m.WAIT_SECONDS+.25)
+            self.assertLessEqual(self.m.WAIT_SECONDS,5)
+            self.assertTrue(all(0<limit<=self.m.WAIT_SECONDS for _,limit in calls))
             self.assertIs(other.getMost([],[]),v['data'])
             self.assertEqual(other.basicInfo,v['data']['getDeviceInfo'])
             with self.assertRaisesRegex(ValueError,'retry deferred'):slow.getMost([],[])

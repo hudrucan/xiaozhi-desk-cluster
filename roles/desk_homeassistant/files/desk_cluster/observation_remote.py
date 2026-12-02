@@ -12,7 +12,10 @@ import time
 _spec = importlib.util.spec_from_file_location('_desk_observation_contract', pathlib.Path(__file__).with_name('observation_contract.py'))
 contract = importlib.util.module_from_spec(_spec);_spec.loader.exec_module(contract)
 SOCKET = '/run/desk-cluster/bridge.sock'
-WAIT_SECONDS = 2
+# A snapshot is fresh for only 2 s of each 30 s period, so a sporadic
+# tapo_control setup usually waits for a new owner read (~1.2-1.7 s measured).
+# 2 s left no margin: one miss at startup put a camera into growing retry backoff.
+WAIT_SECONDS = 4
 RETRY_SECONDS = 3
 
 
