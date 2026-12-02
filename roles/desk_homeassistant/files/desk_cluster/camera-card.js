@@ -27,7 +27,7 @@ class DeskCameraCard extends HTMLElement {
     if(config.streams.some(s=>WORKLOADS[s.url]!==this.workload))throw Error('Use one camera per card');
     if(this.isConnected)this.mount();
   }
-  set hass(value){this._hass=value;if(this.card)this.card.hass=value;this.refreshStorage();}
+  set hass(value){this._hass=value;try{if(this.card)this.card.hass=value;}catch{this.failCard();}this.refreshStorage();}
   getCardSize(){return this.card?.getCardSize()||6;}
   connectedCallback(){
     this.visible=true;this.lastProgress=performance.now();this.currentTime=-1;this.retry=0;
@@ -35,9 +35,14 @@ class DeskCameraCard extends HTMLElement {
     this.mount();this.timer=setInterval(()=>this.tick(),2000);
   }
   disconnectedCallback(){clearInterval(this.timer);this.observer?.disconnect();this.card?.remove();this.card=null;this.mountToken=(this.mountToken||0)+1;}
+  failCard(){
+    this.card?.remove();this.card=null;
+    const label=document.createElement('ha-card');label.textContent='Camera unavailable · retrying';this.replaceChildren(label);
+  }
   async mount(){
     if(!this.isConnected||!this.config)return;
     const token=this.mountToken=(this.mountToken||0)+1;
+    try{
     await customElements.whenDefined('webrtc-camera');if(!this.isConnected||token!==this.mountToken)return;
     // Keep the user's selected HD/SD stream across recovery.
     const selected=this.card?.config?.url,config=structuredClone(this.config);config.type='custom:webrtc-camera';
@@ -53,6 +58,7 @@ class DeskCameraCard extends HTMLElement {
     const footer=document.createElement('div');footer.style.cssText='display:flex;align-items:center;justify-content:flex-end;padding:0 8px;min-height:32px';
     this.footer=footer;this.storageState=null;this.renderStorage('unknown');this.refreshStorage();
     shell.append(card,footer);this.replaceChildren(shell);this.card=card;this.lastProgress=performance.now();this.currentTime=-1;
+    }catch{if(this.isConnected&&token===this.mountToken)this.failCard();}
   }
   async refreshStorage(){
     if(!this.isConnected||!this._hass?.connection?.connected||!this._hass.callWS)return;
@@ -73,7 +79,11 @@ class DeskCameraCard extends HTMLElement {
   tick(){
     if(!document.hidden&&this.visible)this.refreshStorage();
     if(document.hidden||!this.visible||!this._hass?.connection?.connected){this.lastProgress=performance.now();return;}
-    const video=this.card?.video;if(!video)return;
+    if(!this.card){
+      if(performance.now()-(this.lastRetry||0)>=5000){this.lastRetry=performance.now();this.mount();}
+      return;
+    }
+    const video=this.card.video;if(!video)return;
     if(video.currentTime!==this.currentTime&&video.readyState>=2){this.currentTime=video.currentTime;this.lastProgress=performance.now();this.retry=0;return;}
     // Respect an intentional pause. A never-started or stalled live connection is retried.
     if(video.paused&&video.readyState>=2&&!video.error)return;

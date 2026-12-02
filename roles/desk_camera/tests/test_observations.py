@@ -1,5 +1,6 @@
 import asyncio
 import copy
+import json
 import pathlib
 import sys
 import tempfile
@@ -22,6 +23,13 @@ def request(after=None):return dict(version=1,workload=W,generation=G,after=afte
 def value():return dict(version=1,workload=W,generation=G,state='ready',snapshot='b'*32,observed_at=time.time(),channels=[],data=data())
 
 class ContractTests(unittest.TestCase):
+    def test_firmware_private_key_is_redacted_not_fatal(self):
+        raw=data();raw['getSdCardStatus']=[{'harddisk_manage':{'hd_info':[{'hd_info_1':{'status':'normal','password':'x','Local_Key':'y'}}]}}]+[False]*(c.COUNTS['getSdCardStatus']-1)
+        with self.assertRaisesRegex(ValueError,'private field'):c.batch(copy.deepcopy(raw))
+        clean=c.batch(c.redact(raw))
+        self.assertEqual(clean['getSdCardStatus'][0]['harddisk_manage']['hd_info'][0]['hd_info_1'],{'status':'normal'})
+        self.assertIn('password',raw['getSdCardStatus'][0]['harddisk_manage']['hd_info'][0]['hd_info_1'])
+
     def test_pinned_batch_and_scope(self):
         self.assertEqual(sum(c.COUNTS.values()),87);self.assertEqual(len(c.COUNTS),82)
         c.batch(data());c.read_request(dict(method='multipleRequest',params={'requests':c.READ_REQUESTS}))
@@ -76,7 +84,7 @@ class GuardTests(unittest.TestCase):
         self.stack.enter_context(patch.dict(sys.modules,{'pytapo':types.SimpleNamespace(Tapo=SDK)}))
         self.client=w.create_client(W,G,dict(ip_address=c.HOSTS[W],cloud_password='test'),time.monotonic()+6)
     def test_login_has_bounded_transport_and_never_allocates_media(self):
-        self.assertFalse(self.client.userID);self.assertEqual(self.client.transport.calls,[{'timeout':(1,1)}])
+        self.assertFalse(self.client.userID);self.assertEqual(self.client.transport.calls,[{'timeout':(1,3)}])
         for method in (self.client.getUserID,self.client.getMediaSession):
             with self.assertRaises(ValueError):method()
     def test_sdk_implicit_write_fallback_cannot_reach_transport(self):
@@ -125,3 +133,83 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
         for _ in range(20):self.worker.handle(request())
         self.assertEqual(self.worker.due[W],due)
 if __name__=='__main__':unittest.main()
+
+class SlowLoginTests(unittest.TestCase):
+    def test_fifteen_second_login_has_separate_read_budget_and_reuses_generation(self):
+        now=[0.];created=[];calls=[];closed=[];held=[(G,10)]
+        class SlowSDK(SDK):
+            def __init__(self,*args,**kwargs):
+                created.append(self);self.transport=Transport()
+                def slow(*args,**kwargs):
+                    calls.append(kwargs);now[0]+=1
+                    return {}
+                self.transport._request=slow
+                for _ in range(15):self.performRequest(dict(method='multipleRequest',params={'requests':[c.READ_REQUESTS[0]]}))
+            def getAllChnInfo(self):self.guard();return {'system':{'chn_info':[]}}
+            def getMost(self,*args):self.guard();return data()
+            def close(self):closed.append(self)
+        fake_time=types.SimpleNamespace(monotonic=lambda:now[0],time=time.time)
+        secrets=json.dumps({W:dict(ip_address=c.HOSTS[W],cloud_password='test')})
+        with patch.object(w,'time',fake_time),patch.object(w,'lease',side_effect=lambda _:held[0]),patch.object(w,'policy',return_value={W}),patch.dict(sys.modules,{'pytapo':types.SimpleNamespace(Tapo=SlowSDK)}),patch.object(pathlib.Path,'read_bytes',return_value=secrets.encode()):
+            worker=w.Observations();self.assertEqual(worker.read(W,G)['state'],'ready')
+            self.assertEqual(now[0],15);self.assertEqual(len(created),1)
+            self.assertTrue(all(call['timeout']==(1,3) for call in calls))
+            self.assertEqual(worker.read(W,G)['state'],'ready');self.assertEqual(len(created),1)
+            held[0]=('c'*32,10)
+            with self.assertRaisesRegex(ValueError,'lease or deadline'):worker.read(W,G)
+            self.assertEqual(len(calls),15)
+
+    def test_revocation_during_constructor_closes_without_followup_requests(self):
+        held=[(G,10)];calls=[];closed=[]
+        class RevokedSDK(SDK):
+            def __init__(self,*a,**k):
+                self.transport=Transport()
+                def revoke(*a,**k):calls.append(1);held[0]=None;return {}
+                self.transport._request=revoke
+                self.performRequest(dict(method='multipleRequest',params={'requests':[c.READ_REQUESTS[0]]}))
+                raise AssertionError('Must not continue after revoked HTTP')
+            def close(self):closed.append(1)
+        with patch.object(w,'lease',side_effect=lambda _:held[0]),patch.object(w,'policy',return_value={W}),patch.dict(sys.modules,{'pytapo':types.SimpleNamespace(Tapo=RevokedSDK)}):
+            with self.assertRaisesRegex(ValueError,'lease or deadline'):w.create_client(W,G,dict(ip_address=c.HOSTS[W],cloud_password='test'),time.monotonic()+20)
+        self.assertEqual(calls,[1]);self.assertEqual(closed,[1])
+
+class IsolationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_slow_camera_never_blocks_other_owned_camera_or_shutdown_drain(self):
+        import threading
+        slow='tapo_c222_160';fast=W;active={slow:G,fast:G}
+        worker=w.Observations();entered=threading.Event();release=threading.Event()
+        def read(workload,generation):
+            if workload==slow:
+                entered.set()
+                if not release.wait(3):raise AssertionError('Test read did not drain')
+            result=value();result['workload']=workload;return result
+        with patch.object(worker,'scope',side_effect=lambda:active.copy()),patch.object(worker,'read',side_effect=read):
+            worker.start()
+            try:
+                for _ in range(100):
+                    if entered.is_set() and fast in worker.values:break
+                    await asyncio.sleep(.01)
+                self.assertTrue(entered.is_set());self.assertIn(fast,worker.values)
+                self.assertEqual(worker.handle(request())['state'],'ready')
+                active.pop(slow);stopping=asyncio.create_task(worker.stop());await asyncio.sleep(.01)
+                self.assertFalse(stopping.done())
+                release.set();await asyncio.wait_for(stopping,2)
+                self.assertNotIn(slow,worker.values)
+            finally:
+                release.set();await worker.stop()
+
+class ShutdownGuardTests(unittest.TestCase):
+    def test_stop_during_login_fences_the_next_request_and_closes_client(self):
+        worker=w.Observations();closed=[];calls=[]
+        class StoppingSDK(SDK):
+            def __init__(self,*args,**kwargs):
+                self.transport=Transport()
+                def stop(*a,**k):calls.append(1);worker.stopping=True;return {}
+                self.transport._request=stop
+                self.performRequest(dict(method='multipleRequest',params={'requests':[c.READ_REQUESTS[0]]}))
+                raise AssertionError('Second HTTP request must not run')
+            def close(self):closed.append(1)
+        secret=json.dumps({W:dict(ip_address=c.HOSTS[W],cloud_password='test')}).encode()
+        with patch.object(w,'lease',return_value=(G,10)),patch.object(w,'policy',return_value={W}),patch.dict(sys.modules,{'pytapo':types.SimpleNamespace(Tapo=StoppingSDK)}),patch.object(pathlib.Path,'read_bytes',return_value=secret):
+            with self.assertRaisesRegex(ValueError,'lease or deadline'):worker.read(W,G)
+        self.assertEqual(calls,[1]);self.assertEqual(closed,[1]);self.assertFalse(worker.clients)

@@ -13,3 +13,11 @@ class Storage(unittest.TestCase):
   for runtime in (None,{}, {'camData':False},{'camData':{'sdCardData':[]}}, {'camData':{'sdCardData':[{'status':'mystery'}]}}, {'camData':{'sdCardData':[{'status':'offline'}]},'coordinator':types.SimpleNamespace(last_update_success=False)}):
    self.assertEqual(storage.storage_state(runtime),'unknown')
 if __name__=='__main__':unittest.main()
+
+class Isolation(unittest.TestCase):
+ def test_malformed_camera_runtime_does_not_hide_other_sd_cards(self):
+  entries=[types.SimpleNamespace(entry_id=str(n),data={'ip_address':f'192.168.1.{n}'}) for n in (160,161,163)]
+  entries.insert(0,types.SimpleNamespace(data=None,entry_id='broken'))
+  runtimes={'160':{'coordinator':object()},'161':{'camData':{'sdCardData':[{'status':'normal'}]}},'163':{'camData':{'sdCardData':[{'status':'offline'}]}}}
+  hass=types.SimpleNamespace(config_entries=types.SimpleNamespace(async_entries=lambda _:entries),data={'tapo_control':runtimes})
+  self.assertEqual(storage.camera_storage(hass),{'tapo_c222_160':'unknown','tapo_c222_161':'ready','tapo_c222_163':'absent'})

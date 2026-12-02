@@ -157,6 +157,16 @@ def safe_tree(value, depth=0, budget=None):
     elif type(value) in (int, float) and (not math.isfinite(value) or abs(value) > 1e16):raise ValueError('Observation number')
 
 
+def redact(value, depth=0):
+    # Newer firmware (C222 1.5.2) adds e.g. getSdCardStatus/.../hd_info/password.
+    # Drop private keys before validation; batch() still rejects any that remain.
+    if depth > 12:return value
+    if isinstance(value, dict):
+        return {k:redact(v, depth+1) for k, v in value.items() if not (isinstance(k, str) and re.sub('[^a-z]', '', k.lower()) in FORBIDDEN)}
+    if isinstance(value, list):return [redact(v, depth+1) for v in value]
+    return value
+
+
 def batch(value):
     if not isinstance(value, dict) or set(value) != set(COUNTS):raise ValueError('Observation methods')
     for method, count in COUNTS.items():

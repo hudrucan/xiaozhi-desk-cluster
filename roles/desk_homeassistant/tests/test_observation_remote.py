@@ -88,3 +88,21 @@ class ForceTests(unittest.IsolatedAsyncioTestCase):
             hass.data['tapo_control']['entry']['lastUpdate']=10
             self.assertFalse(await asyncio.to_thread(m.forced,client))
 if __name__=='__main__':unittest.main()
+
+class IsolationTests(unittest.TestCase):
+    setUp = RemoteTests.setUp
+    def test_cold_owner_wait_is_short_and_retry_is_camera_local(self):
+        now=[100.];slow=self.client;other=self.Tapo();other.host='192.168.1.161'
+        self.state['hosts'][other.host]='tapo_c222_161'
+        v=response();v['workload']='tapo_c222_161'
+        calls=[]
+        def rpc(req,timeout=3):
+            calls.append((req['workload'],timeout))
+            return dict(v,state='pending',workload=W) if req['workload']==W else v
+        with patch.object(self.m.time,'monotonic',side_effect=lambda:now[0]),patch.object(self.m.time,'sleep',side_effect=lambda seconds:now.__setitem__(0,now[0]+seconds)),patch.object(self.m,'rpc',side_effect=rpc):
+            with self.assertRaisesRegex(ValueError,'Owner status unavailable'):slow.getMost([],[])
+            self.assertLessEqual(now[0],102.25)
+            self.assertTrue(all(0<limit<=2 for _,limit in calls))
+            self.assertIs(other.getMost([],[]),v['data'])
+            self.assertEqual(other.basicInfo,v['data']['getDeviceInfo'])
+            with self.assertRaisesRegex(ValueError,'retry deferred'):slow.getMost([],[])

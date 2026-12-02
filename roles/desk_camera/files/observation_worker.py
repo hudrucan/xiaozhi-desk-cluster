@@ -1,4 +1,4 @@
-"""Single bounded read lane in the existing warm runtime; standby never logs in."""
+"""Per-camera bounded read lanes in the existing warm runtime; standby never logs in."""
 import asyncio
 import contextlib
 import json
@@ -6,10 +6,12 @@ import pathlib
 import secrets
 import time
 
-from observation_contract import HOSTS, PERIOD, FRESH_FOR, batch, channels, policy, read_request, request
+from observation_contract import HOSTS, PERIOD, FRESH_FOR, batch, channels, policy, read_request, redact, request
 
 POLICY = pathlib.Path('/policy/observations.json')
 LEASE = pathlib.Path('/lease')
+LOGIN_BUDGET = 20
+READ_BUDGET = 6
 
 
 def lease(workload):
@@ -25,7 +27,7 @@ def lease(workload):
 class ReadOnly:
     def guard(self):
         current = lease(self._workload)
-        if not current or current[0] != self._generation or current[1] < 3 or time.monotonic() >= self._deadline or self._workload not in policy(POLICY):raise ValueError('Observation lease or deadline')
+        if not self._active() or not current or current[0] != self._generation or current[1] < 3 or time.monotonic() >= self._deadline or self._workload not in policy(POLICY):raise ValueError('Observation lease or deadline')
 
     def performRequest(self, value, *args, **kwargs):
         read_request(value);self.guard()
@@ -33,7 +35,7 @@ class ReadOnly:
             if self.transport.method != 'pytapo':raise ValueError('Unaudited status transport')
             original = self.transport._request
             def bounded(*args, **kwargs):
-                self.guard();kwargs['timeout'] = (1, 1)
+                self.guard();kwargs['timeout'] = (1, 3)
                 result = original(*args, **kwargs)
                 self.guard();return result
             self.transport._request = bounded;self._bounded_observation = True
@@ -44,12 +46,13 @@ class ReadOnly:
     def getMediaSession(self, *args, **kwargs):raise ValueError('Read-only camera adapter')
 
 
-def create_client(workload, generation, secret, deadline):
+def create_client(workload, generation, secret, deadline, active=lambda:True):
     from pytapo import Tapo
     if secret['ip_address'] != HOSTS[workload]:raise ValueError('Observation host binding')
     class StatusTapo(ReadOnly, Tapo):
         def __init__(self):
             self._workload, self._generation, self._deadline = workload, generation, deadline
+            self._active = active
             super().__init__(secret['ip_address'], 'admin', secret['cloud_password'], secret['cloud_password'],
                              reuseSession=False, retryStok=False, controlPort=secret.get('control_port', 443),
                              isKLAP=False, transportMethod='pytapo', printWarnInformation=False)
@@ -86,33 +89,41 @@ class Observations:
         with contextlib.suppress(Exception):client.close()
 
     def read(self, workload, generation):
-        deadline = time.monotonic()+6
         client = self.clients.get(workload)
         if client is None:
+            # pytapo (kasa) import takes ~20-28 s on these ARM boards without
+            # bytecode; keep it out of the login budget.
+            import pytapo  # noqa: F401
             secrets_by_camera = json.loads(pathlib.Path('/input/credentials.json').read_bytes())
-            client = create_client(workload, generation, secrets_by_camera[workload], deadline)
+            client = create_client(workload, generation, secrets_by_camera[workload], time.monotonic()+LOGIN_BUDGET, active=lambda:not self.stopping)
             self.clients[workload] = client
-        client._deadline = deadline;client.guard()
+        if client._generation != generation:raise ValueError('Observation generation changed')
+        client._deadline = time.monotonic()+READ_BUDGET;client.guard()
         # Channel discovery is a fixed read, never caller-supplied SDK arguments.
         try:raw_channels = client.getAllChnInfo()['system']['chn_info']
         except Exception:
             client.guard();raw_channels = []
         ch = channels([v['chn_id'] for v in raw_channels])
-        data = batch(client.getMost([], ch))
+        data = batch(redact(client.getMost([], ch)))
         client.guard()
         return dict(version=1, workload=workload, generation=generation, state='ready',
                     snapshot=secrets.token_hex(16), observed_at=time.time(), channels=ch, data=data)
 
     async def run(self):
+        # At most three lanes, one SDK client/thread per camera. A slow login
+        # cannot consume the read budget or admission of another camera.
+        await asyncio.gather(*(self.run_workload(workload) for workload in HOSTS))
+
+    async def run_workload(self, workload):
         try:
             while not self.stopping:
-                active = self.scope()
+                active = {w:g for w,g in self.scope().items() if w == workload}
                 # Only this loop mutates/closes clients, after the read thread drains.
                 for w, client in list(self.clients.items()):
-                    if active.get(w) != client._generation:
+                    if w == workload and active.get(w) != client._generation:
                         self.close(self.clients.pop(w));self.values.pop(w, None);self.due.pop(w, None)
                 for w in list(self.values):
-                    if active.get(w) != self.values[w]['generation']:self.values.pop(w, None)
+                    if w == workload and active.get(w) != self.values[w]['generation']:self.values.pop(w, None)
                 candidates = [w for w in active if time.monotonic() >= self.due.get(w, 0)]
                 if candidates:
                     w = min(candidates, key=lambda k:self.due.get(k, 0));g = active[w]
@@ -136,15 +147,15 @@ class Observations:
                 try:await asyncio.wait_for(self.wake.wait(), 1)
                 except TimeoutError:pass
         finally:
-            for client in self.clients.values():self.close(client)
-            self.clients.clear()
+            client = self.clients.pop(workload, None)
+            if client:self.close(client)
 
     def handle(self, v):
         v = request(v);w = v['workload'];g = v['generation']
         if self.scope().get(w) != g:return dict(version=1, workload=w, generation=g, state='unavailable')
         saved = self.values.get(w)
         if saved and saved['generation'] == g and saved['snapshot'] != v['after'] and 0 <= time.time()-saved['observed_at'] <= FRESH_FOR:return saved
-        # Coalesce refreshes; at most one status read thread on the entire node.
+        # Coalesce refreshes; at most one status read thread per camera.
         # Camera errors retain their backoff even if native HA retries every second.
         if w not in self.errors and time.monotonic()-self.attempts.get(w, -10) >= FRESH_FOR:
             self.due[w] = 0;self.wake.set()

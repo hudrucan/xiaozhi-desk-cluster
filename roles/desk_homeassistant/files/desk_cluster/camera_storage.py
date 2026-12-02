@@ -16,6 +16,8 @@ def storage_state(runtime):
 def camera_storage(hass):
  result={workload:'unknown' for workload in HOSTS.values()}
  for entry in hass.config_entries.async_entries('tapo_control'):
-  workload=HOSTS.get(entry.data.get('ip_address'))
-  if workload:result[workload]=storage_state(hass.data.get('tapo_control',{}).get(entry.entry_id))
+  try:
+   workload=HOSTS.get(entry.data.get('ip_address'))
+   if workload:result[workload]=storage_state(hass.data.get('tapo_control',{}).get(entry.entry_id))
+  except (AttributeError, TypeError, ValueError):pass
  return result

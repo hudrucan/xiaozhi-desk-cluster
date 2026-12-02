@@ -12,14 +12,16 @@ import time
 _spec = importlib.util.spec_from_file_location('_desk_observation_contract', pathlib.Path(__file__).with_name('observation_contract.py'))
 contract = importlib.util.module_from_spec(_spec);_spec.loader.exec_module(contract)
 SOCKET = '/run/desk-cluster/bridge.sock'
+WAIT_SECONDS = 2
+RETRY_SECONDS = 3
 
 
 def policy(hass):return contract.policy(hass.config.path('.storage/desk_camera_observation_authority'))
 
 
-def rpc(value):
+def rpc(value, timeout=3):
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-        s.settimeout(3);s.connect(SOCKET)
+        s.settimeout(timeout);s.connect(SOCKET)
         s.sendall(contract.encoded(dict(action='camera_observation', value=value))+b'\n')
         with s.makefile('rb') as stream:raw = stream.readline(contract.MAX_RESPONSE+1024)
     if len(raw) > contract.MAX_RESPONSE+512:raise ValueError('Observation bridge size')
@@ -58,10 +60,10 @@ def install(hass):
         with lock:
             if time.monotonic() < getattr(client, '_desk_status_retry', 0):raise ValueError('Owner status retry deferred')
             after = getattr(client, '_desk_status_snapshot', None) if getattr(client, '_desk_command_refresh', False) or forced(client) else None
-            deadline = time.monotonic()+9
+            deadline = time.monotonic()+WAIT_SECONDS
             try:
                 while time.monotonic() < deadline:
-                    v = rpc(dict(workload=workload, after=after))
+                    v = rpc(dict(workload=workload, after=after), timeout=max(.01, deadline-time.monotonic()))
                     expected = dict(version=1, workload=workload, generation=v['generation'], after=after)
                     if v.get('state') == 'ready':
                         contract.snapshot(v, expected, time.time())
@@ -77,7 +79,7 @@ def install(hass):
                     time.sleep(.25)
                 raise TimeoutError('Owner status deadline')
             except Exception:
-                state['failed'] += 1;client._desk_status_retry = time.monotonic()+3
+                state['failed'] += 1;client._desk_status_retry = time.monotonic()+RETRY_SECONDS
                 raise ValueError('Owner status unavailable') from None
     Tapo.getMost = get_most;Tapo._desk_observation_guard = state
     return state
