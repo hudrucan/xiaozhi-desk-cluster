@@ -1,7 +1,7 @@
 """Bounded signed smart devices metadata RPC, following camera SharedRPC.
 
-One connection/node; no automatic device RPC and no Core authority in step 1.
-Node users can status/get/grant votes. A future Core bridge needs separate review.
+One connection/node for metadata/votes and the separate HA power subscription.
+Node control RPC still rejects writes; only ToggleRPC admits power commands.
 """
 import asyncio
 import secrets
@@ -30,6 +30,12 @@ class SharedRPC:
                                  pending_msgs_limit=32,pending_bytes_limit=131072)
         await self.bus.subscribe(PREFIX+'.reply.'+self.node+'.*',cb=self.reply,
                                  pending_msgs_limit=64,pending_bytes_limit=262144)
+        if self.c.get('write_enabled'):
+            from toggle_rpc import ToggleRPC
+            self.toggles=ToggleRPC(self.c,self.controllers)
+            async def toggle(msg):await self.toggles.received(msg,self.bus)
+            await self.bus.subscribe(PREFIX+'.set.'+self.node,cb=toggle,
+                                     pending_msgs_limit=8,pending_bytes_limit=16384)
         await self.bus.flush(timeout=1)
 
     async def received(self, msg):
@@ -95,6 +101,7 @@ class SharedRPC:
             self.pending.pop(ident,None)
 
     async def close(self):
+        if hasattr(self,'toggles'):await self.toggles.close()
         for _,future in list(self.pending.values()):
             if not future.done():
                 future.cancel()

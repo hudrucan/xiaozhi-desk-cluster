@@ -62,7 +62,7 @@ class Mapping(unittest.TestCase):
         self.assertIsNone(MODEL.select(INVENTORY,{'deskb2x':body(good)})[('aquarium_uv','power')]['value'])
         conflict = {'deskb1x':body(good),'deskb2x':body(row('aquarium_uv','deskb2x'))}
         self.assertIsNone(MODEL.select(INVENTORY,conflict)[('aquarium_uv','power')]['value'])
-        for raw in (None,{},[],{'write_enabled':True,'devices':[good]},body(good,good)):
+        for raw in (None,{},[],{'write_enabled':'yes','devices':[good]},body(good,good)):
             self.assertIsNone(MODEL.select(INVENTORY,{'deskb1x':raw})[('aquarium_uv','power')]['value'])
 
     def test_stable_identity_not_display_name_or_owner_and_catalog_extensions(self):
@@ -189,7 +189,7 @@ class Adapter(unittest.IsolatedAsyncioTestCase):
             'homeassistant.helpers.update_coordinator':types.SimpleNamespace(DataUpdateCoordinator=Coordinator,CoordinatorEntity=Entity),
             'homeassistant.components.switch':types.SimpleNamespace(SwitchEntity=Switch),
             'homeassistant.components.sensor':types.SimpleNamespace(SensorEntity=type('Sensor',(),{})),
-            'homeassistant.components.light':types.SimpleNamespace(LightEntity=type('Light',(),{}),ColorMode=types.SimpleNamespace(RGBW='rgbw')),
+            'homeassistant.components.light':types.SimpleNamespace(LightEntity=type('Light',(),{}),ColorMode=types.SimpleNamespace(RGBW='rgbw',ONOFF='onoff')),
             'homeassistant.exceptions':types.SimpleNamespace(HomeAssistantError=HAError)}
         self.patch=patch.dict(sys.modules,modules);self.patch.start();self.addCleanup(self.patch.stop)
         self.urls=[];self.entities=[];self.responses={}
@@ -240,6 +240,47 @@ class Adapter(unittest.IsolatedAsyncioTestCase):
     async def platform(self,entry,platforms):
         self.assertIs(entry,self.entry);self.assertEqual(platforms,['switch','sensor','light'])
         await self.switch.async_setup_entry(self.hass,entry,self.entities.extend)
+
+    async def test_power_toggle_bridge_roundtrip_no_optimistic_state_and_unknown_errors(self):
+        from unittest.mock import AsyncMock
+        coordinator=self.component.SmartDevicesCoordinator(self.hass,INVENTORY)
+        data=body(row('aquarium_uv','deskb1x',False));data['write_enabled']=True
+        coordinator.data=MODEL.select(INVENTORY,{'deskb1x':data})
+        coordinator.received_at=time.monotonic();coordinator.async_request_refresh=AsyncMock()
+        sent=[]
+        class Writer:
+            def write(self,data):sent.append(json.loads(data))
+            async def drain(self):pass
+            def close(self):pass
+            async def wait_closed(self):pass
+        reader=types.SimpleNamespace(readline=AsyncMock(return_value=b'{"ok":true,"value":{"state":"confirmed","observed":{"power":true}}}\n'))
+        with patch.object(self.component.asyncio,'open_unix_connection',AsyncMock(return_value=(reader,Writer()))) as opened:
+            await coordinator.async_set(('aquarium_uv','power'),True)
+            self.assertEqual(opened.call_args.args,('/run/desk-cluster/bridge.sock',))
+            self.assertEqual(sent[0]['action'],'smart_devices_set')
+            self.assertEqual(set(sent[0]['value']),{'device','node','generation','capability','value','request_id'})
+            self.assertIs(sent[0]['value']['value'],True)
+            self.assertIs(coordinator.data[('aquarium_uv','power')]['value'],False)
+            self.assertEqual(coordinator.async_request_refresh.await_count,1)
+            reader.readline.return_value=b'{"ok":true,"value":{"state":"unknown"}}\n'
+            with self.assertRaisesRegex(Exception,'unknown'):await coordinator.async_set(('aquarium_uv','power'),False)
+            self.assertEqual(len(sent),2)  # One bridge request per explicit HA call, no retry.
+            with self.assertRaises(Exception):await coordinator.async_set(('aquarium_uv','power'),{'pulse':'on'})
+            self.assertEqual(len(sent),2)
+
+    async def test_local_schedules_are_attributes_and_light_only_accepts_on_off(self):
+        from unittest.mock import AsyncMock
+        value=body(row('aquarium_uv','deskb1x',False))
+        value['devices'][0]['metadata']={'power':dict(schedule_status='local_fields',pulse='on',pulse_width_ms=4000,
+            timers=[dict(type='repeat',at='0 7 * * *',enabled=True,password='private')])}
+        data=MODEL.select(INVENTORY,{'deskb1x':value})
+        metadata=data[('aquarium_uv','power')]['metadata']
+        self.assertEqual(metadata['pulse_width_ms'],4000);self.assertNotIn('password',str(metadata))
+        coordinator=types.SimpleNamespace(data=data,last_update_success=True,received_at=time.monotonic(),async_set=AsyncMock())
+        entity=self.switch.SmartDevicesSwitch(coordinator,INVENTORY[0],'power')
+        await entity.async_turn_on();await entity.async_turn_off()
+        self.assertEqual(coordinator.async_set.await_args_list[0].args,(('aquarium_uv','power'),True))
+        self.assertEqual(entity.extra_state_attributes['schedule_status'],'local_fields')
 
     async def test_entity_names_and_exact_id_suggestions_for_all_twelve(self):
         devices=json.loads((Path(__file__).resolve().parents[3]/'roles/desk_smart_devices/config.example.json').read_text())['devices']
@@ -373,11 +414,11 @@ class Adapter(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(indexed['printer_3d'].is_on)
         self.assertEqual(indexed['printer_3d_voltage'].native_value,231.5)
         self.assertEqual(indexed['printer_3d_current'].native_value,.25)
-        lamp=indexed['bar_light'];self.assertTrue(lamp.is_on);self.assertEqual(lamp.rgbw_color,(168,149,131,0))
-        self.assertEqual(lamp._attr_supported_color_modes,{'rgbw'})
+        lamp=indexed['bar_light'];self.assertTrue(lamp.is_on);self.assertEqual(lamp.extra_state_attributes['observed_rgbw'],[168,149,131,0])
+        self.assertEqual(lamp._attr_supported_color_modes,{'onoff'})
         self.assertEqual(len({e._attr_unique_id for e in entities}),5)
         for call in (lamp.async_turn_on,lamp.async_turn_off,lamp.async_toggle):
-            with self.assertRaisesRegex(Exception,'writes_disabled'):await call(brightness=255)
+            with self.assertRaisesRegex(Exception,'Only on/off'):await call(brightness=255)
         rows[0]['observed']['power_w']=True;rows[1]['observed']['power']['rgb']=[999,0,0]
         selected=MODEL.select(devices,{'deskb2x':dict(write_enabled=False,devices=rows)},now)
         self.assertIsNone(selected[('printer_3d','power_w')]['value']);self.assertIsNone(selected[('bar_light','power')]['value'])

@@ -1,4 +1,4 @@
-"""Query-only encrypted eWeLink info, with bounded owner-side mDNS fallback.
+"""Encrypted eWeLink info and one-outlet power control, with bounded owner-side mDNS fallback.
 Wire format reference: AlexxIT/SonoffLAN (MIT). CBC provides no authenticity.
 """
 import base64
@@ -81,7 +81,7 @@ def txt_records(packet):
 
 
 class EWeLink:
-    capabilities={f'channel_{i}':Capability('switch','boolean') for i in range(1,5)}
+    capabilities={f'channel_{i}':Capability('switch','boolean',writable=True) for i in range(1,5)}
 
     def __init__(self,declaration,secret):
         self.ip=declaration['ip'];self.id=secret['deviceid'];self.key=secret['devicekey']
@@ -164,9 +164,30 @@ class EWeLink:
                         if row.get(key) in ('on','off','stay'): target[key]=row[key]
                     width=row.get('width',row.get('pulseWidth'))
                     if type(width) is int and 0<=width<=86400000: target['pulse_width_ms']=width
+            for target in self.metadata.values():
+                target['timers']=data.get('timers')
             self.at=time.monotonic()
         budget()
         return self.cache[capability]
 
-    def write(self,*args,**kwargs):
-        raise PermissionError('writes_disabled')
+    def write(self,capability,value,budget,operation_id):
+        from toggle_contract import power
+        power(capability,value)
+        if capability not in self.capabilities:raise ValueError('Unsupported channel')
+        # A single outlet only. Never echo info/pulses/configure back to firmware.
+        iv=os.urandom(16)
+        data={'switches':[{'outlet':int(capability[-1])-1,'switch':'on' if value else 'off'}]}
+        body=json.dumps(dict(sequence=str(int(time.time()*1000)),deviceid=self.id,selfApikey='123',
+            data=encrypt(data,self.key,iv),encrypt=True,iv=base64.b64encode(iv).decode()),separators=(',',':'))
+        self.cache=None
+        budget()
+        conn=http.client.HTTPConnection(self.ip,8081,timeout=min(.65,budget()))
+        try:
+            budget();conn.request('POST','/zeroconf/switches',body=body,headers={'Content-Type':'application/json'})
+            budget();response=conn.getresponse();raw=response.read(16385);budget()
+            if response.status!=200 or len(raw)>16384:raise ValueError('Switch ACK unavailable')
+            message=json.loads(raw)
+            if not isinstance(message,dict) or type(message.get('error')) is not int or message['error']!=0:
+                raise ValueError('Switch rejected')
+        finally:conn.close()
+        # ACK is not confirmation: the worker must read info again, without retrying this POST.

@@ -10,7 +10,7 @@
     path: /usr/local/libexec/desk-homeassistant/desk_smart_devices
     state: directory
     mode: '0700'
-- name: Stage the read-only smart devices component allowlist
+- name: Stage the smart devices component allowlist
   ansible.builtin.copy:
     src: '{{ desk_repo_root }}/roles/desk_smart_devices/files/desk_smart_devices/{{ item }}'
     dest: '/usr/local/libexec/desk-homeassistant/desk_smart_devices/{{ item }}'
@@ -26,3 +26,35 @@
   changed_when: (homeassistant_smart_devices_catalog.stdout | from_json).changed | bool
   no_log: true
   when: not ansible_check_mode
+
+- name: Stage the root-only smart devices power bridge
+  ansible.builtin.copy:
+    src: smart_devices_api.py
+    dest: /usr/local/libexec/desk-homeassistant/smart_devices_api.py
+    mode: '0600'
+    backup: true
+- name: Stage the UI bridge with smart devices dispatch
+  ansible.builtin.copy:
+    src: ui_bridge.py
+    dest: /usr/local/libexec/desk-homeassistant/ui_bridge.py
+    mode: '0700'
+    backup: true
+- name: Require separate least privilege HA power credentials
+  ansible.builtin.assert:
+    that:
+      - vault_desk_smart_devices_set_key | default('') | length >= 32
+      - inventory_hostname in (vault_desk_smart_devices_ha_nats_users | default({}))
+  when: desk_smart_devices_write_enabled | default(false)
+  no_log: true
+- name: Stage root-only HA power credentials outside Core/checkpoints
+  ansible.builtin.copy:
+    content: "{{ {'node':inventory_hostname,'key':vault_desk_smart_devices_set_key,'servers':['nats://10.10.10.11:4222','nats://10.10.10.12:4222','nats://10.10.10.13:4222'],'nats':vault_desk_smart_devices_ha_nats_users[inventory_hostname]} | to_nice_json }}"
+    dest: /etc/desk-homeassistant/smart-devices-control.json
+    mode: '0600'
+  when: desk_smart_devices_write_enabled | default(false)
+  no_log: true
+- name: Remove only the HA power credential when writes are disabled
+  ansible.builtin.file:
+    path: /etc/desk-homeassistant/smart-devices-control.json
+    state: absent
+  when: not (desk_smart_devices_write_enabled | default(false))

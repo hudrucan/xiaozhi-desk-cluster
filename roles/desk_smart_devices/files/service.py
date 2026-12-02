@@ -1,4 +1,4 @@
-"""Read-only per-device majority service. No token values in logs or HTTP."""
+"""Per-device majority service with optional power-only writes. No token values in logs or HTTP."""
 import asyncio
 import http.server
 import ipaddress
@@ -35,8 +35,9 @@ def private_json(path):
 
 def validate(c):
     settings(c)
-    if c.get('write_enabled') is not False:
-        raise ValueError('writes_disabled: step 1 requires write_enabled=false')
+    if type(c.get('write_enabled')) is not bool:raise ValueError('Invalid write flag')
+    if c['write_enabled'] and (not isinstance(c.get('set_key'),str) or len(c['set_key'])<32 or c['set_key']==c.get('key')):
+        raise ValueError('Separate HA toggle signing key required')
     if c.get('schema') != 1 or c.get('poll_seconds') != 5 or c.get('port') != 20227:
         raise ValueError('Unsupported service configuration')
     expected = dict(zip(NODES,['10.10.10.11','10.10.10.12','10.10.10.13']))
@@ -87,10 +88,8 @@ def poll_once(controller):
     generation = controller.generation
     # Each capability keeps its own confirmed timestamp; a failed round keeps the
     # previous values, which worker.status() expires after 15 s.
-    begin = getattr(worker.driver,'begin_poll',None)
-    if begin: begin()
-    for capability in worker.driver.capabilities:
-        result = worker.execute(dict(action='get',capability=capability,generation=generation),deadline)
+    for index,capability in enumerate(worker.driver.capabilities):
+        result = worker.execute(dict(action='get',capability=capability,generation=generation,refresh=index==0),deadline)
         if result['state']!='confirmed':
             break
 
@@ -117,12 +116,15 @@ class Metadata:
             row=controller.public()
             driver=getattr(getattr(controller,'worker',None),'driver',None)
             metadata=getattr(driver,'metadata',None)
-            if metadata and row['available'] and row['owner']==controller.node:
-                row['metadata']=metadata
+            if metadata and row['available'] and row['owner']==getattr(controller,'node',None):
+                from toggle_contract import schedules
+                row['metadata']={cap:schedules(metadata.get(cap,{})) for cap in driver.capabilities}
+            if row['available'] and row['owner']==getattr(controller,'node',None) and 'metadata' not in row:
+                row['metadata']={cap:{'schedule_status':'not_available_local'} for cap in driver.capabilities}
             rows.append(row)
         policy = next((getattr(getattr(c,'placement',None),'rebalance',None)
                        for c in controllers.values()),None)
-        payload = dict(devices=rows,write_enabled=False)
+        payload = dict(devices=rows,write_enabled=any(getattr(getattr(c,'worker',None),'write_enabled',False) for c in controllers.values()))
         if policy is not None: payload['rebalance'] = policy.status()
         body = json.dumps(payload,allow_nan=False).encode()
         with self.lock:
@@ -170,7 +172,7 @@ async def serve(c,secrets,root='/var/lib/desk-smart-devices',connect=None):
                   for name,descriptor in driver.capabilities.items()}
         if 'capabilities' in d and d['capabilities']!=expected:
             raise ValueError('Capability catalog does not match driver')
-        controller.worker = Worker(d['id'],driver,controller)
+        controller.worker = Worker(d['id'],driver,controller,write_enabled=c['write_enabled'])
         controllers[d['id']] = controller
     metadata = Metadata()
     server = http.server.HTTPServer((c['bind'],c['port']),metadata.handler())

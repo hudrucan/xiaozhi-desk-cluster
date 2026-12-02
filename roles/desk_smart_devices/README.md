@@ -1,4 +1,4 @@
-# Smart devices read-only service — pending deployment
+# Smart devices — owner service and HA power controls
 
 Step 1 has a service, scoped NATS transport, per-device majority controller,
 metadata HTTP endpoint and opt-in Ansible playbook. It has not been deployed.
@@ -34,13 +34,12 @@ revokes IO admission, drains real threads and then closes transport/listener.
 An in-flight UDP packet cannot be recalled or fenced by the plug itself.
 A future non-idempotent operation requires additional device-side safeguards.
 
-All writes are disabled: service startup requires JSON `write_enabled: false`;
-`set` returns `writes_disabled` at the signed NATS boundary; the generic worker
-refuses every non-get action; `MiioPlug.write` also raises `writes_disabled`.
-The miIO descriptor advertises `writable: false`. Setting the future flag true
-fails startup. Stage 3 must explicitly review code/tests to enable anything.
-Task 22's lower-level synthetic wire write tests are retained to protect the
-protocol implementation; they never contact the real plugs.
+Power writes require the explicit `desk_smart_devices_write_enabled: true` flag,
+a separate signing key and separate HA broker users. The default remains false
+for a matched rollout. Only boolean `power`/`channel_1`..`channel_4` are accepted;
+light services expose on/off only. No schedule/timer/inching/pulse/startup,
+countdown, colour, brightness or arbitrary configuration write exists. Firmware
+inching configured by the vendor app remains active: ON may auto-switch OFF.
 
 ## Transport and status
 
@@ -52,12 +51,11 @@ The receiver additionally checks exact subject/reply, bounded replay cache
 (20s/1024 IDs), recipient and signature. Pending requests are capped at 32 with
 1.5s timeout; grants are never cached. `status`/`get` return cached state and
 voter metadata; `lease` is the internal majority control operation. User `get`
-does not initiate additional device IO. No Core credential/admission is claimed
-or emulated; the optional Task 22 RPC prototype is not the running service's
-transport, and both paths reject writes.
+does not initiate additional device IO. Voter/control RPC and the old prototype continue to reject `set`. Power uses a
+separate HA-only subject/credential, described below.
 
 `GET http://10.10.10.1x:20227/status` has no mutation endpoint or secrets. It
-returns `write_enabled: false` and a device list: stable ID, owner, generation,
+returns the configured `write_enabled` flag and a device list: stable ID, owner, generation,
 `available`, `state: available|unknown`, `observed_at`, observed capabilities.
 The timestamp is the last successful device read, not HTTP response time.
 Lease/generation loss or observation TTL expires availability; missing/failed
@@ -85,7 +83,7 @@ PKCS7 and boolean result. Existing Xiaomi schedules remain untouched.
 
 New driver protocols (Tuya/Surplife, eWeLink/Kamoer, Jebao/ESP32) are future work.
 Adding a driver can preserve this worker/controller/transport for existing
-capability schemas; adding a platform or enabling writes needs contract review.
+capability schemas; adding a platform or any control beyond power needs contract review.
 Port 6668 alone does not identify a usable Tuya protocol. No cloud login or
 private token export is part of this role.
 
@@ -243,7 +241,7 @@ a fixed .103-first order: drain only that node's owned devices, allow other real
 voters to renew and take over, and verify a unique fresh owner per device on the
 other two nodes before stopping/updating it. Preserve voter files. Restart and
 wait the full 17s quarantine; verify three responsive voters, stable generations,
-fresh observations and writes disabled before the next node. Clear that node's
+fresh observations and the expected write flag before the next node. Clear that node's
 drain markers once healthy; returning nodes do not steal owners. Repeat for each
 node. Do not restart the next voter while another is still quarantined/offline.
 Copying/replacing Python files on a running owner before this gate is unsafe.
@@ -252,7 +250,7 @@ There is inevitably an observation/owner gap while an old grant expires and a
 new quorum elects: this single-active lease protocol cannot promise zero owner
 interruption during handoff. The rolling gate avoids stopping a **current** owner
 or losing the majority, not this inherent transition gap. Device schedules/state
-are unaffected because writes remain disabled. Abort the rollout if takeover or
+are unaffected by the rollout itself; do not send device commands during it. Abort the rollout if takeover or
 freshness gates fail. No deployment was run here.
 
 Rollback: stop/drain smart devices on all affected nodes, preserve vote files/terms,
@@ -262,7 +260,7 @@ schedules are never changed, so no device rollback is required. Freshly added
 venv/wheels can be removed after proving nothing references them. No blanket
 `/var/lib` cleanup, NATS config restore or unrelated service restart.
 
-## HA Core read-only integration (step 2)
+## HA Core integration
 
 The optional `desk_smart_devices` custom component lives in `files/desk_smart_devices/`.
 It creates switches from a **public catalog derived from the worker inventory**;
@@ -285,12 +283,10 @@ wall-clock skew conservatively makes observations unavailable. The HA entity
 registry keeps the length-framed device/capability unique ID across restarts and
 owner changes; default object IDs are `switch.aquarium_uv` and
 `switch.biotope_leds` (existing registry collisions may add suffixes). Do not
-rename device IDs after commissioning. The frontend may offer a switch toggle;
-both service methods raise `writes_disabled`, without network/device IO.
-Dashboard smart devices must use these HA entities, not worker URLs. A future write
-implementation must preserve unique IDs and be reviewed separately.
+rename device IDs after commissioning. The frontend offers power toggles only when the matched power bridge is enabled.
+Dashboard smart devices must use these HA entities, not worker URLs. Power controls preserve the same unique IDs and default entity IDs.
 
-HTTP is deliberately chosen over NATS here. Existing node RPC identities can
+HTTP is used for observations; power uses the separate signed NATS subject. Existing node RPC identities can
 request votes, and NATS subject ACLs cannot filter a signed envelope's `action`.
 A least-privilege Core reader needs a separate status subject and key/identity
 review. The existing metadata endpoint needs no shared-NATS or worker change.
@@ -300,10 +296,11 @@ read-only transport before treating the network as hostile. At 3 reads/5 seconds
 per active Core, no request causes device IO or polling on standby workers.
 
 Set `desk_homeassistant_smart_devices_enabled: true` only for reviewed preparation.
-The role stages an explicit five-file allowlist and runs `smart_devices_config.py
+The role stages an explicit seven-file allowlist and runs `smart_devices_config.py
 --prepare` against `/etc/desk-smart-devices/config.json`, extracting only stable IDs,
 names, areas and public capability descriptors into `/etc/desk-homeassistant/smart-devices.json`.
-Missing/unsupported inventory fails preparation. No new Vault key is needed.
+Missing/unsupported inventory fails preparation. Observation-only setup needs no
+new key; power controls require the separate credentials below.
 The opt-in task does **not** restart Core or modify a running generation. The
 existing HAHA `component_config.configure()` hook invokes the new installer
 while Core is stopped during activation/checkpoint. It copies the five files to
@@ -329,7 +326,7 @@ After all staged hashes match, schedule the existing controlled HA checkpoint
 with `handoff=false`: it stops the single Core, runs the install hook, certifies
 its bundle to a majority and restarts under the same owner if the lease survives.
 Expect an interruption; ownership must be observed, not assumed guaranteed.
-Verify the two HA entities and read-only errors, recorder history, every node as
+Verify the HA entities, configured power admission, recorder history, every node as
 endpoint owner in offline tests first, and positive bundle/replica readiness.
 Then test a planned HA failover only with separate authorization; restored state
 must start unavailable until new worker observations arrive. Do not change lease,
@@ -393,7 +390,7 @@ each). New subjects are `desk.ha.smart_devices.*`, markers
 2. Drain, stop and disable `desk-aquarium.service` on **all three nodes**. Verify
    every old process/UDP lane has stopped before any new service starts. Port
    20227 cannot be shared. The observation gap does not change plug power or
-   vendor schedules: both generations are read-only.
+   vendor schedules: do not issue power commands during this migration.
 3. Use the preserved **old** `install_nats.py --remove` to remove only the old
    `BEGIN/END DESK AQUARIUM USERS` block, validate the full candidate and reload.
    The new installer removes only its new block. Never restore a stale entire
@@ -403,7 +400,7 @@ each). New subjects are `desk.ha.smart_devices.*`, markers
    `/var/lib/desk-aquarium/<id>/vote.json` at the corresponding new
    `/var/lib/desk-smart-devices/<id>/vote.json`; do not reset promised terms.
    Enforce restart quarantine17s, three healthy voters, unique ownership,
-   fresh area-bearing observations and denied writes. Keep the ARM64 wheelhouse
+   fresh area-bearing observations and the configured write flag. Keep the ARM64 wheelhouse
    and complete hash lock prerequisite; this rename supplies neither.
 5. Stage the renamed HA sources through Task 24's controlled stopped-Core
    checkpoint path **before first entity creation**. Retire any old staged
@@ -447,8 +444,8 @@ the round. No desired-state replay or schedule changes occur.
 The only additional implementations are `ewelink_driver.py`, `tuya_driver.py`
 and `magic_home_driver.py`, plus registry entries. They use the existing
 cryptography dependency and Python stdlib; no vendor libraries are installed.
-Worker writes, driver writes and HA switch/light services remain hard denied
-with `writes_disabled`. Internal eWeLink HTTP **POST /zeroconf/info** is a query,
+Only the explicitly enabled power path may write; all other controls stay denied.
+Internal eWeLink HTTP **POST /zeroconf/info** is a query,
 not a channel-control operation. Tuya's 3.5 session negotiation is necessary for
 query authentication and does not set DPs.
 
@@ -567,3 +564,72 @@ normal reviewed config rollout; no device writes or protocol changes are needed.
 Turning a deployment flag off does not uninstall an activated component or undo
 registry renames. A code rollback also leaves renamed entity IDs in place; any
 reverse rename needs the same collision/user-change review and registry API.
+
+## Power-only control and read-only schedules
+
+The HA component sends one `smart_devices_set` request over the existing
+root-owned `/run/desk-cluster/bridge.sock`. The root agent admits only a ready,
+active Core owner with no checkpoint in progress. `smart_devices_api.py` uses a
+separate short-lived NATS connection, no reconnect/retry, and a distinct signing
+key. Its wall expiry is at most 2.8s and never exceeds the remaining Core permit
+minus one second. Core receives no device tokens/local keys.
+
+HA users can publish **only** `desk.ha.smart_devices.set.deskb1x`, `.deskb2x`,
+and `.deskb3x`; they can subscribe only to their own `set_reply.<node>.*`.
+No HA voter/control subjects are allowed. Worker users subscribe to their own
+set subject and publish replies, but cannot publish set requests. Existing
+signed node RPC still refuses writes. Configure all six unique broker usernames.
+
+The worker validates exact fields, capability, boolean value, device ID,
+owner generation, drain eligibility and deadline. The same per-device lock
+covers polling, writes and read-back. There is one driver write call and one
+control frame/POST/datagram; handshake/query traffic is separate. Timeout or
+lost ACK returns unknown and clears the old capability observation. There is
+no automatic command retry or write reconciliation. The next normal 5s poll
+can confirm actual state. A successful ACK is followed by a fresh read; a
+mismatch returns the observed value and an HA error, never another write.
+The HA entity is not optimistic and refreshes ordinary observations after
+confirmation. A firmware pulse may already be OFF by read-back; do not interpret
+mismatch/unknown as a reason to replay a dosing ON.
+
+Signed envelope replay prevention and a 120s/128-entry business-ID receipt cache
+avoid repeated dispatch within a generation; pending jobs are retained. Receipts
+are RAM, not a durable exactly-once ledger. Restart changes owner generation;
+old commands are rejected. A packet already sent cannot be recalled. An explicit
+second user command has a new ID and may trigger dosing again.
+
+Schedule-related attributes are read-only and bounded. eWeLink info/TXT can expose
+per-outlet `pulse`, `pulse_width_ms`, `startup`, and optional `timers`. Timers are
+labelled `timers_scope: device`, not attributed to an outlet without evidence;
+long lists are truncated with `timers_truncated: true`. `local_fields` means only
+the fields returned by firmware, not proof of a complete cloud schedule list.
+An absent field stays unknown; a returned empty timers list is distinct.
+Tuya can report `countdown_seconds` only with an explicitly reviewed
+`countdown_dp` in inventory (seconds, 0..86400); no DP is guessed or written.
+The reviewed miIO 2/1 and Magic Home query profiles do not expose schedules:
+their entities report `schedule_status: not_available_local`. All schedules
+continue to be configured only in the corresponding vendor app. No schedule
+entity/service or config mutation is added.
+
+Before enabling power, supply these private variables (never put values here):
+
+- `vault_desk_smart_devices_set_key`: >=32 characters, different from the voter key.
+- `vault_desk_smart_devices_ha_nats_users`: exactly three node entries with
+  distinct `{user,password}` identities, also distinct from worker users.
+- `desk_smart_devices_write_enabled: true` consistently for worker and HA staging.
+
+Prepare matched worker/config/installer files, apply the **acl** phase on all
+brokers, then perform the reviewed serial worker restart/drain and verify votes,
+observations and the configured flag. Stage the HA component, root bridge and
+private `/etc/desk-homeassistant/smart-devices-control.json` on all Core hosts.
+Use the existing stopped-Core certified checkpoint/handoff procedure to activate;
+do not restore an old recorder/auth DB. Run no unrelated camera-role rollout.
+The base NATS role still overwrites the owned block; reapply the smart-devices
+ACL phase after a base NATS rollout. Never restore a stale full broker config.
+
+Rollback admission first by setting the worker flag false and removing HA power
+credentials/HA ACL users through the owned installer, then roll back matched
+code through the same serial/HA checkpoint lifecycle. Draining/disabled workers
+refuse new writes; an already-sent control cannot be undone. Keep schedules,
+votes, device secrets and HA registries/recorder intact. Offline tests do not
+certify actual firmware power control, broker ACL enforcement, or real HA SDK.

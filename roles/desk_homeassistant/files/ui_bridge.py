@@ -66,6 +66,9 @@ class OnlineSync:
    if len(line)>2048:raise ValueError('Request too large')
    v=json.loads(line)
    if v=={'action':'status'}:result=self.ui_status()
+   elif v.get('action')=='smart_devices_set' and set(v)=={'action','value'}:
+    from smart_devices_api import toggle
+    result=await toggle(self,v['value'])
    elif v=={'action':'cameras'}:
     from camera_api import status
     result=await asyncio.to_thread(status)

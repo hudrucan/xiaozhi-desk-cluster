@@ -1,4 +1,4 @@
-"""Stable switch identities with explicitly disabled command methods in step 2."""
+"""Stable switch identities; power-only commands use confirmed owner read-back."""
 import time
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.exceptions import HomeAssistantError
@@ -48,7 +48,9 @@ class SmartDevicesSwitch(CoordinatorEntity,SwitchEntity):
         return self.coordinator.data[self.key].get('metadata',{}) if self.available else {}
 
     async def async_turn_on(self,**kwargs):
-        raise HomeAssistantError('writes_disabled')
+        if kwargs:raise HomeAssistantError('Only on/off is supported')
+        await self.coordinator.async_set(self.key,True)
 
     async def async_turn_off(self,**kwargs):
-        raise HomeAssistantError('writes_disabled')
+        if kwargs:raise HomeAssistantError('Only on/off is supported')
+        await self.coordinator.async_set(self.key,False)

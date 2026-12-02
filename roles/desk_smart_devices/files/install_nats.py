@@ -29,6 +29,10 @@ def candidate(old, users=None):
         raise ValueError('Unexpected NATS layout')
     if users is None:
         return text
+    ha={}
+    if set(users)=={'workers','ha'}:
+        ha,users=users['ha'],users['workers']
+        if set(ha)!=NODES:raise ValueError('Three HA power identities required')
     if set(users) != NODES or len({u['user'] for u in users.values()}) != 3:
         raise ValueError('Three distinct smart devices identities required')
     records = []
@@ -37,8 +41,16 @@ def candidate(old, users=None):
             raise ValueError('Invalid credentials')
         # Replies target requesting peers; envelope identity/correlation is checked there.
         records.append(dict(user,permissions=dict(
-            publish={'allow':[PREFIX+'.control.*',PREFIX+'.reply.*.*']},
-            subscribe={'allow':[PREFIX+'.control.'+node,PREFIX+'.reply.'+node+'.*']})))
+            publish={'allow':[PREFIX+'.control.*',PREFIX+'.reply.*.*']+([PREFIX+'.set_reply.*.*'] if ha else [])},
+            subscribe={'allow':[PREFIX+'.control.'+node,PREFIX+'.reply.'+node+'.*']+([PREFIX+'.set.'+node] if ha else [])})))
+    names=[u['user'] for u in users.values()]
+    for node,user in sorted(ha.items()):
+        if set(user)!={'user','password'} or not all(isinstance(v,str) and v for v in user.values()):raise ValueError('Invalid HA credentials')
+        names.append(user['user'])
+        records.append(dict(user,permissions=dict(
+            publish={'allow':[PREFIX+'.set.'+n for n in sorted(NODES)]},
+            subscribe={'allow':[PREFIX+'.set_reply.'+node+'.*']})))
+    if len(set(names))!=len(names):raise ValueError('Duplicate broker identities')
     block = BEGIN+''.join('    '+json.dumps(v)+'\n' for v in records)+END
     return text.replace(marker,marker+block,1)
 

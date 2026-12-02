@@ -1,8 +1,11 @@
-"""Read-only HA integration over all three existing smart devices mesh endpoints."""
+"""HA observations over all three mesh endpoints, power writes through the root bridge."""
 import asyncio
 from datetime import timedelta
 import json
 import logging
+import secrets
+import re
+from homeassistant.exceptions import HomeAssistantError
 from pathlib import Path
 import time
 
@@ -46,6 +49,40 @@ class SmartDevicesCoordinator(DataUpdateCoordinator):
         except Exception:
             # aiohttp transport failures must clear old data, not retain a good state.
             return node,None
+
+    async def async_set(self,key,value):
+        if not re.fullmatch('power|channel_[1-4]',key[1]):raise HomeAssistantError('Only power/channel on/off is supported')
+        row=(self.data or {}).get(key,{})
+        if (type(value) is not bool or row.get('owner') not in NODES or not row.get('generation')
+                or self.received_at is None or not 0<=time.monotonic()-self.received_at<15
+                or row.get('observed_at') is None or not 0<=time.time()-row['observed_at']<15):
+            raise HomeAssistantError('Smart device owner/state unavailable')
+        if row.get('write_enabled') is not True:raise HomeAssistantError('writes_disabled')
+        request=dict(action='smart_devices_set',value=dict(device=key[0],capability=key[1],value=value,
+            node=row['owner'],generation=row['generation'],request_id=secrets.token_hex(16)))
+        writer=None
+        try:
+            async with asyncio.timeout(7):
+                reader,writer=await asyncio.open_unix_connection('/run/desk-cluster/bridge.sock',limit=4096)
+                writer.write(json.dumps(request).encode()+b'\n');await writer.drain()
+                raw=await reader.readline()
+                if len(raw)>4096:raise ValueError('Bridge size')
+                answer=json.loads(raw)
+            result=answer.get('value',{}) if answer.get('ok') is True else {}
+            state=result.get('state','rejected')
+            if state!='confirmed':
+                raise HomeAssistantError('Smart device toggle '+state+'; no automatic retry')
+            # Read-back was confirmed by the owner. Refresh ordinary observations;
+            # never populate state from the requested ON/OFF value.
+            await self.async_request_refresh()
+        except HomeAssistantError:raise
+        except Exception as error:
+            raise HomeAssistantError('Smart device toggle unknown; no automatic retry') from error
+        finally:
+            if writer:
+                writer.close()
+                try:await writer.wait_closed()
+                except (OSError,ConnectionError):pass
 
     async def _async_update_data(self):
         responses = dict(await asyncio.gather(*(self.endpoint(n,ip) for n,ip in NODES.items())))

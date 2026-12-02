@@ -1,7 +1,7 @@
 ---
 - name: Run smart devices preflight before any node changes
   ansible.builtin.import_tasks: preflight.yml
-- name: Prepare isolated read-only service
+- name: Prepare isolated power-only service
   ansible.builtin.include_tasks: prepare.yml
   when: desk_smart_devices_phase == 'prepare'
 - name: Apply only the owned smart devices broker users
@@ -24,7 +24,7 @@
     use_proxy: false
     timeout: 3
   register: smart_devices_status
-  until: smart_devices_status.status == 200 and smart_devices_status.json.write_enabled is sameas false
+  until: smart_devices_status.status == 200 and smart_devices_status.json.write_enabled == desk_smart_devices_write_enabled
   retries: 15
   delay: 2
   changed_when: false

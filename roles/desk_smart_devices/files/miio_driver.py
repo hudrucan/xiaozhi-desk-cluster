@@ -4,7 +4,7 @@ from miio_client import MiioClient
 
 
 class MiioPlug:
-    capabilities = {'power': Capability('switch', 'boolean', writable=False)}
+    capabilities = {'power': Capability('switch', 'boolean', writable=True)}
 
     def __init__(self, declaration, secret):
         if declaration['model'] != 'cuco.plug.cp1':
@@ -17,4 +17,6 @@ class MiioPlug:
         return self.client.call('get_properties', None, budget)
 
     def write(self, capability, value, budget, operation_id):
-        raise PermissionError('writes_disabled')
+        from toggle_contract import power
+        if capability!='power':raise ValueError('Unsupported capability')
+        self.client.call('set_properties',power(capability,value),budget)

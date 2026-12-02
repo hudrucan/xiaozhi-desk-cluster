@@ -157,8 +157,8 @@ class Wire(unittest.TestCase):
         driver=make_driver(declaration,dict(token=TOKEN));driver.client=peer.client()
         budget=lambda:1.
         self.assertEqual(set(driver.capabilities),{'power'})
-        with self.assertRaisesRegex(PermissionError,'writes_disabled'):
-            driver.write('power',True,budget,'9'*32)
+        with self.assertRaises(ValueError):
+            driver.write('timer',True,budget,'9'*32)
         self.assertFalse(driver.read('power',budget))
         self.assertEqual([r['method'] for r in peer.requests],['get_properties'])
         with self.assertRaises(ValueError):driver.read('watts',budget)

@@ -1,11 +1,11 @@
 ---
-- name: Require explicit full-cluster read-only smart devices scope
+- name: Require explicit full-cluster smart devices scope
   ansible.builtin.assert:
     that:
       - ansible_play_hosts_all | sort == ['deskb1x','deskb2x','deskb3x']
       - desk_smart_devices_devices | map(attribute='area') | difference(['aquarium','workshop']) | length == 0
       - desk_smart_devices_phase in ['prepare','acl','start','verify']
-      - desk_smart_devices_write_enabled is sameas false
+      - desk_smart_devices_write_enabled is boolean
       - desk_smart_devices_rebalance_enabled is boolean
       - desk_smart_devices_rebalance_hold_seconds is number and desk_smart_devices_rebalance_hold_seconds is not boolean
       - desk_smart_devices_rebalance_hold_seconds >= 1
@@ -45,3 +45,12 @@
   become: false
   changed_when: false
   check_mode: false
+
+- name: Validate separate HA power credentials before enabling writes
+  ansible.builtin.assert:
+    that:
+      - vault_desk_smart_devices_set_key | default('') | length >= 32
+      - vault_desk_smart_devices_set_key != vault_desk_smart_devices_rpc_key
+      - (vault_desk_smart_devices_ha_nats_users | default({})).keys() | sort == desk_smart_devices_members.keys() | sort
+  when: desk_smart_devices_write_enabled
+  no_log: true

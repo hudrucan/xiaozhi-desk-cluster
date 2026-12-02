@@ -118,7 +118,7 @@ class Drivers(unittest.TestCase):
         for raw in (reply[:-1],reply[:-1]+b'X',reply[:3]+b'\x25'+reply[4:]):
             with self.assertRaises(ValueError):magic.decode(raw)
         for driver in (d,self.tuya(),ew.EWeLink(dict(ip='127.0.0.1',model='CK-BL602-4SW-HS',deviceid='synthetic0'),dict(deviceid='synthetic0',devicekey='synthetic'))):
-            with patch('socket.socket',side_effect=AssertionError('No write socket')),self.assertRaises(PermissionError):driver.write('power',True,self.budget,'x')
+            with patch('socket.socket',side_effect=AssertionError('No write socket')),self.assertRaises(ValueError):driver.write('timer',True,self.budget,'x')
 
     def envelope(self,data,deviceid='synthetic0'):
         iv=bytes(range(16));key=hashlib.md5(b'synthetic').digest()

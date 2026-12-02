@@ -1,6 +1,6 @@
 """Draft only: injected ownership, driver IO, bounded async signed RPC jobs.
 
-Service polling uses this bounded driver lane; writes are disabled in step 1.
+Service polling and explicitly enabled power writes share this nonqueueing lane.
 Lease/protocol are imported unchanged from desk_homeassistant, on PYTHONPATH.
 """
 import asyncio
@@ -20,13 +20,14 @@ class NotOwner(Exception):
 
 
 class Worker:
-    def __init__(self, device_id, driver, authority, monotonic=clock, wall=time.time):
+    def __init__(self, device_id, driver, authority, monotonic=clock, wall=time.time, write_enabled=False):
         self.device_id, self.driver, self.authority = device_id, driver, authority
         self.clock, self.wall = monotonic, wall
         self.lock = threading.Lock()
         self.state_lock = threading.Lock()
         self.observations = {}
         self.draining = False
+        self.write_enabled = write_enabled
 
     def budget(self, generation, deadline):
         if self.draining or not self.authority.owned() or self.authority.generation != generation:
@@ -51,24 +52,43 @@ class Worker:
                     observed_at=min((obs['observed_at'] for cap,obs in observations.items() if cap in fresh), default=None))
 
     def execute(self, request, deadline, admitted=lambda: True):
-        if request.get("action") != "get":
-            return dict(state="writes_disabled", observed=None)
+        action=request.get('action')
+        if action not in ('get','set') or (action=='set' and not self.write_enabled):
+            return dict(state='writes_disabled',observed=None)
+        if action=='set':
+            from toggle_contract import permitted
+            try:
+                if set(request)!={'action','device','generation','request_id','capability','value','deadline'} or request['device']!=self.device_id:
+                    raise ValueError('Toggle fields')
+                permitted(self.driver.capabilities[request['capability']],request['capability'],request['value'])
+            except (KeyError,ValueError,TypeError):return dict(state='rejected',observed=None)
         if not self.lock.acquire(blocking=False):
             return dict(state='busy', observed=None)
         try:
             generation = request['generation']
             def budget():
-                if not admitted():
+                if (not admitted() or (action=='set' and not getattr(self.authority,'eligible',lambda:True)())):
                     raise NotOwner()
                 return self.budget(generation, deadline)
             budget()
             cap = request['capability'];descriptor = self.driver.capabilities[cap]
+            if action=='get' and request.get('refresh'):
+                begin=getattr(self.driver,'begin_poll',None)
+                if begin:begin()
+            if action=='set':
+                with self.state_lock:self.observations.pop(cap,None)
+                # Exactly one write invocation; any exception stays unknown. No reconciliation write.
+                self.driver.write(cap,request['value'],budget,request['request_id'])
+                budget()
+                begin=getattr(self.driver,'begin_poll',None)
+                if begin:begin()
             value = descriptor.validate(self.driver.read(cap, budget))
             budget()
             with self.state_lock:
                 self.observations[cap] = dict(generation=generation, at=self.clock(), observed_at=self.wall(), value=value)
-            return dict(state='confirmed',
-                        observed={cap:value})
+            actual=value.get('on') if descriptor.kind=='light' else value
+            state='mismatch' if action=='set' and actual!=request['value'] else 'confirmed'
+            return dict(state=state,observed={cap:value})
         except Exception:
             # Keep the last confirmed value; status() expires it after 15 s, so a
             # single transient LAN miss does not flap Home Assistant availability.

@@ -87,14 +87,14 @@ def select(devices, responses, now=None):
     for device in devices:
         claims = []
         for node,body in responses.items():
-            if node not in NODES or not isinstance(body,dict) or body.get('write_enabled') is not False:
+            if node not in NODES or not isinstance(body,dict) or type(body.get('write_enabled')) is not bool:
                 continue
             rows = body.get('devices')
             if not isinstance(rows,list) or len(rows) > 16:
                 continue
             rows = [r for r in rows if isinstance(r,dict) and r.get('device') == device['id']]
             if len(rows) == 1 and rows[0].get('owner') == node:
-                claims.append(rows[0])
+                claims.append(dict(rows[0],write_enabled=body['write_enabled']))
         row = claims[0] if len(claims) == 1 else {}
         stamp = row.get('observed_at')
         valid = (row.get('area') == device['area'] and row.get('available') is True and row.get('state') == 'available'
@@ -114,5 +114,23 @@ def select(devices, responses, now=None):
                 if type(width) is int and 0<=width<=86400000: metadata['pulse_width_ms']=width
             result[(device['id'],cap)] = dict(value=value if canonical(descriptor,value) else None,
                 observed_at=stamp if valid and canonical(descriptor,value) else None)
-            if metadata: result[(device['id'],cap)]['metadata']=metadata
+            if valid:
+                result[(device['id'],cap)].update(owner=row.get('owner'),generation=row['generation'],write_enabled=row['write_enabled'])
+            schedule=raw_metadata.get('schedule_status') if isinstance(raw_metadata,dict) else None
+            if schedule in ('local_fields','not_available_local'):metadata['schedule_status']=schedule
+            remaining=raw_metadata.get('countdown_seconds') if isinstance(raw_metadata,dict) else None
+            if type(remaining) is int and 0<=remaining<=86400:metadata['countdown_seconds']=remaining
+            timers=raw_metadata.get('timers') if isinstance(raw_metadata,dict) else None
+            if valid and isinstance(timers,list):
+                clean=[]
+                for timer in timers[:16]:
+                    if not isinstance(timer,dict):continue
+                    item={k:v for k,v in timer.items() if k in ('type','at','repeat') and isinstance(v,str)
+                          and re.fullmatch(r'[a-zA-Z0-9 :*/.,+_\-]{1,96}',v)}
+                    if type(timer.get('enabled')) is bool:item['enabled']=timer['enabled']
+                    if item:clean.append(item)
+                metadata['timers']=clean
+                if raw_metadata.get('timers_scope')=='device':metadata['timers_scope']='device'
+                if raw_metadata.get('timers_truncated') is True:metadata['timers_truncated']=True
+            if valid and metadata: result[(device['id'],cap)]['metadata']=metadata
     return result

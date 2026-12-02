@@ -1,5 +1,5 @@
-"""Query-only Tuya LAN 3.3/3.5. Framing reference: TinyTuya (MIT).
-No discovery, controls, heartbeat, persistent connection or automatic retries.
+"""Tuya LAN 3.3/3.5 reads and DP1-only power control. Framing reference: TinyTuya (MIT).
+No discovery, heartbeat, persistent connection or automatic command retries.
 """
 import binascii
 import hashlib
@@ -75,7 +75,7 @@ class Tuya:
                 or not self.id or declaration.get('protocol')!=self.version
                 or declaration['model'] not in ('co2_reactor','printer_3d')):
             raise ValueError('Invalid Tuya definition')
-        self.capabilities = {'power':Capability('switch','boolean')}
+        self.capabilities = {'power':Capability('switch','boolean',writable=True)}
         if declaration['model']=='printer_3d':
             self.capabilities.update({name:Capability('sensor','number',unit=unit) for name,unit in
                 [('power_w','W'),('voltage_v','V'),('current_a','A')]})
@@ -86,9 +86,16 @@ class Tuya:
                 if type(scale) not in (int,float) or not 0<scale<=1: raise ValueError('Invalid energy scale')
                 self.energy_scale = scale
                 self.capabilities['energy_kwh'] = Capability('sensor','number',unit='kWh')
-        self.cache = None; self.at = 0.
+        self.cache = None; self.at = 0.; self.metadata={}
+        self.countdown_dp=declaration.get('countdown_dp')
+        if self.countdown_dp is not None and (not isinstance(self.countdown_dp,str)
+                or not self.countdown_dp.isdecimal() or not 1<int(self.countdown_dp)<256):
+            raise ValueError('Invalid reviewed countdown DP')
 
-    def query(self,budget):
+    def query(self,budget,toggle=None):
+        if toggle is not None:
+            from toggle_contract import power
+            power('power',toggle)
         budget()
         with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as sock:
             sock.settimeout(min(.8,budget())); sock.connect((self.ip,6668)); budget()
@@ -105,13 +112,22 @@ class Tuya:
                 send(frame35(2,5,hmac.digest(key,remote,'sha256'),key))
                 mixed = bytes(a^b for a,b in zip(local,remote))
                 key = AESGCM(key).encrypt(local[:12],mixed,None)[:16]
-                send(frame35(3,16,b'{}',key))
+                if toggle is None:send(frame35(3,16,b'{}',key))
+                else:
+                    raw=json.dumps({'protocol':5,'t':int(time.time()),'data':{'dps':{'1':toggle}}},separators=(',',':')).encode()
+                    send(frame35(3,13,b'3.5'+b'\0'*12+raw,key))
             else:
                 raw = json.dumps(dict(gwId=self.id,devId=self.id,uid=self.id,t=str(int(time.time()))),separators=(',',':')).encode()
-                send(frame33(1,10,ecb(key,raw)))
+                if toggle is None:send(frame33(1,10,ecb(key,raw)))
+                else:
+                    raw=json.dumps(dict(devId=self.id,uid=self.id,t=str(int(time.time())),dps={'1':toggle}),separators=(',',':')).encode()
+                    send(frame33(1,7,b'3.3'+b'\0'*12+ecb(key,raw)))
             # Some firmware first sends an empty ACK. Bound both frames and deadline.
             for _ in range(4):
                 seq,cmd,raw = receive(sock,budget,self.version,key)
+                if toggle is not None:
+                    if (cmd not in (7,8,13) or (self.version=='3.3' and seq not in (0,1))):raise ValueError('Unexpected control ACK')
+                    return None  # Framing/retcode checked; worker confirms with a separate read.
                 if not raw: continue
                 if cmd not in (8,10,16) or (self.version=='3.3' and seq not in (0,1)):
                     raise ValueError('Unexpected response')
@@ -135,6 +151,9 @@ class Tuya:
         try:
             if self.cache is None:
                 self.cache = self.query(budget); self.at = time.monotonic()
+                self.metadata={'power':{}}
+                remaining=self.cache.get(self.countdown_dp) if self.countdown_dp else None
+                if type(remaining) is int and 0<=remaining<=86400:self.metadata['power']['countdown_seconds']=remaining
             dp,scale = {'power':('1',1),'power_w':('19',.1),'voltage_v':('20',.1),
                         'current_a':('18',.001),'energy_kwh':('17',getattr(self,'energy_scale',1))}[capability]
             value = self.cache.get(dp)
@@ -147,5 +166,9 @@ class Tuya:
             self.cache = None
             raise
 
-    def write(self,*args,**kwargs):
-        raise PermissionError('writes_disabled')
+    def write(self,capability,value,budget,operation_id):
+        from toggle_contract import power
+        power(capability,value)
+        if capability!='power':raise ValueError('Unsupported capability')
+        self.cache=None
+        self.query(budget,toggle=value)

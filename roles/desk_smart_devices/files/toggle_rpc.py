@@ -1,0 +1,73 @@
+"""Separate HA-only signed subject. Voter/control RPC never admits device writes."""
+import asyncio
+import copy
+import math
+import re
+import time
+from lease import clock
+from protocol import encoded,pack,unpack
+from toggle_contract import permitted
+from worker import PREFIX
+
+
+class ToggleRPC:
+    def __init__(self,config,controllers):
+        self.c,self.controllers=config,controllers
+        self.jobs={};self.nonces={};self.tasks=set()
+
+    async def received(self,msg,bus):
+        v=None
+        try:
+            if not self.c['write_enabled'] or msg.subject!=PREFIX+'.set.'+self.c['node']:return
+            v=unpack(msg.data,self.c['set_key'])
+            if (set(v)!={'sender','recipient','id','at','action','value'} or v['action']!='set'
+                    or v['recipient']!=self.c['node']
+                    or msg.reply!=PREFIX+'.set_reply.'+v['sender']+'.'+v['id']):return
+            self.nonces={k:t for k,t in self.nonces.items() if clock()-t<20}
+            nonce=v['sender'],v['id']
+            if nonce in self.nonces or len(self.nonces)>=1024:return
+            self.nonces[nonce]=clock()
+            result=await self.submit(v['value'],v['sender'])
+            out=pack(dict(sender=self.c['node'],recipient=v['sender'],id=v['id'],at=time.time(),ok=True,value=result),self.c['set_key'])
+        except Exception:
+            if v is None:return
+            out=pack(dict(sender=self.c['node'],recipient=v['sender'],id=v['id'],at=time.time(),ok=False,value={'state':'rejected'}),self.c['set_key'])
+        await bus.publish(msg.reply,out)
+
+    async def submit(self,value,sender):
+        if (not isinstance(value,dict) or set(value)!={'device','generation','request_id','capability','value','deadline'}
+                or len(encoded(value))>2048):raise ValueError('Toggle fields')
+        for key in ('generation','request_id'):
+            if not isinstance(value[key],str) or not re.fullmatch('[a-f0-9]{32}',value[key]):raise ValueError('Toggle identity')
+        controller=self.controllers[value['device']];worker=controller.worker
+        from toggle_contract import power
+        power(value['capability'],value['value'])
+        if value['capability'] not in worker.driver.capabilities:raise ValueError('Unknown capability')
+        permitted(worker.driver.capabilities[value['capability']],value['capability'],value['value'])
+        # Business ID survives envelope changes. Generation changes on service restart;
+        # old-generation commands are refused even though this bounded receipt cache is RAM.
+        self.jobs={k:j for k,j in self.jobs.items() if not j['done'] or clock()-j['at']<120}
+        key=sender,value['request_id'];old=self.jobs.get(key)
+        if old:
+            if old['request']!=value:raise ValueError('Conflicting request ID')
+            return copy.deepcopy(old['result'])
+        expiry=value['deadline']
+        if type(expiry) not in (int,float) or not math.isfinite(expiry) or not 0<expiry-time.time()<=3:
+            raise ValueError('Expired toggle')
+        if len(self.jobs)>=128:raise ValueError('Toggle capacity')
+        deadline=clock()+min(3,expiry-time.time())
+        worker.budget(value['generation'],deadline)
+        job=dict(request=copy.deepcopy(value),done=False,at=clock(),result={'state':'pending','observed':None})
+        self.jobs[key]=job
+        # Retain the job even if the requester goes away; never cancel a live device thread.
+        task=asyncio.create_task(self.run(worker,job,deadline))
+        self.tasks.add(task);task.add_done_callback(self.tasks.discard)
+        return await asyncio.shield(task)
+
+    async def run(self,worker,job,deadline):
+        result=await asyncio.to_thread(worker.execute,dict(job['request'],action='set'),deadline)
+        job.update(done=True,at=clock(),result=result)
+        return copy.deepcopy(result)
+
+    async def close(self):
+        await asyncio.gather(*self.tasks,return_exceptions=True)

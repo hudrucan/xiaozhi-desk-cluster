@@ -8,4 +8,5 @@
     'bind': desk_smart_devices_members[inventory_hostname], 'port': 20227,
     'servers': desk_smart_devices_members.values() | map('regex_replace', '^(.*)$', 'nats://\\1:4222') | list,
     'key': vault_desk_smart_devices_rpc_key,
+    'set_key': (vault_desk_smart_devices_set_key | default('')) if desk_smart_devices_write_enabled else '',
     'nats': vault_desk_smart_devices_nats_users[inventory_hostname]} | to_nice_json }}

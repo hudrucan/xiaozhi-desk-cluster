@@ -1,0 +1,45 @@
+"""Power-only write boundary, shared by driver and authenticated RPC admission."""
+import re
+import json
+
+
+def power(capability, value):
+    if (not isinstance(capability,str) or not re.fullmatch(r'power|channel_[1-4]',capability)
+            or type(value) is not bool):
+        raise ValueError('Only boolean power/channel toggles are permitted')
+    return value
+
+
+def permitted(descriptor, capability, value):
+    power(capability,value)
+    if (not descriptor.writable or descriptor.write_semantics!='absolute_state'
+            or (descriptor.platform,descriptor.kind) not in (('switch','boolean'),('light','light'))):
+        raise ValueError('Capability is not a power toggle')
+
+
+def schedules(metadata):
+    """Bounded public projection only. Never expose arbitrary device info/config."""
+    if not isinstance(metadata,dict):return {'schedule_status':'not_available_local'}
+    out={}
+    for key in ('pulse','startup'):
+        if metadata.get(key) in ('on','off','stay'):out[key]=metadata[key]
+    for key,limit in (('pulse_width_ms',86400000),('countdown_seconds',86400)):
+        if type(metadata.get(key)) is int and 0<=metadata[key]<=limit:out[key]=metadata[key]
+    timers=[]
+    source=metadata.get('timers')
+    for row in metadata.get('timers',[])[:16] if isinstance(metadata.get('timers'),list) else []:
+        if not isinstance(row,dict):continue
+        clean={}
+        for key in ('type','at','repeat'):
+            value=row.get(key)
+            if isinstance(value,str) and re.fullmatch(r'[a-zA-Z0-9 :*/.,+_\-]{1,96}',value):clean[key]=value
+        if type(row.get('enabled')) in (bool,int) and row['enabled'] in (0,1):clean['enabled']=bool(row['enabled'])
+        if clean:
+            if len(json.dumps(dict(out,timers=timers+[clean])))>448:break
+            timers.append(clean)
+    if isinstance(source,list):
+        out['timers']=timers
+        out['timers_scope']='device'
+        if len(timers)<len(source):out['timers_truncated']=True
+    out['schedule_status']='local_fields' if out else 'not_available_local'
+    return out
