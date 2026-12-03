@@ -212,14 +212,20 @@ main .content>#live{padding-top:0}
 .cam-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;border-top:1px solid rgba(94,75,49,.4);flex-wrap:wrap}
 .cam-bar .meta{color:var(--muted);font-size:13px}
 .cam-bar .meta strong{color:var(--text);font-weight:600;margin-right:8px}
-.cam-ptz{position:absolute;right:clamp(8px,2vw,16px);top:50%;transform:translateY(-50%);display:grid;grid-template-columns:repeat(3,40px);gap:3px}
-.cam-ptz button{width:40px;height:40px;padding:0;border:1px solid var(--border);border-radius:9px;background:rgba(11,9,6,.68);color:var(--text);font-size:19px;cursor:pointer}
-.cam-ptz button:hover:not(:disabled){border-color:var(--accent);background:rgba(42,35,26,.88)}
-.cam-ptz button:disabled{opacity:.55;cursor:wait}
-.cam-ptz [data-ptz="up"]{grid-area:1/2}
-.cam-ptz [data-ptz="left"]{grid-area:2/1}
-.cam-ptz [data-ptz="right"]{grid-area:2/3}
-.cam-ptz [data-ptz="down"]{grid-area:3/2}
+.cam-ptz{position:absolute;right:clamp(10px,2vw,16px);top:50%;transform:translateY(-50%);width:88px;height:88px;border-radius:50%;background:rgba(11,9,6,.62);border:1px solid rgba(244,234,216,.14);box-shadow:0 6px 20px rgba(0,0,0,.35);backdrop-filter:blur(6px);opacity:.82;transition:opacity .2s}
+.cam-ptz:hover,.cam-ptz:focus-within{opacity:1}
+.cam-ptz button{position:absolute;width:32px;height:32px;padding:0;display:grid;place-items:center;border:0;border-radius:50%;background:transparent;color:#f4ead8;cursor:pointer;transition:color .15s,background .15s}
+.cam-ptz button svg{width:22px;height:22px;fill:currentColor;display:block}
+.cam-ptz button:hover:not(:disabled){color:var(--accent);background:rgba(244,234,216,.08)}
+.cam-ptz button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.cam-ptz button:disabled{opacity:.4;cursor:wait}
+.cam-ptz [data-ptz="up"]{top:4px;left:50%;transform:translateX(-50%)}
+.cam-ptz [data-ptz="down"]{bottom:4px;left:50%;transform:translateX(-50%)}
+.cam-ptz [data-ptz="left"]{left:4px;top:50%;transform:translateY(-50%)}
+.cam-ptz [data-ptz="right"]{right:4px;top:50%;transform:translateY(-50%)}
+.cam-ptz::after{content:"";position:absolute;left:50%;top:50%;width:6px;height:6px;margin:-3px 0 0 -3px;border-radius:50%;background:rgba(244,234,216,.35)}
+:fullscreen .cam-ptz{top:auto;bottom:calc(72px + env(safe-area-inset-bottom,0px));right:calc(18px + env(safe-area-inset-right,0px));transform:none}
+@media (pointer:coarse){.cam-ptz{width:104px;height:104px}.cam-ptz button{width:40px;height:40px}}
 #ptz-status:not(:empty){display:block;margin-top:4px}
 .seg{display:inline-flex;border:1px solid var(--border);border-radius:9px;overflow:hidden}
 .seg button{background:none;border:0;padding:6px 12px;color:var(--muted);font:600 12px Inter,sans-serif}
@@ -311,10 +317,10 @@ desk-camera-video { visibility:hidden; }
             <span class="cam-zoom" hidden></span>
             <div class="cam-reconnect"><span>Connecting…</span><button type="button" class="icon-btn" hidden>Retry</button></div>
             <div class="cam-ptz" role="group" aria-label="Move camera" hidden>
-              <button type="button" data-ptz="up" aria-label="Move up">↑</button>
-              <button type="button" data-ptz="left" aria-label="Move left">←</button>
-              <button type="button" data-ptz="right" aria-label="Move right">→</button>
-              <button type="button" data-ptz="down" aria-label="Move down">↓</button>
+              <button type="button" data-ptz="up" aria-label="Move up"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.41,15.41L12,10.83L16.59,15.41L18,14L12,8L6,14L7.41,15.41Z"/></svg></button>
+              <button type="button" data-ptz="left" aria-label="Move left"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.41,16.58L10.83,12L15.41,7.41L14,6L8,12L14,18L15.41,16.58Z"/></svg></button>
+              <button type="button" data-ptz="right" aria-label="Move right"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.59,16.58L13.17,12L8.59,7.41L10,6L16,12L10,18L8.59,16.58Z"/></svg></button>
+              <button type="button" data-ptz="down" aria-label="Move down"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.41,8.58L12,13.17L16.59,8.58L18,10L12,16L6,10L7.41,8.58Z"/></svg></button>
             </div>
           </div>
           <div class="cam-bar">
