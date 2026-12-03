@@ -93,7 +93,7 @@ class DetailSensor(CoordinatorEntity,SensorEntity):
             if meta.get('schedule_status') not in ('cloud','local_fields'):return None
             updated=meta.get('schedule_updated_at')
             if meta['schedule_status']=='cloud' and (type(updated) not in (int,float) or not 0<=time.time()-updated<=630):return None
-            return next_schedule(meta.get('timers',[]))
+            return next_schedule(meta.get('timers',[]),device=self.device)
         if self.kind=='pulse':
             values=[row.get('metadata',{}) for row in self.rows()]
             widths=[v['pulse_width_ms']/1000 for v in values if v.get('pulse')=='on' and type(v.get('pulse_width_ms')) is int]

@@ -139,7 +139,7 @@ def select(devices, responses, now=None):
 
 
 # Display only: never schedules work or sends commands.
-def next_schedule(timers, now=None):
+def next_schedule(timers, now=None, device=None):
     from datetime import datetime, timedelta, timezone
     from zoneinfo import ZoneInfo
     now=datetime.now(timezone.utc) if now is None else now
@@ -203,4 +203,5 @@ def next_schedule(timers, now=None):
     if not choices:return None
     stamp,action,channel=min(choices,key=lambda item:item[0])
     value=stamp.astimezone(vietnam).strftime('%H:%M')+' '+action
-    return value+(' '+channel if isinstance(channel,str) else '')
+    if not isinstance(channel,str):return value
+    return value+' '+(entity_name(device,channel) if device else channel)

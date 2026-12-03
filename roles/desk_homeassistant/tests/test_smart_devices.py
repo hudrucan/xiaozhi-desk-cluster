@@ -554,7 +554,7 @@ class Adapter(unittest.IsolatedAsyncioTestCase):
         indexed={e.entity_id:e for e in entities}
         self.assertEqual(set(indexed),{'sensor.dosing_next_schedule','sensor.dosing_pulse','sensor.bar_light_next_schedule','sensor.bar_light_color'})
         schedule=indexed['sensor.dosing_next_schedule']
-        self.assertEqual(schedule.native_value,'09:00 on channel_2')
+        self.assertEqual(schedule.native_value,'09:00 on Channel 2')
         self.assertEqual(schedule.extra_state_attributes['display_timezone'],'Asia/Ho_Chi_Minh')
         self.assertEqual(schedule.extra_state_attributes['timers'][0]['channel'],'channel_2')
         self.assertEqual(indexed['sensor.dosing_pulse'].native_value,4)
@@ -587,3 +587,6 @@ class Adapter(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(next_('61 24 * * *','cron'))
         self.assertIsNone(next_('0 7 * * *','cron',timezone='Invalid/Zone'))
         self.assertIsNone(MODEL.next_schedule([dict(type='on',at='21:00',repeat='daily',enabled=False)],now))
+        timer=[dict(at='21:00',repeat='daily',action='on',enabled=True,channel='channel_2')]
+        self.assertEqual(MODEL.next_schedule(timer,now,device=dict(labels={'channel_2':'Water change'})),'21:00 on Water change')
+        self.assertEqual(MODEL.next_schedule(timer,now,device=dict(labels={})),'21:00 on Channel 2')
