@@ -86,6 +86,7 @@ class Tuya:
                 if type(scale) not in (int,float) or not 0<scale<=1: raise ValueError('Invalid energy scale')
                 self.energy_scale = scale
                 self.capabilities['energy_kwh'] = Capability('sensor','number',unit='kWh')
+        self.refresh_dps=[18,19,20] if declaration['model']=='printer_3d' and self.version=='3.5' else []
         self.cache = None; self.at = 0.; self.metadata={}
         self.countdown_dp=declaration.get('countdown_dp')
         if self.countdown_dp is not None and (not isinstance(self.countdown_dp,str)
@@ -96,7 +97,7 @@ class Tuya:
         if toggle is not None:
             from toggle_contract import power
             power('power',toggle)
-        budget()
+        budget(); pushed={}
         with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as sock:
             sock.settimeout(min(.8,budget())); sock.connect((self.ip,6668)); budget()
             def send(packet):
@@ -112,7 +113,16 @@ class Tuya:
                 send(frame35(2,5,hmac.digest(key,remote,'sha256'),key))
                 mixed = bytes(a^b for a,b in zip(local,remote))
                 key = AESGCM(key).encrypt(local[:12],mixed,None)[:16]
-                if toggle is None:send(frame35(3,16,b'{}',key))
+                if toggle is None and self.refresh_dps:
+                    # Metering DPs answer DP_QUERY from a stale cache until the plug is
+                    # asked to re-measure (UPDATEDPS); it then pushes them as STATUS.
+                    send(frame35(3,18,json.dumps({'dpId':self.refresh_dps}).encode(),key))
+                    end=time.monotonic()+1.
+                    while not pushed and time.monotonic()<end:
+                        try:_,cmd,raw=receive(sock,lambda:min(budget(),max(.05,end-time.monotonic())),self.version,key)
+                        except (socket.timeout,TimeoutError):break
+                        if cmd==8 and raw:pushed=self.dps(raw)
+                if toggle is None:send(frame35(4 if self.refresh_dps else 3,16,b'{}',key))
                 else:
                     raw=json.dumps({'protocol':5,'t':int(time.time()),'data':{'dps':{'1':toggle}}},separators=(',',':')).encode()
                     send(frame35(3,13,b'3.5'+b'\0'*12+raw,key))
@@ -128,19 +138,25 @@ class Tuya:
                 if toggle is not None:
                     if (cmd not in (7,8,13) or (self.version=='3.3' and seq not in (0,1))):raise ValueError('Unexpected control ACK')
                     return None  # Framing/retcode checked; worker confirms with a separate read.
-                if not raw: continue
+                if not raw or (self.version=='3.5' and cmd!=16): continue  # late ACK/push
                 if cmd not in (8,10,16) or (self.version=='3.3' and seq not in (0,1)):
                     raise ValueError('Unexpected response')
-                if raw.startswith(self.version.encode()+b'\0'*12): raw = raw[15:]
-                if self.version=='3.3': raw = ecb(key,raw,True)
-                data = json.loads(raw)
-                if not isinstance(data,dict) or any(data[k]!=self.id for k in ('devId','gwId') if k in data):
-                    raise ValueError('Device identity mismatch')
-                nested=data.get('data')
-                dps = data.get('dps',nested.get('dps') if isinstance(nested,dict) else None)
-                if not isinstance(dps,dict): raise ValueError('Missing DPs')
-                return dps
+                if self.version=='3.3':
+                    if raw.startswith(b'3.3'+b'\0'*12): raw = raw[15:]
+                    raw = ecb(key,raw,True)
+                return {**self.dps(raw),**pushed}
             raise ValueError('No status')
+
+    def dps(self,raw):
+        # 3.5 STATUS pushes carry "3.5" plus 12 non-zero header bytes before JSON.
+        if self.version=='3.5' and raw[:3]==b'3.5': raw=raw[15:]
+        data = json.loads(raw)
+        if not isinstance(data,dict) or any(data[k]!=self.id for k in ('devId','gwId') if k in data):
+            raise ValueError('Device identity mismatch')
+        nested=data.get('data')
+        dps = data.get('dps',nested.get('dps') if isinstance(nested,dict) else None)
+        if not isinstance(dps,dict): raise ValueError('Missing DPs')
+        return dps
 
     def begin_poll(self):
         self.cache = None
