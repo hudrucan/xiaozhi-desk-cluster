@@ -293,10 +293,10 @@ desk-camera-video { visibility:hidden; }
 <div class="ambient ambient-one"></div><div class="ambient ambient-two"></div>
 <div class="app-shell">
   <aside class="sidebar">
-    <a class="brand" href="#live" aria-label="Cameras"><span class="brand-mark" aria-hidden="true"><span></span><span></span></span><span><strong>Cameras</strong><small>Desk cluster service</small></span></a>
+    <a class="brand" href="#all" aria-label="Cameras"><span class="brand-mark" aria-hidden="true"><span></span><span></span></span><span><strong>Cameras</strong><small>Desk cluster service</small></span></a>
     <nav class="navigation" aria-label="Camera views">
-      <a class="active" href="#live" aria-label="Live" aria-current="page"><span aria-hidden="true">01</span>Live</a>
-      <a href="#all" aria-label="All cameras"><span aria-hidden="true">02</span>All cameras</a>
+      <a class="active" href="#all" aria-label="All cameras" aria-current="page"><span aria-hidden="true">01</span>All cameras</a>
+      <a href="#live" aria-label="Live"><span aria-hidden="true">02</span>Live</a>
       <a href="/" aria-label="Cluster"><span aria-hidden="true">←</span>Cluster</a>
     </nav>
     <div class="sidebar-status"><div class="status-row"><span class="status-dot warn"></span><span>Camera relay</span><strong id="relay-state" class="warn">Checking</strong></div><p id="relay-summary">3 cameras · WebRTC / MSE</p></div>
@@ -304,10 +304,10 @@ desk-camera-video { visibility:hidden; }
   <main>
     <header class="topbar"><div class="topbar-title"><button class="icon-btn sidebar-toggle" type="button" id="sidebar-toggle" aria-label="Hide sidebar" aria-pressed="false">◧</button><div><p class="eyebrow">Desk cluster · Services</p><h1>Cameras</h1></div></div><div class="topbar-actions"><span class="save-state">LAN only</span><span class="badge" role="status"><i></i><span id="online-count">— online</span></span></div></header>
     <div class="content">
-      <section class="page-section active" id="live" aria-label="Live camera">
+      <section class="page-section" id="live" aria-label="Live camera">
         <div class="cam-tabs" role="group" aria-label="Camera">
           <button class="cam-tab active" type="button" data-camera="bed" aria-pressed="true"><i class="warn" aria-hidden="true"></i>Bed</button>
-          <button class="cam-tab" type="button" data-camera="living" aria-pressed="false"><i class="warn" aria-hidden="true"></i>Living room</button>
+          <button class="cam-tab" type="button" data-camera="living" aria-pressed="false"><i class="warn" aria-hidden="true"></i>Makeup</button>
           <button class="cam-tab" type="button" data-camera="guess" aria-pressed="false"><i class="warn" aria-hidden="true"></i>Guess</button>
         </div>
         <article class="panel cam-stage" id="stage" tabindex="0" aria-label="Live video">
@@ -334,10 +334,10 @@ desk-camera-video { visibility:hidden; }
           </div>
         </article>
       </section>
-      <section class="page-section" id="all" aria-label="All cameras">
+      <section class="page-section active" id="all" aria-label="All cameras">
         <div class="wall-head"><div><p class="eyebrow">Overview</p><h2>All cameras</h2></div><div class="wall-actions"><div class="seg" role="group" aria-label="Quality"><button class="on" type="button" data-quality="hd" aria-pressed="true">HD</button><button type="button" data-quality="sd" aria-pressed="false">SD</button></div><button class="icon-btn" type="button" data-fullscreen="wall">⛶ Full screen</button></div></div>
         <div class="cam-wall" id="wall">
-          {% for id, name in [('bed', 'Bed'), ('living', 'Living room'), ('guess', 'Guess')] %}
+          {% for id, name in [('bed', 'Bed'), ('living', 'Makeup'), ('guess', 'Guess')] %}
           <div class="wall-cell" data-feed="{{ id }}">
             <div class="cam-picture"></div>
             <button class="wall-open" type="button" data-open="{{ id }}" aria-label="Open {{ name }} live"></button>
@@ -346,7 +346,7 @@ desk-camera-video { visibility:hidden; }
             <div class="cam-reconnect"><span>Connecting…</span><button type="button" class="icon-btn" aria-label="Retry {{ name }}" hidden>Retry</button></div>
           </div>
           {% endfor %}
-          <div class="wall-info"><strong>3 cameras</strong><span id="wall-quality">HD streams</span><span id="wall-summary">Checking camera relay…</span><span class="faint">Tap a camera to open it alone</span></div>
+          <div class="wall-info"><strong>3 cameras</strong><span id="wall-quality">HD streams</span><span id="wall-summary">Checking camera relay…</span><span class="faint">Select to watch live</span></div>
         </div>
       </section>
     </div>

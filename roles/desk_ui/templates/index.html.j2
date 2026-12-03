@@ -223,7 +223,7 @@
 <div id="details" hidden></div>
 <details class="dc-dns" id="dns-health" aria-label="DNS health"><summary><span><span data-icon="arrow"></span>DNS health</span><span id="dns-health-summary">Waiting for telemetry…</span></summary><div id="dns-health-content"></div></details>
 <h2 class="dc-services-title">Services</h2><nav class="dc-services" aria-label="Cluster services"><a class="dc-service" href="/aquarium"><div class="dc-service-title"><span data-icon="aquarium"></span>Aquarium</div><p>Lights, UV, dosing and CO2 schedules.</p><div class="dc-service-bottom"><span>/aquarium</span><span data-icon="arrow"></span></div></a>
-<a class="dc-service" href="/cameras"><div class="dc-service-title"><span data-icon="camera"></span>Cameras</div><p>Watch Bed, Living room and Guess.</p><div class="dc-service-bottom"><span id="cameras-status">— online</span><span data-icon="arrow"></span></div></a>
+<a class="dc-service" href="/cameras"><div class="dc-service-title"><span data-icon="camera"></span>Cameras</div><p>Watch Bed, Makeup and Guess.</p><div class="dc-service-bottom"><span id="cameras-status">— online</span><span data-icon="arrow"></span></div></a>
 {% if desk_homeassistant_enabled | default(false) | bool %}
 <a class="dc-service" href="http://{{ dashboard_management_vip | default('192.168.1.186') }}:8123/"><div class="dc-service-title"><span data-icon="layers"></span>Home Assistant</div><p id="homeassistant-checkpoint">Recovery from the last clean checkpoint.</p><div class="dc-service-bottom"><span id="homeassistant-status">Checking Core…</span><span data-icon="arrow"></span></div></a>
 {% endif %}

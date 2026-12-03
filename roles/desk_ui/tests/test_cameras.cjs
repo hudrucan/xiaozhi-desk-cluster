@@ -8,7 +8,7 @@ const {test} = require('node:test');
 const source = fs.readFileSync(path.join(__dirname, '../files/cameras-view.js'), 'utf8')
     .replace(/^import .*;$/m, '');
 
-function fixture() {
+function fixture(initialHash = '#live') {
     const active = new Set();
     let stopped = 0;
     let now = Date.now();
@@ -86,7 +86,7 @@ function fixture() {
     }[selector]);
 
     const window = Object.assign(new EventTarget(), {MediaSource: class {}});
-    let hash = '';
+    let hash = initialHash;
     const location = {
         get hash() { return hash; },
         set hash(value) {
@@ -406,7 +406,7 @@ test('Arrow keys respect typing, visibility and camera status', async () => {
     assert.deepEqual(JSON.parse(f.moves[0].options.body), {camera: 'bed', direction: 'down'});
     f.moves[0].resolve({ok: true, json: async () => ({state: 'unknown', reason: 'outcome_unknown'})});
     await settle();
-    assert.equal(f.elements.get('#ptz-status').textContent, 'Camera move could not be confirmed.');
+    assert.equal(f.elements.get('#ptz-status').textContent, 'Unconfirmed · check view');
     f.location.hash = '#all';
     assert.equal(f.pad.hidden, true);
     f.arrows[0].click();
@@ -416,4 +416,12 @@ test('Arrow keys respect typing, visibility and camera status', async () => {
     assert.equal(f.pad.hidden, true);
     assert.equal(key(false), false);
     assert.equal(f.moves.length, 1);
+});
+
+test('Opening /cameras without a hash shows all cameras', () => {
+    const f = fixture('');
+    assert.equal(f.location.hash, '#all');
+    assert.equal(f.elements.get('#all').classes.has('active'), true);
+    assert.equal(f.elements.get('#live').classes.has('active'), false);
+    assert.deepEqual(f.streams().sort(), ['bed_hd', 'cam161_hd', 'cam163_hd']);
 });

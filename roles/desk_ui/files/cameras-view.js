@@ -3,7 +3,7 @@ import {VideoRTC} from './cameras/vendor/video-rtc.js';
 
 const cameras = {
     bed: {name: 'Bed', stream: 'bed'},
-    living: {name: 'Living room', stream: 'cam161'},
+    living: {name: 'Makeup', stream: 'cam161'},
     guess: {name: 'Guess', stream: 'cam163'},
 };
 const ids = Object.keys(cameras);
@@ -389,8 +389,8 @@ let status = {};
 let statusRequest;
 
 function selectView() {
-    if (!location.hash) history.replaceState(null, '', '#live');
-    section = location.hash === '#all' ? 'all' : 'live';
+    if (!location.hash) history.replaceState(null, '', '#all');
+    section = location.hash === '#live' ? 'live' : 'all';
     for (const [id, node] of Object.entries(sections)) node.classList.toggle('active', section === id);
     for (const link of nav) {
         const active = link.hash === '#' + section;
@@ -478,14 +478,14 @@ async function moveCamera(direction) {
             signal: request.signal,
         });
         const result = await response.json();
-        if (response.status === 503) move.message = 'Camera control unavailable.';
-        else if (result.reason === 'busy') move.message = 'Camera is busy.';
-        else if (result.state === 'rejected') move.message = 'Camera move rejected.';
+        if (response.status === 503) move.message = 'No owner · retry';
+        else if (result.reason === 'busy') move.message = 'Busy · retry';
+        else if (result.state === 'rejected') move.message = 'Not sent · retry';
         else if (!response.ok || !['acknowledged', 'reconciled'].includes(result.state)) {
-            move.message = 'Camera move could not be confirmed.';
+            move.message = 'Unconfirmed · check view';
         }
     } catch {
-        move.message = 'Camera move could not be confirmed.';
+        move.message = 'Unconfirmed · check view';
     } finally {
         clearTimeout(timeout);
         move.pending = false;
