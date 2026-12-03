@@ -2172,7 +2172,7 @@ func (d *Dashboard) handle(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/aquarium-view.js":
 		w.Header().Set("Content-Type", "application/javascript")
-		http.ServeFile(w, r, "/etc/desk-ui/aquarium-card.js")
+		http.ServeFile(w, r, "/etc/desk-ui/aquarium-view.js")
 		return
 	case "/aquarium":
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")

@@ -1,7 +1,7 @@
-const vm=require('node:vm'),fs=require('node:fs'),assert=require('node:assert/strict');let Card,timers=[];
+const vm=require('node:vm'),fs=require('node:fs'),assert=require('node:assert/strict');let timers=[];
 class Element{attachShadow(){this.shadowRoot={innerHTML:'',addEventListener(){},querySelector(){return null}};}}
-const ctx={window:{},HTMLElement:Element,customElements:{get:n=>n==='home-assistant'?true:Card,define:(n,c)=>{Card=c},whenDefined:()=>Promise.resolve()},Date,Map,setTimeout:f=>(timers.push(f),timers.length),clearTimeout(){}};
-vm.runInNewContext(fs.readFileSync('roles/desk_homeassistant/files/desk_cluster/aquarium-card.js','utf8'),ctx);
+const ctx={window:{},HTMLElement:Element,Date,Map,setTimeout:f=>(timers.push(f),timers.length),clearTimeout(){}};
+vm.runInNewContext(fs.readFileSync('roles/desk_ui/files/aquarium-view.js','utf8'),ctx);
 const r=ctx.window.DeskAquarium;assert.equal(r.points({enabled:true,at:'30 22 * * *',repeat:'cron',timezone:'UTC'}),330);
 const actualTimers=[['08:00','#D6E7FF',60],['09:30','#FFFFFF',100],['13:00','#96CBFF',15],['16:00','#FFFFE8',75],['19:00','#FFE3C7',70]].map(([at,color,brightness])=>({at,color,brightness,type:'color',action:'on',repeat:'daily',enabled:true}));
 actualTimers.push({at:'21:00',type:'off',action:'off',repeat:'daily',enabled:true});
@@ -66,24 +66,7 @@ html=r.render([{id:'bar_light',name:'Light',timers:changed}],true,at('11:20'),tr
 assert(!r.render([{id:'bar_light',name:'Light',timers:[]}],true).includes('class="band"'));
 assert(!r.render([{id:'bar_light',name:'Light',timers:[{...changed[0],enabled:false},changed[1]]}],true).includes('class="band"'));
 assert(!r.render([{id:'bar_light',name:'Light',timers:[{...changed[0],color:'red;position:fixed'},changed[1]]}],true).includes('position:fixed'));
-const c=new Card();c.setConfig({});let calls=[];const hass={connection:{connected:true},states:{'switch.aquarium_uv':{state:'off',last_updated:'2026-01-01',attributes:{friendly_name:'UV'}}},callService:async(...args)=>calls.push(args)};c.hass=hass;c.toggle('switch.aquarium_uv');assert.equal(calls.length,1);assert(c.shadowRoot.innerHTML.includes('Sending'));c.toggle('switch.aquarium_uv');assert.equal(calls.length,1);timers[0]();assert(c.devices.some(d=>d.entity==='switch.aquarium_uv'&&d.state==='Unknown'));
-hass.states['switch.aquarium_uv']={state:'on',last_updated:'2026-01-02',attributes:{}};c.hass=hass;assert(c.devices.some(d=>d.entity==='switch.aquarium_uv'&&d.state==='On'));
-hass.connection.connected=false;c.hass=hass;c.toggle('switch.aquarium_uv');assert.equal(calls.length,1);assert(c.shadowRoot.innerHTML.includes('Stale'));console.log('Aquarium renderer/card PASS');
-
-// HA uses the deployed light's timers, ahead of optional sensor attributes.
-hass.connection.connected=true;
-hass.states['light.bar_light']={state:'on',last_updated:'2026-01-01',attributes:{timers:changed}};
-hass.states['sensor.bar_light_next_schedule']={state:'10:00 on',attributes:{timers:actualTimers}};
-c.hass=hass;assert.equal(JSON.stringify(c.devices.find(d=>d.entity==='light.bar_light').timers),JSON.stringify(changed));
-assert(!c.shadowRoot.innerHTML.includes('Unconfirmed'));assert(!c.shadowRoot.innerHTML.includes('Aquarium ·'));
-assert.equal((c.shadowRoot.innerHTML.match(/class="track" data-kind="dosing"/g) || []).length, 1);
-assert.equal((c.shadowRoot.innerHTML.match(/data-id="switch\.dosing_/g) || []).length, 4);
-console.log('PASS: shared timeline and clock, real preset hue and brightness, UTC dosing, midnight, HA controls');
-
-hass.states['sensor.dosing_next_schedule'] = {state:'03:30 on',attributes:{timers:devices.find(d=>d.id==='dosing').timers.filter(t=>t.channel)}};
-c.hass = hass;
-assert(c.shadowRoot.innerHTML.includes('Water change · Daily 03:30'));
-assert.equal((c.shadowRoot.innerHTML.match(/<h3>Dosing<\/h3>/g) || []).length, 1);
+console.log('Aquarium renderer PASS');
 
 async function testClusterPower() {
   const page = fs.readFileSync('roles/desk_ui/templates/aquarium.html.j2', 'utf8');

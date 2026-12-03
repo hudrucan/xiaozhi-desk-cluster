@@ -103,7 +103,6 @@ const weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const dosingNames = new Map([
   ['channel_1', 'Macros'], ['channel_2', 'Water change'], ['channel_3', 'Micros'], ['channel_4', 'Fe'],
 ]);
-const dosingEntities = ['dosing_macros', 'dosing_water_change', 'dosing_micros', 'dosing_fe'];
 const laneOrder = new Map([
   'bar_light', 'biotope_leds', 'aquarium_uv', 'dosing', 'co2_reactor', 'printer_3d',
 ].map((id, index) => [id, index]));
@@ -405,17 +404,4 @@ window.DeskAquarium = {
   percent, timelineSegments, timerList, scheduledDays, dayLabel, switchDetails, actionFor,
   lightPreset, timerFallback, dosingNames, dosingLabel,
 };
-const ids=['switch.aquarium_uv','switch.biotope_leds','switch.co2_reactor','light.bar_light','switch.dosing_macros','switch.dosing_water_change','switch.dosing_micros','switch.dosing_fe'];
-class AquariumCard extends HTMLElement{
- constructor(){super();this.attachShadow({mode:'open'});this.pending=new Map();this.uncertain=new Map();this.shadowRoot.addEventListener('click',e=>{const id=e.target.dataset.id;if(id)this.toggle(id);});}
- setConfig(config){this.config=config;}
- set hass(hass){this._hass=hass;this.paint();}
- getCardSize(){return 12;}
- connectedCallback(){this.clock=setInterval(()=>this.paint(),15000);}
- disconnectedCallback(){clearInterval(this.clock);for(const p of this.pending.values())clearTimeout(p.timer);this.pending.clear();}
- paint(){if(!this._hass)return;const states=this._hass.states;const devices=ids.map(id=>{const e=states[id];const device=id.split('.')[1];const schedule=states['sensor.'+(device.startsWith('dosing_')?'dosing':device)+'_next_schedule'];let state=!e||e.state==='unavailable'?'Unavailable':e.state==='unknown'?'Unknown':['on','off'].includes(e.state)?(e.state==='on'?'On':'Off'):'Unknown';const metadata=schedule?.attributes||{};const status=metadata.schedule_status;if(status==='cloud_auth_expired')state='Cloud auth expired';if(status==='cloud_stale')state='Stale';if(this._hass.connection?.connected===false)state='Stale';if(this.uncertain.has(id)){if(e?.last_updated!==this.uncertain.get(id))this.uncertain.delete(id);else state='Unknown';}if(e?.attributes?.owner_conflict===true)state='Owner conflict';const pending=this.pending.get(id);if(pending){if(e?.state!==pending.before&&['on','off'].includes(e?.state)){clearTimeout(pending.timer);this.pending.delete(id);}else state='Sending';}const color=states['sensor.bar_light_color']?.state;return {color:device==='bar_light'&&/^#[0-9a-f]{6}$/i.test(color)?color:null,id:device.startsWith('dosing_')?'dosing':device,entity:id,name:e?.attributes?.friendly_name||device.replaceAll('_',' '),state,timers:(Array.isArray(e?.attributes?.timers)?e.attributes.timers:Array.isArray(metadata.timers)?metadata.timers:[]).filter(t=>!device.startsWith('dosing_')||!t.channel||t.channel==='channel_'+(dosingEntities.indexOf(device)+1)).map(t=>device.startsWith('dosing_')&&!t.channel?{...t,channel:'channel_'+(dosingEntities.indexOf(device)+1)}:t),next:schedule?.state==='unknown'?null:schedule?.state,schedule_state:status==='cloud_auth_expired'?'Cloud auth expired':device.startsWith('dosing_')&&Number.isFinite(Number(states['sensor.dosing_pulse']?.state))?'Pulse · '+states['sensor.dosing_pulse'].state+' s':''};});this.devices=devices;mount(this.shadowRoot,devices,true,new Date(),this._hass.themes?.darkMode);}
- async toggle(id){const d=this.devices?.find(d=>d.entity===id);if(!d||!['On','Off'].includes(d.state)||this.pending.has(id))return;const before=this._hass.states[id].state;const timer=setTimeout(()=>{this.pending.delete(id);this.uncertain.set(id,this._hass.states[id]?.last_updated);this.paint();},3000);this.pending.set(id,{before,timer});this.paint();try{await this._hass.callService(id.split('.')[0],before==='on'?'turn_off':'turn_on',{entity_id:id});}catch{clearTimeout(timer);this.pending.delete(id);this.uncertain.set(id,this._hass.states[id]?.last_updated);this.paint();}}
-}
-function register(){if(!customElements.get('desk-aquarium-card'))customElements.define('desk-aquarium-card',AquariumCard);}
-if(customElements.get('home-assistant'))register();else customElements.whenDefined('home-assistant').then(register);
 })();

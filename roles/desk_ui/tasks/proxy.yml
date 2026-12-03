@@ -23,8 +23,8 @@
         mode: '0644'
     - name: Install shared Aquarium renderer
       ansible.builtin.copy:
-        src: "{{ desk_repo_root }}/roles/desk_homeassistant/files/desk_cluster/aquarium-card.js"
-        dest: /etc/desk-ui/aquarium-card.js
+        src: "{{ desk_repo_root }}/roles/desk_ui/files/aquarium-view.js"
+        dest: /etc/desk-ui/aquarium-view.js
         mode: '0644'
     - name: Install the public page assets
       ansible.builtin.import_tasks: assets.yml
