@@ -56,6 +56,14 @@
     group: root
     mode: '0600'
   no_log: true
+- name: Stage optional read-only cloud sessions (empty disables cloud fetching)
+  ansible.builtin.copy:
+    content: '{{ vault_desk_smart_devices_cloud | default({}) | to_nice_json }}'
+    dest: /etc/desk-smart-devices/cloud.json
+    owner: root
+    group: root
+    mode: '0600'
+  no_log: true
 - name: Install smart devices broker users for the separate ACL phase
   ansible.builtin.copy:
     content: "{{ ({'workers':vault_desk_smart_devices_nats_users,'ha':vault_desk_smart_devices_ha_nats_users} if desk_smart_devices_write_enabled else vault_desk_smart_devices_nats_users) | to_nice_json }}"

@@ -110,7 +110,7 @@ class Metadata:
         self.payload = b'{"devices":[],"write_enabled":false}'
         self.at = 0.
 
-    def update(self,controllers):
+    def update(self,controllers,cloud=None):
         rows=[]
         for controller in controllers.values():
             row=controller.public()
@@ -121,12 +121,24 @@ class Metadata:
                 row['metadata']={cap:schedules(metadata.get(cap,{})) for cap in driver.capabilities}
             if row['available'] and row['owner']==getattr(controller,'node',None) and 'metadata' not in row:
                 row['metadata']={cap:{'schedule_status':'not_available_local'} for cap in driver.capabilities}
+            if cloud and row['available'] and row['owner']==getattr(controller,'node',None):
+                extra=cloud.metadata(controller.device,controller.generation)
+                if extra:
+                    # Device-wide list appears once, not once per outlet/measurement.
+                    first=next(iter(driver.capabilities))
+                    row.setdefault('metadata',{}).setdefault(first,{}).update(extra)
             rows.append(row)
         policy = next((getattr(getattr(c,'placement',None),'rebalance',None)
                        for c in controllers.values()),None)
         payload = dict(devices=rows,write_enabled=any(getattr(getattr(c,'worker',None),'write_enabled',False) for c in controllers.values()))
         if policy is not None: payload['rebalance'] = policy.status()
         body = json.dumps(payload,allow_nan=False).encode()
+        if len(body)>60000:
+            for row in rows:
+                for value in row.get('metadata',{}).values():
+                    if 'timers' in value:
+                        value.pop('timers');value['timers_truncated']=True
+            body=json.dumps(payload,allow_nan=False).encode()
         with self.lock:
             self.payload = body
             self.at = clock()
@@ -156,7 +168,7 @@ class Metadata:
         return Handler
 
 
-async def serve(c,secrets,root='/var/lib/desk-smart-devices',connect=None):
+async def serve(c,secrets,root='/var/lib/desk-smart-devices',connect=None,cloud_credentials=None):
     validate(c)
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -174,6 +186,8 @@ async def serve(c,secrets,root='/var/lib/desk-smart-devices',connect=None):
             raise ValueError('Capability catalog does not match driver')
         controller.worker = Worker(d['id'],driver,controller,write_enabled=c['write_enabled'])
         controllers[d['id']] = controller
+    from cloud_schedules import CloudSchedules
+    cloud=CloudSchedules(controllers,cloud_credentials or {},root)
     metadata = Metadata()
     server = http.server.HTTPServer((c['bind'],c['port']),metadata.handler())
     server.timeout = .5
@@ -193,8 +207,9 @@ async def serve(c,secrets,root='/var/lib/desk-smart-devices',connect=None):
                  asyncio.create_task(placement.rebalance.run(stop))]
         tasks += [asyncio.create_task(c.run(stop)) for c in controllers.values()]
         tasks += [asyncio.create_task(poll(c,stop)) for c in controllers.values()]
+        tasks.append(asyncio.create_task(cloud.run(stop)))
         while not stop.is_set():
-            metadata.update(controllers)
+            metadata.update(controllers,cloud)
             try:
                 await asyncio.wait_for(stop.wait(),.25)
             except TimeoutError:
@@ -218,7 +233,12 @@ def main():
         c = private_json('/etc/desk-smart-devices/config.json')
         validate(c)
         secrets = private_json('/etc/desk-smart-devices/device-secrets.json')
-        asyncio.run(serve(c,secrets))
+        path=Path('/etc/desk-smart-devices/cloud.json')
+        try:cloud=private_json(path) if path.exists() else {}
+        except Exception:
+            logging.warning('Optional cloud credentials unavailable; local polling continues')
+            cloud={}
+        asyncio.run(serve(c,secrets,cloud_credentials=cloud))
     except Exception:
         raise SystemExit('Smart devices startup failed; configuration/dependency details withheld')
 

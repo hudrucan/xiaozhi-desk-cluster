@@ -294,18 +294,20 @@ class Adapter(unittest.IsolatedAsyncioTestCase):
         entities=[]
         for platform in (self.switch,sensor,light):
             await platform.async_setup_entry(self.hass,self.entry,entities.extend)
-        self.assertEqual({e.entity_id for e in entities},{
+        existing=[e for e in entities if not isinstance(e,sensor.DetailSensor)]
+        self.assertEqual({e.entity_id for e in existing},{
             'switch.aquarium_uv','switch.biotope_leds','switch.co2_reactor',
             *('switch.dosing_'+label for label in ('macros','water_change','micros','fe')),
             'switch.printer_3d','sensor.printer_3d_power','sensor.printer_3d_voltage',
             'sensor.printer_3d_current','light.bar_light'})
-        self.assertEqual(len(entities),12)
-        for entity in entities:
+        self.assertEqual(len(existing),12)
+        self.assertEqual(len(entities),20)
+        for entity in existing:
             self.assertTrue(entity._attr_has_entity_name)
             cap=entity.key[1]
             self.assertEqual(entity._attr_unique_id,MODEL.identity(*entity.key)[0])
             if cap=='power':self.assertIsNone(entity._attr_name)
-        self.assertEqual(next(e for e in entities if e.key==('dosing','channel_1'))._attr_name,'Macros')
+        self.assertEqual(next(e for e in existing if e.key==('dosing','channel_1'))._attr_name,'Macros')
         dosing=next(d for d in devices if d['id']=='dosing')
         renamed=self.switch.SmartDevicesSwitch(coordinator,dict(dosing,labels={'channel_1':'Nutrients A'}),'channel_1')
         self.assertEqual(renamed._attr_name,'Nutrients A')
@@ -409,14 +411,14 @@ class Adapter(unittest.IsolatedAsyncioTestCase):
         light=load('smart_devices_ha_fixture.light',COMPONENT/'light.py')
         entities=[]
         for module in (self.switch,sensor,light):await module.async_setup_entry(self.hass,self.entry,entities.extend)
-        self.assertEqual(len(entities),5)
+        self.assertEqual(len(entities),8)
         indexed={e.suggested_object_id:e for e in entities}
         self.assertFalse(indexed['printer_3d'].is_on)
         self.assertEqual(indexed['printer_3d_voltage'].native_value,231.5)
         self.assertEqual(indexed['printer_3d_current'].native_value,.25)
         lamp=indexed['bar_light'];self.assertTrue(lamp.is_on);self.assertEqual(lamp.extra_state_attributes['observed_rgbw'],[168,149,131,0])
         self.assertEqual(lamp._attr_supported_color_modes,{'onoff'})
-        self.assertEqual(len({e._attr_unique_id for e in entities}),5)
+        self.assertEqual(len({e._attr_unique_id for e in entities}),8)
         for call in (lamp.async_turn_on,lamp.async_turn_off,lamp.async_toggle):
             with self.assertRaisesRegex(Exception,'Only on/off'):await call(brightness=255)
         rows[0]['observed']['power_w']=True;rows[1]['observed']['power']['rgb']=[999,0,0]
@@ -528,3 +530,60 @@ class Adapter(unittest.IsolatedAsyncioTestCase):
         # Cancellation is never swallowed by a generic transport exception handler.
         with patch.object(self.session,'get',side_effect=asyncio.CancelledError):
             with self.assertRaises(asyncio.CancelledError):await coordinator.endpoint('deskb1x','10.10.10.11')
+
+    async def test_schedule_sensors_vietnam_next_channels_pulse_color_and_staleness(self):
+        from datetime import datetime,timezone
+        devices=MODEL.catalog(dict(version=1,devices=[
+            dict(id='dosing',area='aquarium',capabilities={f'channel_{i}':dict(platform='switch',kind='boolean') for i in range(1,5)}),
+            dict(id='bar_light',area='aquarium',capabilities={'power':dict(platform='light',kind='light')})]))
+        now=time.time()
+        metadata={f'channel_{i}':dict(pulse='on',pulse_width_ms=4000) for i in range(1,5)}
+        metadata['channel_1'].update(schedule_status='cloud',schedule_updated_at=now,timers_scope='device',
+            timers=[dict(type='repeat',at='0 2 * * *',repeat='cron',timezone='UTC',enabled=True,action='on',channel='channel_2')])
+        raw=[dict(device='dosing',area='aquarium',owner='deskb2x',generation='b'*32,available=True,state='available',
+            observed_at=now,observed={f'channel_{i}':False for i in range(1,5)},metadata=metadata),
+            dict(device='bar_light',area='aquarium',owner='deskb1x',generation='a'*32,available=True,state='available',
+            observed_at=now,observed={'power':dict(on=True,rgb=[168,149,131],white=0)},
+            metadata={'power':dict(schedule_status='local_fields',timers=[])})]
+        responses={r['owner']:dict(write_enabled=False,devices=[r]) for r in raw}
+        data=MODEL.select(devices,responses,now)
+        coordinator=types.SimpleNamespace(data=data,devices=devices,last_update_success=True,received_at=time.monotonic())
+        self.hass.data[self.component.DOMAIN]=coordinator
+        sensor=load('smart_devices_ha_fixture.sensor',COMPONENT/'sensor.py')
+        entities=[];await sensor.async_setup_entry(self.hass,self.entry,entities.extend)
+        indexed={e.entity_id:e for e in entities}
+        self.assertEqual(set(indexed),{'sensor.dosing_next_schedule','sensor.dosing_pulse','sensor.bar_light_next_schedule','sensor.bar_light_color'})
+        schedule=indexed['sensor.dosing_next_schedule']
+        self.assertEqual(schedule.native_value,'09:00 on channel_2')
+        self.assertEqual(schedule.extra_state_attributes['display_timezone'],'Asia/Ho_Chi_Minh')
+        self.assertEqual(schedule.extra_state_attributes['timers'][0]['channel'],'channel_2')
+        self.assertEqual(indexed['sensor.dosing_pulse'].native_value,4)
+        self.assertEqual(indexed['sensor.bar_light_color'].native_value,'#A89583')
+        # Distinct channel pulse widths cannot be represented by one misleading value.
+        coordinator.data[('dosing','channel_2')]['metadata']['pulse_width_ms']=5000
+        self.assertIsNone(indexed['sensor.dosing_pulse'].native_value)
+        self.assertEqual(indexed['sensor.dosing_pulse'].extra_state_attributes['channel_2'],5)
+        coordinator.data[('dosing','channel_1')]['metadata']['schedule_updated_at']=now-631
+        self.assertIsNone(schedule.native_value)
+        coordinator.data[('dosing','channel_1')]['metadata']={'schedule_status':'cloud_auth_expired'}
+        self.assertIsNone(schedule.native_value);self.assertTrue(schedule.available)
+        self.assertEqual(schedule.extra_state_attributes['schedule_status'],'cloud_auth_expired')
+        coordinator.received_at=time.monotonic()-16
+        self.assertFalse(schedule.available);self.assertIsNone(indexed['sensor.bar_light_color'].native_value)
+
+    async def test_next_schedule_dates_cron_weekdays_disabled_and_unknown(self):
+        from datetime import datetime,timezone
+        now=datetime(2026,12,3,0,0,tzinfo=timezone.utc)  # Thursday, 07:00 Vietnam.
+        def next_(at,repeat,**extra):
+            return MODEL.next_schedule([dict(at=at,repeat=repeat,action='off',enabled=True,**extra)],now)
+        self.assertEqual(next_('21:00','daily'),'21:00 off')
+        self.assertEqual(next_('20:00','Mon,Tue,Wed,Thu,Fri'),'20:00 off')
+        self.assertEqual(next_('0 2 * * *','cron',timezone='UTC'),'09:00 off')
+        self.assertEqual(next_('30 9 * * 1-5','cron'),'09:30 off')
+        self.assertEqual(next_('2026-12-03T03:00:00Z','none'),'10:00 off')
+        self.assertIsNone(next_('2020-01-01 03:00','none'))
+        for repeat in ('none','unsupported_calendar','0000000'):
+            self.assertIsNone(next_('21:00',repeat))
+        self.assertIsNone(next_('61 24 * * *','cron'))
+        self.assertIsNone(next_('0 7 * * *','cron',timezone='Invalid/Zone'))
+        self.assertIsNone(MODEL.next_schedule([dict(type='on',at='21:00',repeat='daily',enabled=False)],now))

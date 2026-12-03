@@ -1,6 +1,7 @@
 """Power-only write boundary, shared by driver and authenticated RPC admission."""
 import re
 import json
+import math
 
 
 def power(capability, value):
@@ -30,16 +31,20 @@ def schedules(metadata):
     for row in metadata.get('timers',[])[:16] if isinstance(metadata.get('timers'),list) else []:
         if not isinstance(row,dict):continue
         clean={}
-        for key in ('type','at','repeat'):
+        for key in ('type','at','repeat','action','channel','timezone'):
             value=row.get(key)
             if isinstance(value,str) and re.fullmatch(r'[a-zA-Z0-9 :*/.,+_\-]{1,96}',value):clean[key]=value
         if type(row.get('enabled')) in (bool,int) and row['enabled'] in (0,1):clean['enabled']=bool(row['enabled'])
         if clean:
-            if len(json.dumps(dict(out,timers=timers+[clean])))>448:break
+            if len(json.dumps(dict(out,timers=timers+[clean])))>3200:break
             timers.append(clean)
     if isinstance(source,list):
         out['timers']=timers
         out['timers_scope']='device'
         if len(timers)<len(source):out['timers_truncated']=True
     out['schedule_status']='local_fields' if out else 'not_available_local'
+    if metadata.get('schedule_status') in ('cloud','cloud_auth_expired','cloud_error','cloud_not_supported','cloud_stale'):
+        out['schedule_status']=metadata['schedule_status']
+    stamp=metadata.get('schedule_updated_at')
+    if type(stamp) in (int,float) and math.isfinite(stamp) and stamp>0:out['schedule_updated_at']=stamp
     return out

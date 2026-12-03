@@ -91,7 +91,7 @@ class Boundary(unittest.TestCase):
         self.assertEqual(schedules({'timers':[]}),{'timers':[],'timers_scope':'device','schedule_status':'local_fields'})
         value=schedules({'timers':[{'enabled':True,'at':'1'*96,'repeat':'2'*96,'type':'repeat','token':'private'}]*1000})
         self.assertEqual(value['timers_scope'],'device');self.assertTrue(value['timers_truncated'])
-        self.assertLess(len(json.dumps(value)),600);self.assertNotIn('private',json.dumps(value))
+        self.assertLess(len(json.dumps(value)),3500);self.assertNotIn('private',json.dumps(value))
 
 
 class Wires(unittest.TestCase):

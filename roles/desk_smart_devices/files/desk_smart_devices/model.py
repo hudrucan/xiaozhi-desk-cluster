@@ -117,7 +117,7 @@ def select(devices, responses, now=None):
             if valid:
                 result[(device['id'],cap)].update(owner=row.get('owner'),generation=row['generation'],write_enabled=row['write_enabled'])
             schedule=raw_metadata.get('schedule_status') if isinstance(raw_metadata,dict) else None
-            if schedule in ('local_fields','not_available_local'):metadata['schedule_status']=schedule
+            if schedule in ('local_fields','not_available_local','cloud','cloud_auth_expired','cloud_error','cloud_not_supported','cloud_stale'):metadata['schedule_status']=schedule
             remaining=raw_metadata.get('countdown_seconds') if isinstance(raw_metadata,dict) else None
             if type(remaining) is int and 0<=remaining<=86400:metadata['countdown_seconds']=remaining
             timers=raw_metadata.get('timers') if isinstance(raw_metadata,dict) else None
@@ -125,12 +125,82 @@ def select(devices, responses, now=None):
                 clean=[]
                 for timer in timers[:16]:
                     if not isinstance(timer,dict):continue
-                    item={k:v for k,v in timer.items() if k in ('type','at','repeat') and isinstance(v,str)
+                    item={k:v for k,v in timer.items() if k in ('type','at','repeat','action','channel','timezone') and isinstance(v,str)
                           and re.fullmatch(r'[a-zA-Z0-9 :*/.,+_\-]{1,96}',v)}
                     if type(timer.get('enabled')) is bool:item['enabled']=timer['enabled']
                     if item:clean.append(item)
                 metadata['timers']=clean
                 if raw_metadata.get('timers_scope')=='device':metadata['timers_scope']='device'
                 if raw_metadata.get('timers_truncated') is True:metadata['timers_truncated']=True
+            updated=raw_metadata.get('schedule_updated_at') if isinstance(raw_metadata,dict) else None
+            if type(updated) in (int,float) and math.isfinite(updated) and updated>0:metadata['schedule_updated_at']=updated
             if valid and metadata: result[(device['id'],cap)]['metadata']=metadata
     return result
+
+
+# Display only: never schedules work or sends commands.
+def next_schedule(timers, now=None):
+    from datetime import datetime, timedelta, timezone
+    from zoneinfo import ZoneInfo
+    now=datetime.now(timezone.utc) if now is None else now
+    vietnam=ZoneInfo('Asia/Ho_Chi_Minh')
+    choices=[]
+    def match(field,value,lo,hi):
+        for part in field.split(','):
+            base,slash,step=part.partition('/')
+            step=int(step) if slash else 1
+            if step<1:raise ValueError()
+            if base=='*':start,end=lo,hi
+            elif '-' in base:start,end=map(int,base.split('-'))
+            else:start=end=int(base)
+            if not lo<=start<=end<=hi:raise ValueError()
+            if start<=value<=end and (value-start)%step==0:return True
+        return False
+    for timer in timers:
+        if timer.get('enabled') is not True:continue
+        action=timer.get('action')
+        if action not in ('on','off'):
+            action={'on_default':'on','on':'on','off':'off'}.get(timer.get('type'))
+        if action not in ('on','off'):continue
+        try:
+            zone=ZoneInfo(timer.get('timezone','Asia/Ho_Chi_Minh'))
+            local=now.astimezone(zone);at=timer.get('at','');repeat=timer.get('repeat','none')
+            cron=at.split() if repeat=='cron' else None
+            if repeat in ('unsupported_calendar','unsupported_countdown'):continue
+            if cron:
+                if len(cron)!=5:continue
+                # Parse once; bound the search to eight local dates.
+                minutes=[n for n in range(60) if match(cron[0],n,0,59)]
+                hours=[n for n in range(24) if match(cron[1],n,0,23)]
+                target=None
+                for offset in range(8):
+                    date=local+timedelta(days=offset)
+                    day=match(cron[2],date.day,1,31);week=match(cron[4],(date.weekday()+1)%7,0,6)
+                    calendar=(day or week) if cron[2]!='*' and cron[4]!='*' else (day and week)
+                    if not calendar or not match(cron[3],date.month,1,12):continue
+                    for hour in hours:
+                        for minute in minutes:
+                            t=date.replace(hour=hour,minute=minute,second=0,microsecond=0)
+                            if t>now:target=t;break
+                        if target is not None:break
+                    if target is not None:break
+                if target is None:continue
+            elif len(at)>5:
+                target=datetime.fromisoformat(at.replace('Z','+00:00'))
+                if target.tzinfo is None:target=target.replace(tzinfo=zone)
+                if target<=now:continue
+            else:
+                hour,minute=map(int,at.split(':'));target=None
+                for offset in range(8):
+                    t=(local+timedelta(days=offset)).replace(hour=hour,minute=minute,second=0,microsecond=0)
+                    day=('Mon','Tue','Wed','Thu','Fri','Sat','Sun')[t.weekday()]
+                    allowed=(repeat=='daily' or repeat=='weekdays' and t.weekday()<5
+                        or repeat=='weekend' and t.weekday()>=5 or day in repeat.split(','))
+                    if allowed and t>now:target=t;break
+                if target is None:continue
+            choices.append((target.astimezone(timezone.utc),action,timer.get('channel')))
+        except (ValueError,TypeError,KeyError):continue
+    if not choices:return None
+    stamp,action,channel=min(choices,key=lambda item:item[0])
+    value=stamp.astimezone(vietnam).strftime('%H:%M')+' '+action
+    return value+(' '+channel if isinstance(channel,str) else '')

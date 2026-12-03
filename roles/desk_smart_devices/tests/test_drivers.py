@@ -92,6 +92,24 @@ class Drivers(unittest.TestCase):
             if cmd==5:self.assertEqual(raw,hmac.digest(KEY,remote,'sha256'))
         self.assertEqual(commands,[3,5,16]);self.assertTrue(wire.closed)
 
+    def test_tuya35_printer_requests_fresh_metering_before_query(self):
+        local=b'L'*16;remote=b'Z'*16
+        session=AESGCM(KEY).encrypt(local[:12],bytes(a^b for a,b in zip(local,remote)),None)[:16]
+        push=b'3.5'+b'\0'*6+b'^%\0\0\0\1'+b'{"protocol":4,"data":{"dps":{"18":145,"19":178,"20":2311}}}'
+        stale=b'{"dps":{"1":true,"18":0,"19":0,"20":2315}}'
+        for replies,watts in (([self.reply35(8,push,session),self.reply35(18,b'',session),self.reply35(16,stale,session)],17.8),):
+            with self.subTest(watts=watts):
+                replies=[self.reply35(4,remote+hmac.digest(KEY,local,'sha256'),KEY)]+replies
+                wire=Wire(replies,6668);d=self.tuya('3.5')
+                with patch('tuya_driver.os.urandom',side_effect=lambda n:local if n==16 else b'N'*n),patch('tuya_driver.socket.socket',return_value=wire):
+                    self.assertAlmostEqual(d.read('power_w',self.budget),watts);self.assertTrue(d.read('power',self.budget))
+                commands=[];bodies={}
+                for packet in wire.sent:
+                    _,zero,seq,cmd,n=struct.unpack('>IHIII',packet[:18]);commands.append(cmd)
+                    key=KEY if cmd in (3,5) else session
+                    bodies[cmd]=AESGCM(key).decrypt(packet[18:30],packet[30:-4],packet[4:18])
+                self.assertEqual(commands,[3,5,18,16]);self.assertEqual(json.loads(bodies[18]),{'dpId':[18,19,20]})
+
     def test_bad_checksum_wrong_identity_missing_dp_timeout_and_gcm(self):
         for packet in [self.reply33({'devId':'other','dps':{'1':True}}),self.reply33({'dps':{}}),
                        self.reply33({'dps':{'1':'on'}}),self.reply33({'dps':{'1':True}})[:-1]+b'X',b'']:

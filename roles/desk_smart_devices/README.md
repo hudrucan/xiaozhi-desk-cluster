@@ -651,3 +651,91 @@ code through the same serial/HA checkpoint lifecycle. Draining/disabled workers
 refuse new writes; an already-sent control cannot be undone. Keep schedules,
 votes, device secrets and HA registries/recorder intact. Offline tests do not
 certify actual firmware power control, broker ACL enforcement, or real HA SDK.
+
+## Optional cloud schedule reads (Task 32)
+
+Cloud schedules are display data. They do not execute, repair or synchronize
+schedules. Device/app schedules and all power toggle behavior remain separate.
+The current device owner fetches at most once per 600 seconds per ownership
+generation, on a separate thread lane. Other voters never fetch that device.
+Generation/eligibility/deadline checks bracket IO; results expire after 630
+seconds. Socket timeouts are at most three seconds, with a four-second fetch
+budget. System DNS and an in-flight thread cannot be forcibly cancelled; the
+local polling/event loop remains independent.
+
+`cloud_schedules.py` permits only these operations over verified HTTPS, without
+proxies or redirects:
+
+| Provider | Schedule read | Authentication renewal |
+| --- | --- | --- |
+| Xiaomi | `POST /app/scene/list`, `st_id=8`, `did=<did>`, empty `identify` (no category filter) | GET serviceLogin with passToken, then its restricted Xiaomi STS URL |
+| eWeLink | `GET /v2/device/thing/status?type=1&id=<deviceid>&params=timers` | `POST /v2/user/refresh` |
+
+There is no cloud device control or timer/scene create/update/delete route.
+Only the configured provider hosts are allowed (Xiaomi regional api.io.mi.com,
+account.xiaomi.com; regional CoolKit apia.coolkit.cc).
+This application allowlist is not a host firewall egress rule.
+
+The user runs `scripts/smart-devices-cloud-login.py` interactively. Accounts,
+and passwords are hidden; a password is never persisted. The
+script atomically updates only `vault_desk_smart_devices_cloud` in the existing
+current-user-owned, nonsymlink 0600 JSON `secret/smart-devices/vars.yml`. Do not
+run another writer against that file during login. Xiaomi needs the reviewed
+hash-matched token-extractor source; eWeLink uses reviewed SonoffLAN base/cloud
+modules and aiohttp. The helper installs nothing. This session's prepared
+`scratchpad/login-smart-cloud.sh` provides `xiaomi [qr|password]` and `ewelink` commands. QR/captcha images are private temporary files removed on exit.
+The minimal sessions and public device mapping have this shape (no real values):
+
+```json
+{"accounts":{"ewelink":{"region":"as","at":"<session>","rt":"<refresh>","appid":"<app>","expires_at":0}},"devices":{"dosing":{"provider":"ewelink","deviceid":"<id>","timezone":"Asia/Ho_Chi_Minh"}}}
+```
+
+Xiaomi stores user_id/pass_token/service_token/ssecurity/region/expiry.
+The prepare phase stages that variable as root-only `/etc/desk-smart-devices/cloud.json`.
+An empty object disables cloud reads. Optional missing/malformed credentials or
+cache do not stop local power polling. Successful token renewals are persisted
+0600 under `/var/lib/desk-smart-devices/cloud-PROVIDER.json`, tied to the seed
+credential hash. A new login supersedes that cache. These renewed sessions are
+node-local: rotated/revoked refresh credentials can require a new login after
+failover. No distributed refresh-token synchronization is claimed.
+
+Tuya cloud schedules for co2_reactor/printer_3d are deferred at the user's
+request. No Tuya project, cloud credentials or cloud client is needed in this
+change. Existing LAN status/control and any local schedule metadata remain.
+Their generic next-schedule sensor can remain unknown when no local schedule
+is available.
+
+The bounded public projection contains at most 16 timers, roughly 3.2 KiB per
+device, with type/at/repeat/enabled and known action/channel/timezone only.
+Truncation is explicit. It includes schedule_updated_at and cloud status;
+transport errors never change device availability. Holidays/countdowns whose
+semantics cannot be evaluated remain in attributes without a guessed next time.
+Xiaomi `identify` is an optional scene category, not the device selector.
+Using a DID there can silently hide schedules. Select the DID explicitly and
+leave that filter empty. This endpoint does not cover every Mi Home automation.
+
+HA adds six `sensor.<device>_next_schedule` entities, `sensor.dosing_pulse` in
+seconds, and `sensor.bar_light_color` as RGB hex. The original entity IDs and
+unique IDs are preserved. Schedule state displays the next supported event in
+Asia/Ho_Chi_Minh, with raw sanitized timers as attributes; cloud error, stale or
+unknown schedules have an unknown state. Cron display supports numeric fields,
+lists, ranges and steps over eight future dates; it is not an automation engine.
+Rare annual schedules beyond that horizon are unknown. Pulse state is unknown
+if enabled channels have different widths (per-channel values remain attributes).
+Color reflects observed RGB, without inventing an RGB equivalent for white-only
+output. All detail sensors require a fresh owner observation.
+
+For rollout, review matched worker sources plus private cloud credentials on all
+three nodes, then use the existing drain/quorum/serial-restart procedure. Do not
+use `--limit` to evade the exact-three-node preflight. No broker ACL changes or
+new dependencies are needed. Stage the matched HA component/catalog on all Core
+hosts and activate with the existing stopped-Core certified checkpoint flow;
+preserve recorder, registries and auth. For rollback, stage `{}` cloud credentials
+and serially restart workers; remove or quarantine only the owned cloud session
+cache after backing it up privately. Roll back matched HA sources through the
+same Core lifecycle. New registry entries may remain unavailable until removed
+through HA's supported UI/API; never restore an old DB to undo this feature.
+
+References: [Xiaomi scene API](https://miecosystem.github.io/miot-plugin-sdk/module-miot_service_scene.html),
+[eWeLink API v2](https://github.com/CoolKit-Technologies/eWeLink-API/blob/main/en/APICenterV2.md),
+[eWeLink refresh and timers](https://github.com/CoolKit-Technologies/eWeLink-API/blob/main/en/OAuth2.0.md).
