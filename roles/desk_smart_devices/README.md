@@ -606,9 +606,27 @@ the fields returned by firmware, not proof of a complete cloud schedule list.
 An absent field stays unknown; a returned empty timers list is distinct.
 Tuya can report `countdown_seconds` only with an explicitly reviewed
 `countdown_dp` in inventory (seconds, 0..86400); no DP is guessed or written.
-The reviewed miIO 2/1 and Magic Home query profiles do not expose schedules:
-their entities report `schedule_status: not_available_local`. All schedules
-continue to be configured only in the corresponding vendor app. No schedule
+Magic Home model 0x06 can query its six local timer slots with the documented
+read-only `22 2a 2b 0f 86` packet. The owner checks at most once per five minutes,
+including failed attempts; it keeps the same ownership/deadline guard and a
+separate optional half-second budget. Timer errors leave a good power read
+available and clear expired timer metadata. Disabled entries are retained,
+unused slots omitted; dates/times are the device's local clock, with no guessed
+timezone. Sunrise/sunset or preset modes are described, never executed by HA.
+The public size limit can truncate rows, signalled by `timers_truncated`.
+A read-only query of bar_light on 2026-12-03 returned two stored daily timers:
+16:00 on (default mode), 21:00 off, both disabled; four slots were unused.
+The actual reply is covered by a regression fixture; deployed HA acceptance
+remains pending. See [flux_led protocol](https://github.com/lightinglibs/flux_led/blob/master/flux_led/protocol.py)
+and [timer encoding](https://github.com/lightinglibs/flux_led/blob/master/flux_led/timer.py).
+The reviewed miIO 2/1 profile does not expose schedules; it continues to report
+`schedule_status: not_available_local`. A public MIoT spec lacking timer
+properties does not prove that vendor-app schedules live only in the cloud.
+Both Tuya devices returned DP9=0 in a read-only status query. This matches
+Tuya's standard countdown DP, but the exact products' mapping is not independently
+verified; no countdown mapping is enabled automatically. No local repeating
+schedule was identified. Numeric DPs alone do not establish the full app schedule
+list. All schedules continue to be configured only in the corresponding vendor app. No schedule
 entity/service or config mutation is added.
 
 Before enabling power, supply these private variables (never put values here):

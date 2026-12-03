@@ -111,10 +111,13 @@ class Drivers(unittest.TestCase):
         self.assertEqual(tuya.ecb(key,raw)[:16].hex(),'3ad77bb40d7a3660a89ecaf32466ef97')
         reply=bytes.fromhex('810623611301a895830004005a3d')
         wire=Wire([reply],5577)
+        timers=b'\x0f\x22'+b'\0'*84+b'\x0f'
+        timer_wire=Wire([timers+bytes([sum(timers)&255])],5577)
         d=magic.MagicHome(dict(ip='127.0.0.1',model='AK001-ZJ21413'),{})
-        with patch('magic_home_driver.socket.socket',return_value=wire):
+        with patch('magic_home_driver.socket.socket',side_effect=[wire,timer_wire]):
             self.assertEqual(d.read('power',self.budget),dict(on=True,rgb=[168,149,131],white=0))
         self.assertEqual(wire.sent,[bytes.fromhex('818a8b96')]);self.assertTrue(wire.closed)
+        self.assertEqual(timer_wire.sent,[bytes.fromhex('222a2b0f86')]);self.assertEqual(d.metadata,{'power':{'timers':[]}})
         for raw in (reply[:-1],reply[:-1]+b'X',reply[:3]+b'\x25'+reply[4:]):
             with self.assertRaises(ValueError):magic.decode(raw)
         for driver in (d,self.tuya(),ew.EWeLink(dict(ip='127.0.0.1',model='CK-BL602-4SW-HS',deviceid='synthetic0'),dict(deviceid='synthetic0',devicekey='synthetic'))):
