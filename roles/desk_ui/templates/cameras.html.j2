@@ -214,11 +214,11 @@ main .content>#live{padding-top:0}
 .cam-bar .meta strong{color:var(--text);font-weight:600;margin-right:8px}
 .cam-ptz{position:absolute;right:clamp(10px,2vw,16px);top:50%;transform:translateY(-50%);width:88px;height:88px;border-radius:50%;background:rgba(11,9,6,.62);border:1px solid rgba(244,234,216,.14);box-shadow:0 6px 20px rgba(0,0,0,.35);backdrop-filter:blur(6px);opacity:.82;transition:opacity .2s}
 .cam-ptz:hover,.cam-ptz:focus-within{opacity:1}
-.cam-ptz button{position:absolute;width:32px;height:32px;padding:0;display:grid;place-items:center;border:0;border-radius:50%;background:transparent;color:#f4ead8;cursor:pointer;transition:color .15s,background .15s}
+.cam-ptz button{position:absolute;width:32px;height:32px;padding:0;display:grid;place-items:center;border:0;border-radius:50%;background:transparent;color:#f4ead8;cursor:pointer;transition:color .15s}
 .cam-ptz button svg{width:22px;height:22px;fill:currentColor;display:block}
-.cam-ptz button:hover:not(:disabled){color:var(--accent);background:rgba(244,234,216,.08)}
+.cam-ptz button:hover:not(:disabled){color:var(--accent)}
 .cam-ptz button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
-.cam-ptz button:disabled{opacity:.4;cursor:wait}
+.cam-ptz button:disabled{color:rgba(244,234,216,.45);cursor:wait}
 .cam-ptz [data-ptz="up"]{top:4px;left:50%;transform:translateX(-50%)}
 .cam-ptz [data-ptz="down"]{bottom:4px;left:50%;transform:translateX(-50%)}
 .cam-ptz [data-ptz="left"]{left:4px;top:50%;transform:translateY(-50%)}
@@ -226,7 +226,8 @@ main .content>#live{padding-top:0}
 .cam-ptz::after{content:"";position:absolute;left:50%;top:50%;width:6px;height:6px;margin:-3px 0 0 -3px;border-radius:50%;background:rgba(244,234,216,.35)}
 :fullscreen .cam-ptz{top:auto;bottom:calc(72px + env(safe-area-inset-bottom,0px));right:calc(18px + env(safe-area-inset-right,0px));transform:none}
 @media (pointer:coarse){.cam-ptz{width:104px;height:104px}.cam-ptz button{width:40px;height:40px}}
-#ptz-status:not(:empty){display:block;margin-top:4px}
+#ptz-status:not(:empty)::before{content:" · "}#ptz-status{color:var(--accent)}
+.cam-bar .meta{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .seg{display:inline-flex;border:1px solid var(--border);border-radius:9px;overflow:hidden}
 .seg button{background:none;border:0;padding:6px 12px;color:var(--muted);font:600 12px Inter,sans-serif}
 .seg button.on{background:rgba(213,168,94,.16);color:var(--text)}
