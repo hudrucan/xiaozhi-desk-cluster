@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"crypto/sha1"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -81,6 +82,144 @@ func TestCameraRequestBoundaries(t *testing.T) {
 				t.Fatal("missing GET Allow header")
 			}
 		})
+	}
+}
+
+func ptzRequest(d *Dashboard, method, contentType, origin, site, body string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(method, cameraPTZPath, strings.NewReader(body))
+	r.Host = "192.168.1.186"
+	r.RemoteAddr = "127.0.0.1:1234"
+	r.Header.Set("Content-Type", contentType)
+	r.Header.Set("Origin", origin)
+	r.Header.Set("Sec-Fetch-Site", site)
+	w := httptest.NewRecorder()
+	d.handle(w, r)
+	return w
+}
+
+func TestCameraPTZRequestBoundaries(t *testing.T) {
+	const origin = "http://192.168.1.186"
+	const valid = `{"camera":"bed","direction":"up"}`
+	var d Dashboard
+	d.cameras.bridgePath = filepath.Join(t.TempDir(), "absent.sock")
+	for _, test := range []struct {
+		name, method, contentType, origin, site, body string
+		status                                        int
+	}{
+		{"method", "GET", "application/json", origin, "same-origin", valid, 405},
+		{"missing origin", "POST", "application/json", "", "same-origin", valid, 403},
+		{"foreign origin", "POST", "application/json", "http://foreign.invalid", "same-origin", valid, 403},
+		{"cross-site", "POST", "application/json", origin, "cross-site", valid, 403},
+		{"content type", "POST", "text/plain", origin, "same-origin", valid, 415},
+		{"wrong camera", "POST", "application/json", origin, "same-origin", `{"camera":"makeup","direction":"up"}`, 400},
+		{"wrong direction", "POST", "application/json", origin, "same-origin", `{"camera":"bed","direction":"UP"}`, 400},
+		{"extra field", "POST", "application/json", origin, "same-origin", `{"camera":"bed","direction":"up","x":15}`, 400},
+		{"duplicate field", "POST", "application/json", origin, "same-origin", `{"camera":"bed","camera":"guess","direction":"up"}`, 400},
+		{"trailing JSON", "POST", "application/json", origin, "same-origin", valid + `{}`, 400},
+		{"256 bytes", "POST", "application/json", origin, "same-origin", valid + strings.Repeat(" ", 256-len(valid)), 503},
+		{"257 bytes", "POST", "application/json", origin, "same-origin", valid + strings.Repeat(" ", 257-len(valid)), 400},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			w := ptzRequest(&d, test.method, test.contentType, test.origin, test.site, test.body)
+			if w.Code != test.status || w.Header().Get("Cache-Control") != "no-store" {
+				t.Fatalf("got %d %s with %v, want %d and no-store", w.Code, w.Body, w.Header(), test.status)
+			}
+			if w.Code == 405 && w.Header().Get("Allow") != "POST" {
+				t.Fatal("missing POST Allow header")
+			}
+			if w.Code == 503 && w.Body.String() != "{\"state\":\"rejected\",\"reason\":\"no_owner\"}\n" {
+				t.Fatalf("unexpected no-owner response: %s", w.Body)
+			}
+		})
+	}
+}
+
+func TestCameraPTZSingleSubmitAndPinnedPolling(t *testing.T) {
+	const generation = "0123456789abcdef0123456789abcdef"
+	const body = `{"camera":"living","direction":"left"}`
+	var d Dashboard
+	d.cameras.bridgePath = filepath.Join(t.TempDir(), "bridge.sock")
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: d.cameras.bridgePath, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	_ = listener.SetDeadline(time.Now().Add(4 * time.Second))
+
+	type bridgeCall struct {
+		conn    net.Conn
+		request cameraBridgeRequest
+	}
+	read := func() bridgeCall {
+		t.Helper()
+		conn, err := listener.AcceptUnix()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = conn.Close() })
+		_ = conn.SetDeadline(time.Now().Add(time.Second))
+		line, err := bufio.NewReader(conn).ReadBytes('\n')
+		if err != nil {
+			t.Fatal(err)
+		}
+		var request cameraBridgeRequest
+		if err := json.Unmarshal(line, &request); err != nil {
+			t.Fatal(err)
+		}
+		return bridgeCall{conn, request}
+	}
+	reply := func(call bridgeCall, value any) {
+		t.Helper()
+		if err := json.NewEncoder(call.conn).Encode(map[string]any{"ok": true, "value": value}); err != nil {
+			t.Fatal(err)
+		}
+		_ = call.conn.Close()
+	}
+	move := func() *httptest.ResponseRecorder {
+		return ptzRequest(&d, "POST", "application/json", "http://192.168.1.186", "same-origin", body)
+	}
+	finished := make(chan *httptest.ResponseRecorder, 1)
+	go func() { finished <- move() }()
+	owner := read()
+	if owner.request != (cameraBridgeRequest{Action: "command_owner", Workload: "tapo_c222_161"}) {
+		t.Fatalf("unexpected discovery: %+v", owner.request)
+	}
+	reply(owner, map[string]string{"node": "deskb2x", "generation": generation})
+	submit := read()
+	ticket := submit.request.Request
+	if submit.request.Action != "command" || submit.request.Workload != "tapo_c222_161" || submit.request.Node != "deskb2x" ||
+		ticket == nil || ticket.Operation != "submit" || ticket.Version != 1 || ticket.Workload != "tapo_c222_161" ||
+		ticket.Generation != generation || len(ticket.RequestID) != 32 || ticket.Command != "ptz_move" ||
+		ticket.Arguments == nil || *ticket.Arguments != (cameraMove{X: -15}) {
+		t.Fatalf("unexpected submit: %+v, ticket %+v", submit.request, ticket)
+	}
+	remaining := ticket.Deadline - float64(time.Now().UnixNano())/1e9
+	if remaining <= 0 || remaining > 18 {
+		t.Fatalf("unexpected deadline: %f seconds remaining", remaining)
+	}
+	if w := move(); w.Code != 409 || !strings.Contains(w.Body.String(), `"reason":"busy"`) {
+		t.Fatalf("concurrent move got %d %s", w.Code, w.Body)
+	}
+	_ = submit.conn.Close() // Simulate loss of the submit reply after delivery.
+	for _, result := range []cameraPTZResult{{"rejected", "unknown_request"}, {"acknowledged", "accepted"}} {
+		poll := read()
+		if poll.request.Action != "command" || poll.request.Workload != submit.request.Workload || poll.request.Node != submit.request.Node ||
+			poll.request.Request == nil || *poll.request.Request != (cameraCommandRequest{cameraCommandBinding: ticket.cameraCommandBinding, Operation: "result"}) {
+			t.Fatalf("unexpected poll: %+v, ticket %+v", poll.request, poll.request.Request)
+		}
+		reply(poll, struct {
+			cameraCommandBinding
+			cameraPTZResult
+			Observed any `json:"observed"`
+		}{ticket.cameraCommandBinding, result, nil})
+	}
+	select {
+	case w := <-finished:
+		if w.Code != 200 || w.Body.String() != "{\"state\":\"acknowledged\",\"reason\":\"accepted\"}\n" {
+			t.Fatalf("move got %d %s", w.Code, w.Body)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("move did not return on its terminal result")
 	}
 }
 

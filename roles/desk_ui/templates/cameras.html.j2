@@ -204,6 +204,7 @@ main .content>#live{padding-top:0}
 .cam-tab.active{color:var(--text);border-color:var(--accent);background:rgba(213,168,94,.12)}
 .cam-stage{padding:0;overflow:hidden}
 .cam-video{position:relative;width:100%;aspect-ratio:16/9;max-height:calc(100vh - 230px);background:#000 radial-gradient(ellipse at 40% 45%,#2b2a24 0,#14130f 55%,#050504 100%);display:block}
+.cam-stage:not(:fullscreen) .cam-video{min-height:126px}
 .cam-osd{position:absolute;left:16px;top:14px;display:flex;gap:8px;align-items:center}
 .cam-osd span{padding:4px 9px;border-radius:6px;background:rgba(0,0,0,.55);color:#f4ead8;font:600 12px Inter,sans-serif;backdrop-filter:blur(4px)}
 .cam-osd .live{color:#fff;background:rgba(225,123,109,.85)}
@@ -211,6 +212,15 @@ main .content>#live{padding-top:0}
 .cam-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;border-top:1px solid rgba(94,75,49,.4);flex-wrap:wrap}
 .cam-bar .meta{color:var(--muted);font-size:13px}
 .cam-bar .meta strong{color:var(--text);font-weight:600;margin-right:8px}
+.cam-ptz{position:absolute;right:clamp(8px,2vw,16px);top:50%;transform:translateY(-50%);display:grid;grid-template-columns:repeat(3,40px);gap:3px}
+.cam-ptz button{width:40px;height:40px;padding:0;border:1px solid var(--border);border-radius:9px;background:rgba(11,9,6,.68);color:var(--text);font-size:19px;cursor:pointer}
+.cam-ptz button:hover:not(:disabled){border-color:var(--accent);background:rgba(42,35,26,.88)}
+.cam-ptz button:disabled{opacity:.55;cursor:wait}
+.cam-ptz [data-ptz="up"]{grid-area:1/2}
+.cam-ptz [data-ptz="left"]{grid-area:2/1}
+.cam-ptz [data-ptz="right"]{grid-area:2/3}
+.cam-ptz [data-ptz="down"]{grid-area:3/2}
+#ptz-status:not(:empty){display:block;margin-top:4px}
 .seg{display:inline-flex;border:1px solid var(--border);border-radius:9px;overflow:hidden}
 .seg button{background:none;border:0;padding:6px 12px;color:var(--muted);font:600 12px Inter,sans-serif}
 .seg button.on{background:rgba(213,168,94,.16);color:var(--text)}
@@ -248,8 +258,13 @@ main .content>#live{padding-top:0}
 }
 [hidden] { display:none !important; }
 button:focus-visible, a:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.cam-stage:focus-visible { outline:2px solid var(--accent); }
 .wall-head h2 { font-size:1.5em; }
 .cam-picture, desk-camera-video, desk-camera-video video, .cam-snapshot, .wall-open { position:absolute; inset:0; width:100%; height:100%; }
+.cam-picture { overflow:hidden; isolation:isolate; }
+.cam-picture, .wall-open { touch-action:pan-y; user-select:none; }
+.cam-picture.zoomed, .wall-open.zoomed { touch-action:none; cursor:grab; }
+.cam-picture.zoomed:active, .wall-open.zoomed:active { cursor:grabbing; }
 desk-camera-video video, .cam-snapshot { object-fit:contain; }
 desk-camera-video { visibility:hidden; }
 .has-video desk-camera-video { visibility:visible; }
@@ -258,6 +273,7 @@ desk-camera-video { visibility:hidden; }
 .wall-open { border:0; background:none; }
 .wall-open:focus-visible { outline-offset:-3px; }
 .cam-osd, .cam-time, .wall-name { pointer-events:none; }
+.cam-zoom { position:absolute; bottom:10px; left:12px; padding:4px 9px; border-radius:6px; background:rgba(0,0,0,.65); color:#f4ead8; font:600 12px Inter,sans-serif; pointer-events:none; }
 .cam-reconnect { position:absolute; inset:0; margin:0; display:grid; align-content:center; justify-items:center; gap:8px; padding:36px 12px 12px; text-align:center; color:var(--muted); font-size:13px; pointer-events:none; }
 .cam-reconnect button { pointer-events:auto; background:rgba(11,9,6,.76); }
 .status-row .warn { background:#e0b25a; box-shadow:none; }
@@ -287,15 +303,22 @@ desk-camera-video { visibility:hidden; }
           <button class="cam-tab" type="button" data-camera="living" aria-pressed="false"><i class="warn" aria-hidden="true"></i>Living room</button>
           <button class="cam-tab" type="button" data-camera="guess" aria-pressed="false"><i class="warn" aria-hidden="true"></i>Guess</button>
         </div>
-        <article class="panel cam-stage" id="stage">
+        <article class="panel cam-stage" id="stage" tabindex="0" aria-label="Live video">
           <div class="cam-video" data-feed="live">
             <div class="cam-picture"></div>
             <div class="cam-osd"><span class="live" hidden>● LIVE</span><span id="osd-quality">HD</span></div>
             <time class="cam-time"></time>
+            <span class="cam-zoom" hidden></span>
             <div class="cam-reconnect"><span>Connecting…</span><button type="button" class="icon-btn" hidden>Retry</button></div>
+            <div class="cam-ptz" role="group" aria-label="Move camera" hidden>
+              <button type="button" data-ptz="up" aria-label="Move up">↑</button>
+              <button type="button" data-ptz="left" aria-label="Move left">←</button>
+              <button type="button" data-ptz="right" aria-label="Move right">→</button>
+              <button type="button" data-ptz="down" aria-label="Move down">↓</button>
+            </div>
           </div>
           <div class="cam-bar">
-            <div class="meta"><strong id="live-name">Bed</strong><span id="live-meta">Connecting…</span></div>
+            <div class="meta"><strong id="live-name">Bed</strong><span id="live-meta">Connecting…</span><span id="ptz-status" role="status"></span></div>
             <div class="cam-actions">
               <div class="seg" role="group" aria-label="Quality"><button class="on" type="button" data-quality="hd" aria-pressed="true">HD</button><button type="button" data-quality="sd" aria-pressed="false">SD</button></div>
               <button class="icon-btn" type="button" id="sound" aria-label="Sound" aria-pressed="false">🔇 Sound</button>
@@ -312,6 +335,7 @@ desk-camera-video { visibility:hidden; }
             <div class="cam-picture"></div>
             <button class="wall-open" type="button" data-open="{{ id }}" aria-label="Open {{ name }} live"></button>
             <span class="wall-name"><i class="warn" aria-hidden="true"></i>{{ name }}</span><time class="cam-time"></time>
+            <span class="cam-zoom" hidden></span>
             <div class="cam-reconnect"><span>Connecting…</span><button type="button" class="icon-btn" aria-label="Retry {{ name }}" hidden>Retry</button></div>
           </div>
           {% endfor %}

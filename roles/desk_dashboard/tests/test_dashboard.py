@@ -54,6 +54,9 @@ class DashboardTests(unittest.TestCase):
             self.assertLess(frontend.index(deny), frontend.index(route))
         for backend_config in (main.split('\nbackend desk_dashboard\n', 1)[1].split('\nbackend ', 1)[0],
                                (ROOT / 'roles/desk_dashboard/templates/backend.cfg.j2').read_text()):
+            self.assertIn('http-request disable-l7-retry unless METH_GET', backend_config)
+            self.assertIn('http-request set-timeout server 25s if METH_POST { path /cameras/api/ptz }', backend_config)
+            self.assertIn('timeout server 5s', backend_config)
             self.assertIn('timeout tunnel 1h', backend_config)
             self.assertIn('set-header X-Desk-Camera-Client %[src] if { path /cameras/api/ws }', backend_config)
 

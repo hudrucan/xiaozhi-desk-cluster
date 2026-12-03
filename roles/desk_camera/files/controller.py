@@ -224,6 +224,13 @@ async def local_client(reader,writer,agents):
    result=await agent.call(node,'observation_v1',req)
    if result.get('state')=='ready':snapshot(result,req,time.time())
    elif any(result.get(k)!=req[k] for k in ('version','workload','generation')):raise ValueError('Observation binding')
+  elif action=='command_owner':
+   from command_contract import token
+   heads=await agent.fanout('status')
+   owners=[(n,h) for n,h in heads.items() if h.get('owned') and h.get('ready')]
+   if len(owners)!=1 or not token(owners[0][1].get('generation')):raise ValueError('No unique command owner')
+   node,head=owners[0]
+   result={'node':node,'generation':head['generation']}
   elif action=='command':
    from command_contract import request,validate_response
    req=request(value['request'],time.time())

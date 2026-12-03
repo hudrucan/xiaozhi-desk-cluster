@@ -31,10 +31,203 @@ class CameraVideo extends VideoRTC {
 }
 customElements.define('desk-camera-video', CameraVideo);
 
+const zoomStep = 1.25;
+const dragThreshold = 6;
+const doubleTapDelay = 400;
+const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
+const distance = (a, b) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+
+function touchCenter(touches) {
+    const [first, second] = Array.from(touches);
+    if (!second) return {clientX: first.clientX, clientY: first.clientY, spread: 0};
+    return {
+        clientX: (first.clientX + second.clientX) / 2,
+        clientY: (first.clientY + second.clientY) / 2,
+        spread: distance(first, second),
+    };
+}
+
+class CameraZoom {
+    constructor(picture, badge, target, open) {
+        this.picture = picture;
+        this.badge = badge;
+        this.target = target;
+        this.reset();
+        this.reclamp = () => this.apply(this.scale);
+        new ResizeObserver(this.reclamp).observe(picture);
+        target.addEventListener('wheel', event => {
+            const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? picture.clientHeight : 1;
+            if (!this.video?.videoWidth || (this.scale === 1 && event.deltaY >= 0)) return;
+            event.preventDefault();
+            this.apply(this.scale * Math.exp(-event.deltaY * unit / 500), event);
+        }, {passive: false});
+        target.addEventListener('pointerdown', event => {
+            if (event.pointerType === 'touch' || event.button !== 0) return;
+            this.mouse = event;
+            this.dragged = false;
+        });
+        target.addEventListener('pointermove', event => this.moveMouse(event));
+        target.addEventListener('pointerup', event => {
+            if (this.mouse?.pointerId !== event.pointerId) return;
+            if (distance(this.mouse, event) >= dragThreshold) this.dragged = true;
+            this.mouse = null;
+        });
+        target.addEventListener('pointercancel', event => {
+            if (this.mouse?.pointerId === event.pointerId) this.mouse = null;
+        });
+        target.addEventListener('dblclick', event => {
+            if (this.dragged) return;
+            event.preventDefault();
+            this.reset();
+        });
+        target.addEventListener('touchstart', event => this.startTouch(event), {passive: false});
+        target.addEventListener('touchmove', event => this.moveTouch(event), {passive: false});
+        target.addEventListener('touchend', event => this.endTouch(event), {passive: false});
+        target.addEventListener('touchcancel', event => this.endTouch(event));
+        if (open) target.addEventListener('click', event => {
+            if (event.detail && this.dragged) return;
+            if (!event.detail || this.scale === 1) {
+                this.cancelOpen();
+                open();
+            } else if (this.openTimer) {
+                this.reset();
+            } else {
+                // Give a second click or tap time to reset the tile before opening it.
+                this.openTimer = setTimeout(() => {
+                    this.openTimer = null;
+                    open();
+                }, doubleTapDelay);
+            }
+        });
+    }
+
+    cancelOpen() {
+        clearTimeout(this.openTimer);
+        this.openTimer = null;
+    }
+
+    reset() {
+        this.cancelOpen();
+        this.lastTap = this.mouse = this.touch = null;
+        this.dragged = false;
+        this.scale = 1;
+        this.x = this.y = 0;
+        this.render();
+    }
+
+    setVideo(video) {
+        this.video?.removeEventListener('resize', this.reclamp);
+        this.video = video;
+        video?.addEventListener('resize', this.reclamp);
+        this.render();
+    }
+
+    apply(scale, from, to = from) {
+        if (!this.video?.videoWidth || !this.video.videoHeight) return;
+        const rect = this.picture.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        scale = clamp(scale, 1, 4);
+        const ratio = scale / this.scale;
+        const centerX = rect.left + rect.width / 2;
+        const centerY = rect.top + rect.height / 2;
+        const fromX = (from?.clientX ?? centerX) - centerX;
+        const fromY = (from?.clientY ?? centerY) - centerY;
+        const toX = (to?.clientX ?? centerX) - centerX;
+        const toY = (to?.clientY ?? centerY) - centerY;
+        // Match object-fit: contain. Center a letterboxed axis until the picture fills it.
+        const fit = Math.min(rect.width / this.video.videoWidth, rect.height / this.video.videoHeight);
+        const maxX = Math.max(0, (this.video.videoWidth * fit * scale - rect.width) / 2);
+        const maxY = Math.max(0, (this.video.videoHeight * fit * scale - rect.height) / 2);
+        this.x = clamp(toX + (this.x - fromX) * ratio, -maxX, maxX);
+        this.y = clamp(toY + (this.y - fromY) * ratio, -maxY, maxY);
+        this.scale = scale;
+        this.render();
+    }
+
+    render() {
+        const zoomed = this.scale > 1;
+        if (this.video) this.video.style.transform = zoomed ? `translate(${this.x}px, ${this.y}px) scale(${this.scale})` : '';
+        this.target.classList.toggle('zoomed', zoomed);
+        this.badge.hidden = !zoomed;
+        this.badge.textContent = zoomed ? `${this.scale.toFixed(1)}×` : '';
+    }
+
+    moveMouse(event) {
+        if (this.mouse?.pointerId !== event.pointerId) return;
+        if (!event.buttons) {
+            this.mouse = null;
+            return;
+        }
+        if (!this.dragged) {
+            if (distance(this.mouse, event) < dragThreshold) return;
+            this.dragged = true;
+            this.target.setPointerCapture(event.pointerId);
+            this.cancelOpen();
+        }
+        if (this.scale > 1) this.apply(this.scale, this.mouse, event);
+        this.mouse = event;
+    }
+
+    startTouch(event) {
+        if (event.targetTouches.length === 1) this.dragged = false;
+        if (!this.video?.videoWidth) return;
+        if (event.targetTouches.length > 1) {
+            this.dragged = true;
+            this.lastTap = null;
+            this.cancelOpen();
+            // Claim a pinch even at 1×. Leave a single finger to native scrolling.
+            event.preventDefault();
+        }
+        this.touch = touchCenter(event.targetTouches);
+    }
+
+    moveTouch(event) {
+        if (!this.touch) return;
+        const next = touchCenter(event.targetTouches);
+        if (event.targetTouches.length > 1) {
+            event.preventDefault();
+            this.apply(this.scale * (this.touch.spread ? next.spread / this.touch.spread : 1), this.touch, next);
+        } else {
+            if (!this.dragged && distance(this.touch, next) < dragThreshold) return;
+            this.dragged = true;
+            this.lastTap = null;
+            this.cancelOpen();
+            if (this.scale > 1) {
+                event.preventDefault();
+                this.apply(this.scale, this.touch, next);
+            }
+        }
+        this.touch = next;
+    }
+
+    endTouch(event) {
+        if (!this.touch) return;
+        if (event.targetTouches.length) {
+            this.touch = touchCenter(event.targetTouches);
+            return;
+        }
+        this.touch = null;
+        if (event.type === 'touchcancel' || this.dragged || this.scale === 1) {
+            this.lastTap = null;
+            return;
+        }
+        const tap = event.changedTouches[0];
+        if (this.lastTap && event.timeStamp - this.lastTap.time < doubleTapDelay && distance(tap, this.lastTap) < 24) {
+            event.preventDefault();
+            this.reset();
+            this.dragged = true;
+        } else {
+            this.lastTap = {clientX: tap.clientX, clientY: tap.clientY, time: event.timeStamp};
+        }
+    }
+}
+
 class CameraFeed {
-    constructor(element) {
+    constructor(element, open) {
         this.element = element;
         this.picture = element.querySelector('.cam-picture');
+        this.zoom = new CameraZoom(this.picture, element.querySelector('.cam-zoom'),
+            open ? element.querySelector('[data-open]') : this.picture, open);
         this.message = element.querySelector('.cam-reconnect');
         this.label = this.message.querySelector('span');
         this.retry = this.message.querySelector('button');
@@ -60,6 +253,7 @@ class CameraFeed {
         this.picture.append(player);
         const video = player.video;
         video.muted = muted;
+        this.zoom.setVideo(video);
         const frame = (_, metadata) => {
             if (this.player !== player) return;
             this.rememberFrame(metadata.mediaTime);
@@ -71,6 +265,7 @@ class CameraFeed {
 
     stop() {
         if (this.player) {
+            this.zoom.setVideo(null);
             this.player.video.cancelVideoFrameCallback?.(this.frameCallback);
             this.player.remove();
             this.player = null;
@@ -166,7 +361,7 @@ class CameraFeed {
 const stage = document.querySelector('#stage');
 const wall = document.querySelector('#wall');
 const live = new CameraFeed(stage.querySelector('[data-feed]'));
-const tiles = Object.fromEntries(ids.map(id => [id, new CameraFeed(wall.querySelector(`[data-feed="${id}"]`))]));
+const tiles = Object.fromEntries(ids.map(id => [id, new CameraFeed(wall.querySelector(`[data-feed="${id}"]`), () => openCamera(id))]));
 const tabs = [...document.querySelectorAll('[data-camera]')];
 const qualities = [...document.querySelectorAll('[data-quality]')];
 const nav = [...document.querySelectorAll('.navigation a[href^="#"]')];
@@ -178,6 +373,13 @@ const relaySummary = document.querySelector('#relay-summary');
 const wallSummary = document.querySelector('#wall-summary');
 const wallQuality = document.querySelector('#wall-quality');
 const liveMeta = document.querySelector('#live-meta');
+const ptzPad = stage.querySelector('.cam-ptz');
+const ptzButtons = ptzPad.querySelectorAll('[data-ptz]');
+const ptzStatus = document.querySelector('#ptz-status');
+const ptzByCamera = new Map();
+const ptzKeys = new Map([
+    ['ArrowLeft', 'left'], ['ArrowRight', 'right'], ['ArrowUp', 'up'], ['ArrowDown', 'down'],
+]);
 
 let selected = 'bed';
 let quality = 'hd';
@@ -202,9 +404,16 @@ function selectView() {
 }
 
 function startVisible() {
+    live.zoom.reset();
     live.stop();
-    for (const tile of Object.values(tiles)) tile.stop();
-    if (document.hidden) return;
+    for (const tile of Object.values(tiles)) {
+        tile.zoom.reset();
+        tile.stop();
+    }
+    if (document.hidden) {
+        showPTZ();
+        return;
+    }
     if (section === 'all') {
         for (const id of ids) tiles[id].start(id, quality);
     } else {
@@ -223,6 +432,12 @@ function selectCamera(id) {
     }
 }
 
+function openCamera(id) {
+    if (document.fullscreenElement === wall) void document.exitFullscreen().catch(() => {});
+    selectCamera(id);
+    location.hash = 'live';
+}
+
 function selectQuality(value) {
     quality = value;
     document.querySelector('#osd-quality').textContent = value.toUpperCase();
@@ -236,6 +451,46 @@ function selectQuality(value) {
 function showSound() {
     sound.setAttribute('aria-pressed', !muted);
     sound.textContent = muted ? '🔇 Sound' : '🔊 Sound';
+}
+
+function showPTZ() {
+    ptzPad.hidden = section !== 'live' || document.hidden || !live.playing || status[selected]?.online === false;
+    const move = ptzByCamera.get(selected);
+    for (const button of ptzButtons) button.disabled = Boolean(move?.pending);
+    const message = move?.pending ? 'Moving…' : move?.message || '';
+    if (ptzStatus.textContent !== message) ptzStatus.textContent = message;
+}
+
+async function moveCamera(direction) {
+    const camera = selected;
+    if (ptzPad.hidden || ptzByCamera.get(camera)?.pending) return;
+    if (ptzPad.contains(document.activeElement)) stage.focus({preventScroll: true});
+    const move = {pending: true, message: ''};
+    ptzByCamera.set(camera, move);
+    showPTZ();
+    const request = new AbortController();
+    const timeout = setTimeout(() => request.abort(), 25000);
+    try {
+        const response = await fetch('/cameras/api/ptz', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({camera, direction}),
+            signal: request.signal,
+        });
+        const result = await response.json();
+        if (response.status === 503) move.message = 'Camera control unavailable.';
+        else if (result.reason === 'busy') move.message = 'Camera is busy.';
+        else if (result.state === 'rejected') move.message = 'Camera move rejected.';
+        else if (!response.ok || !['acknowledged', 'reconciled'].includes(result.state)) {
+            move.message = 'Camera move could not be confirmed.';
+        }
+    } catch {
+        move.message = 'Camera move could not be confirmed.';
+    } finally {
+        clearTimeout(timeout);
+        move.pending = false;
+        showPTZ();
+    }
 }
 
 function update() {
@@ -261,6 +516,7 @@ function update() {
             showSound();
         }
     }
+    showPTZ();
 }
 
 async function pollStatus() {
@@ -303,10 +559,22 @@ for (const button of qualities) button.addEventListener('click', () => {
     try { localStorage.setItem('cameras.quality', quality); } catch {}
     startVisible();
 });
-for (const button of wall.querySelectorAll('[data-open]')) button.addEventListener('click', () => {
-    if (document.fullscreenElement === wall) void document.exitFullscreen().catch(() => {});
-    selectCamera(button.dataset.open);
-    location.hash = 'live';
+for (const button of ptzButtons) button.addEventListener('click', () => void moveCamera(button.dataset.ptz));
+document.addEventListener('keydown', event => {
+    if (section !== 'live' || document.hidden || !['+', '-', '0'].includes(event.key) ||
+        event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey ||
+        event.target.isContentEditable || event.target.closest?.('input, textarea, select, [role="textbox"]')) return;
+    event.preventDefault();
+    if (event.key === '0') live.zoom.reset();
+    else live.zoom.apply(live.zoom.scale * (event.key === '+' ? zoomStep : 1 / zoomStep));
+});
+sections.live.addEventListener('keydown', event => {
+    const direction = ptzKeys.get(event.key);
+    if (!direction || ptzPad.hidden || event.defaultPrevented || event.isComposing ||
+        event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+        event.target.isContentEditable || event.target.closest('input, textarea, select, [role="textbox"]')) return;
+    event.preventDefault();
+    if (!event.repeat) void moveCamera(direction);
 });
 const sidebarToggle = document.querySelector('#sidebar-toggle');
 function showSidebar(hidden) {

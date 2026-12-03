@@ -5,6 +5,7 @@ backend desk_dashboard
     option redispatch
     retry-on conn-failure empty-response 502 503 504
     http-request disable-l7-retry unless METH_GET
+    http-request set-timeout server 25s if METH_POST { path /cameras/api/ptz }
     timeout server 5s
     timeout tunnel 1h
     http-request set-header X-Desk-Camera-Client %[src] if { path /cameras/api/ws }

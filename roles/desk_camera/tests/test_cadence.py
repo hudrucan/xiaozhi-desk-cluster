@@ -8,6 +8,29 @@ sys.modules.setdefault('nats',types.ModuleType('nats'))
 import controller
 from lease import Unavailable
 
+class OwnerBridge(unittest.IsolatedAsyncioTestCase):
+ async def test_command_owner_requires_one_owned_and_ready_generation(self):
+  valid={'owned':True,'ready':True,'generation':'a'*32}
+  not_ready={**valid,'ready':False}
+  not_owned={**valid,'owned':False}
+  workload='tapo_c222_160'
+  agent=types.SimpleNamespace(c={'workload':workload},fanout=AsyncMock(),call=AsyncMock())
+  for heads,expected in (
+   ({'deskb1x':not_ready,'deskb2x':valid,'deskb3x':not_owned},{'node':'deskb2x','generation':'a'*32}),
+   ({'deskb1x':valid,'deskb2x':valid},None),
+   ({'deskb1x':not_ready,'deskb2x':not_owned},None),
+   ({'deskb1x':{**valid,'generation':'invalid'}},None),
+  ):
+   with self.subTest(heads=heads):
+    agent.fanout.reset_mock();agent.fanout.return_value=heads
+    reader=asyncio.StreamReader();reader.feed_data(json.dumps({'action':'command_owner','workload':workload}).encode()+b'\n')
+    writer=Mock(drain=AsyncMock(),wait_closed=AsyncMock())
+    await controller.local_client(reader,writer,[agent])
+    payload=writer.write.call_args.args[0];self.assertTrue(payload.endswith(b'\n'))
+    response=json.loads(payload);self.assertEqual(response['ok'],expected is not None)
+    self.assertEqual(response.get('value'),expected)
+    agent.fanout.assert_awaited_once_with('status');agent.call.assert_not_awaited()
+
 class Cadence(unittest.IsolatedAsyncioTestCase):
  def setUp(self):
   self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)

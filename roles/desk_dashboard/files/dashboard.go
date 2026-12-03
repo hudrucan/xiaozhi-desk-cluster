@@ -1,7 +1,8 @@
-// Cluster overview, aquarium power controls and camera viewing. Standard library only.
+// Cluster overview, aquarium power controls and cameras. Standard library only.
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -1970,7 +1971,7 @@ func decodeAquariumToggle(body io.Reader) (aquariumToggle, error) {
 	return toggle, invalid
 }
 
-func aquariumSameOrigin(r *http.Request) bool {
+func dashboardSameOrigin(r *http.Request) bool {
 	origins := r.Header.Values("Origin")
 	site := r.Header.Values("Sec-Fetch-Site")
 	forwarded := r.Header.Values("X-Forwarded-Proto")
@@ -2048,7 +2049,7 @@ func (d *Dashboard) handleAquariumToggle(w http.ResponseWriter, r *http.Request)
 		reject(http.StatusMethodNotAllowed, "Use POST for aquarium power controls.")
 		return
 	}
-	if !aquariumSameOrigin(r) {
+	if !dashboardSameOrigin(r) {
 		reject(http.StatusForbidden, "Aquarium power controls require a same-origin request.")
 		return
 	}
@@ -2150,6 +2151,8 @@ func (device *AquariumDevice) setSchedule(row map[string]any, now float64) {
 }
 
 const cameraAPI = "/cameras/api/"
+const cameraPTZPath = cameraAPI + "ptz"
+const cameraBridgePath = "/run/desk-camera/bridge.sock"
 
 var cameraDefinitions = [...]struct{ id, workload, stream string }{
 	{"bed", "tapo_c222_160", "bed"},
@@ -2165,11 +2168,203 @@ type cameraStatus struct {
 type cameraService struct {
 	mu         sync.Mutex
 	status     [len(cameraDefinitions)]cameraStatus
+	moves      [len(cameraDefinitions)]sync.Mutex
+	bridgePath string
 	clients    map[netip.Addr]int
 	total      int
 	snapshots  int
 	configPath string
 	relay      string
+}
+
+type cameraMove struct {
+	X int `json:"x"`
+	Y int `json:"y"`
+}
+
+// The HA bundle's tapo_control/number.py defaults to 15 degrees.
+// Its button.py sends positive X for right and positive Y for up.
+var cameraDirections = map[string]cameraMove{
+	"left": {X: -15}, "right": {X: 15}, "up": {Y: 15}, "down": {Y: -15},
+}
+
+type cameraPTZResult struct {
+	State  string `json:"state"`
+	Reason string `json:"reason"`
+}
+
+type cameraCommandBinding struct {
+	Version    int    `json:"version"`
+	Workload   string `json:"workload"`
+	Generation string `json:"generation"`
+	RequestID  string `json:"request_id"`
+}
+
+type cameraCommandRequest struct {
+	cameraCommandBinding
+	Operation string      `json:"operation"`
+	Command   string      `json:"command,omitempty"`
+	Arguments *cameraMove `json:"arguments,omitempty"`
+	Deadline  float64     `json:"deadline,omitempty"`
+}
+
+type cameraBridgeRequest struct {
+	Action   string                `json:"action"`
+	Workload string                `json:"workload"`
+	Node     string                `json:"node,omitempty"`
+	Request  *cameraCommandRequest `json:"request,omitempty"`
+}
+
+func (c *cameraService) bridgeRPC(ctx context.Context, request cameraBridgeRequest, reply any) error {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	path := c.bridgePath
+	if path == "" {
+		path = cameraBridgePath
+	}
+	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", path)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	deadline, _ := ctx.Deadline()
+	_ = conn.SetDeadline(deadline)
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+	if err := json.NewEncoder(conn).Encode(request); err != nil {
+		return err
+	}
+	line, err := bufio.NewReaderSize(conn, 4096).ReadSlice('\n')
+	if err != nil {
+		return err
+	}
+	var envelope struct {
+		OK    bool            `json:"ok"`
+		Value json.RawMessage `json:"value"`
+	}
+	if json.Unmarshal(line, &envelope) != nil || !envelope.OK {
+		return errors.New("camera bridge unavailable")
+	}
+	return json.Unmarshal(envelope.Value, reply)
+}
+
+func (c *cameraService) move(ctx context.Context, workload string, move cameraMove) (int, cameraPTZResult) {
+	var owner struct {
+		Node       string `json:"node"`
+		Generation string `json:"generation"`
+	}
+	if err := c.bridgeRPC(ctx, cameraBridgeRequest{Action: "command_owner", Workload: workload}, &owner); err != nil ||
+		owner.Node == "" || owner.Generation == "" || ctx.Err() != nil {
+		return http.StatusServiceUnavailable, cameraPTZResult{"rejected", "no_owner"}
+	}
+	var id [16]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return http.StatusServiceUnavailable, cameraPTZResult{"rejected", "request_unavailable"}
+	}
+
+	// Finish polling under the same camera lock if the HTTP client disconnects.
+	end := time.Now().Add(18 * time.Second)
+	ctx, cancel := context.WithDeadline(context.WithoutCancel(ctx), end)
+	defer cancel()
+	binding := cameraCommandBinding{1, workload, owner.Generation, fmt.Sprintf("%x", id)}
+	call := cameraBridgeRequest{Action: "command", Workload: workload, Node: owner.Node, Request: &cameraCommandRequest{
+		cameraCommandBinding: binding, Operation: "submit", Command: "ptz_move", Arguments: &move,
+		Deadline: float64(end.UnixNano()) / 1e9,
+	}}
+	poll := cameraCommandRequest{cameraCommandBinding: binding, Operation: "result"}
+	ticker := time.NewTicker(250 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		var receipt struct {
+			cameraCommandBinding
+			cameraPTZResult
+		}
+		err := c.bridgeRPC(ctx, call, &receipt)
+		if err == nil && receipt.cameraCommandBinding == binding && receipt.Reason != "" && receipt.Reason != "unknown_request" {
+			switch receipt.State {
+			case "acknowledged", "reconciled", "unknown", "rejected":
+				return http.StatusOK, receipt.cameraPTZResult
+			}
+		}
+		// A lost submit reply or an early unknown_request leaves the outcome open.
+		call.Request = &poll
+		select {
+		case <-ticker.C:
+		case <-ctx.Done():
+			return http.StatusOK, cameraPTZResult{"unknown", "outcome_unknown"}
+		}
+	}
+}
+
+func decodeCameraPTZ(body io.Reader) (string, string, bool) {
+	decoder := json.NewDecoder(body)
+	if start, err := decoder.Token(); err != nil || start != json.Delim('{') {
+		return "", "", false
+	}
+	fields := make(map[string]string, 2)
+	for decoder.More() {
+		key, err := decoder.Token()
+		if err != nil || key != "camera" && key != "direction" {
+			return "", "", false
+		}
+		name := key.(string)
+		if _, duplicate := fields[name]; duplicate {
+			return "", "", false
+		}
+		var value string
+		if decoder.Decode(&value) != nil || value == "" {
+			return "", "", false
+		}
+		fields[name] = value
+	}
+	if end, err := decoder.Token(); err != nil || end != json.Delim('}') {
+		return "", "", false
+	}
+	_, err := decoder.Token()
+	return fields["camera"], fields["direction"], err == io.EOF && len(fields) == 2
+}
+
+func (c *cameraService) handlePTZ(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	respond := func(code int, result cameraPTZResult) {
+		w.WriteHeader(code)
+		_ = json.NewEncoder(w).Encode(result)
+	}
+	reject := func(code int, reason string) { respond(code, cameraPTZResult{"rejected", reason}) }
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		reject(http.StatusMethodNotAllowed, "method_not_allowed")
+		return
+	}
+	if !dashboardSameOrigin(r) {
+		reject(http.StatusForbidden, "same_origin_required")
+		return
+	}
+	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if len(r.Header.Values("Content-Type")) != 1 || err != nil || mediaType != "application/json" {
+		reject(http.StatusUnsupportedMediaType, "json_required")
+		return
+	}
+	id, direction, valid := decodeCameraPTZ(http.MaxBytesReader(w, r.Body, 256))
+	move, cardinal := cameraDirections[direction]
+	if !valid || !cardinal || r.URL.RawQuery != "" || r.URL.ForceQuery {
+		reject(http.StatusBadRequest, "invalid_request")
+		return
+	}
+	for index, camera := range cameraDefinitions {
+		if camera.id != id {
+			continue
+		}
+		if !c.moves[index].TryLock() {
+			reject(http.StatusConflict, "busy")
+			return
+		}
+		defer c.moves[index].Unlock()
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(21 * time.Second))
+		respond(c.move(r.Context(), camera.workload, move))
+		return
+	}
+	reject(http.StatusBadRequest, "invalid_request")
 }
 
 var cameraTransport = &http.Transport{
@@ -2282,7 +2477,7 @@ func (c *cameraService) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if endpoint == "ws" {
-		if !aquariumSameOrigin(r) {
+		if !dashboardSameOrigin(r) {
 			http.Error(w, "Camera streams require a same-origin request", http.StatusForbidden)
 			return
 		}
@@ -2392,6 +2587,10 @@ func (d *Dashboard) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == aquariumTogglePath {
 		d.handleAquariumToggle(w, r)
+		return
+	}
+	if r.URL.Path == cameraPTZPath {
+		d.cameras.handlePTZ(w, r)
 		return
 	}
 	if r.Method != "GET" {
