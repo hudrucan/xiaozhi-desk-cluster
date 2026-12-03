@@ -12,7 +12,7 @@
     # Force the existing shared argv to include --reload-page for this route-only run.
     dashboard_page:
       changed: true
-    dashboard_route_paths: [/, /aquarium, /aquarium-view.js, /api/cluster/aquarium, /api/cluster/status, /api/cluster/panel, /favicon.ico, /favicon.svg, /manifest.webmanifest, /apple-touch-icon.png, /icon-192.png, /icon-512.png, /icon-square.svg]
+    dashboard_route_paths: [/, /aquarium, /aquarium-view.js, /api/cluster/aquarium, /api/cluster/aquarium/toggle, /api/cluster/status, /api/cluster/panel, /favicon.ico, /favicon.svg, /manifest.webmanifest, /apple-touch-icon.png, /icon-192.png, /icon-512.png, /icon-square.svg]
   tasks:
     - name: Require the complete expected inventory order
       ansible.builtin.assert:
@@ -57,10 +57,14 @@
                     peer.sendall(('GET ' + path + ' HTTP/1.1\r\nHost: cluster.huynm.dev\r\nConnection: close\r\n\r\n').encode())
                     response = http.client.HTTPResponse(peer)
                     response.begin()
-                    if response.status != 200:
-                        raise SystemExit(path + ': expected 200, got ' + str(response.status))
+                    toggle = path == '/api/cluster/aquarium/toggle'
+                    expected = 405 if toggle else 200
+                    if response.status != expected:
+                        raise SystemExit(f'{path}: expected {expected}, got {response.status}')
+                    if toggle and response.getheader('Allow') != 'POST':
+                        raise SystemExit(f'{path}: expected Allow: POST')
                     response.read()
-                    print(path + ': 200')
+                    print(f'{path}: {response.status}')
           - '{{ dashboard_route_paths | to_json }}'
       register: dashboard_routes_probe
       until: dashboard_routes_probe.rc == 0

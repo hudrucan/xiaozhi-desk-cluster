@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -1094,6 +1095,10 @@ func TestAquariumProjectionFreshnessAndScheduleAllowlist(t *testing.T) {
 			t.Errorf("%s state = %s, want %s", devices[i].ID, devices[i].State, want)
 		}
 	}
+	if channels := devices[3].Channels; len(channels) != 4 || channels["channel_1"] != "Off" ||
+		channels["channel_2"] != "On" || channels["channel_3"] != "Unknown" || channels["channel_4"] != "Unknown" {
+		t.Errorf("unexpected dosing state: %v", channels)
+	}
 	light := devices[0].Timers
 	if len(light) != 2 || light[0].Enabled || light[0].Brightness == nil || *light[0].Brightness != 0 ||
 		light[0].Color != "#112233" || light[1].Color != "" || light[1].Brightness != nil {
@@ -1107,5 +1112,154 @@ func TestAquariumProjectionFreshnessAndScheduleAllowlist(t *testing.T) {
 		if bytes.Contains(raw, []byte(key)) {
 			t.Errorf("%q escaped the allowlist: %s", key, raw)
 		}
+	}
+}
+
+func aquariumToggleRequest(body string) *http.Request {
+	r := httptest.NewRequest(http.MethodPost, "http://192.168.1.186"+aquariumTogglePath, strings.NewReader(body))
+	r.RemoteAddr = "127.0.0.1:1234"
+	r.Header.Set("Origin", "http://192.168.1.186")
+	r.Header.Set("Content-Type", "application/json")
+	return r
+}
+
+func TestAquariumToggleRejectsUnexpectedRequestsBeforeDial(t *testing.T) {
+	const valid = `{"device":"aquarium_uv","on":true}`
+	for _, tc := range []struct {
+		name   string
+		body   string
+		edit   func(*http.Request)
+		status int
+	}{
+		{"get", valid, func(r *http.Request) { r.Method = http.MethodGet }, 405},
+		{"source", valid, func(r *http.Request) { r.RemoteAddr = "192.168.1.42:1234" }, 403},
+		{"no origin", valid, func(r *http.Request) { r.Header.Del("Origin") }, 403},
+		{"null origin", valid, func(r *http.Request) { r.Header.Set("Origin", "null") }, 403},
+		{"external origin", valid, func(r *http.Request) { r.Header.Set("Origin", "https://example.com") }, 403},
+		{"rebound host", valid, func(r *http.Request) { r.Host = "example.com"; r.Header.Set("Origin", "http://example.com") }, 403},
+		{"duplicate origin", valid, func(r *http.Request) { r.Header.Add("Origin", "http://192.168.1.186") }, 403},
+		{"cross-site", valid, func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", "cross-site") }, 403},
+		{"same-site", valid, func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", "same-site") }, 403},
+		{"form", valid, func(r *http.Request) { r.Header.Set("Content-Type", "application/x-www-form-urlencoded") }, 415},
+		{"duplicate content type", valid, func(r *http.Request) { r.Header.Add("Content-Type", "text/plain") }, 415},
+		{"query", valid, func(r *http.Request) { r.URL.RawQuery = "on=1" }, 400},
+		{"workshop", `{"device":"printer_3d","on":true}`, nil, 400},
+		{"colour", `{"device":"bar_light","on":true,"color":"#aabbcc"}`, nil, 400},
+		{"bad channel", `{"device":"dosing","channel":"channel_5","on":true}`, nil, 400},
+		{"missing channel", `{"device":"dosing","on":true}`, nil, 400},
+		{"extra channel", `{"device":"co2_reactor","channel":"power","on":true}`, nil, 400},
+		{"null channel", `{"device":"co2_reactor","channel":null,"on":true}`, nil, 400},
+		{"nonboolean", `{"device":"aquarium_uv","on":1}`, nil, 400},
+		{"null", `{"device":"aquarium_uv","on":null}`, nil, 400},
+		{"duplicate field", `{"device":"aquarium_uv","on":true,"on":false}`, nil, 400},
+		{"trailing object", valid + " {}", nil, 400},
+		{"oversized", valid + strings.Repeat(" ", 512), nil, 400},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := aquariumToggleRequest(tc.body)
+			if tc.edit != nil {
+				tc.edit(r)
+			}
+			response := httptest.NewRecorder()
+			(&Dashboard{}).handle(response, r)
+			if response.Code != tc.status || response.Header().Get("Cache-Control") != "no-store" {
+				t.Fatalf("response status=%d headers=%v body=%s", response.Code, response.Header(), response.Body)
+			}
+			if tc.status == 405 && response.Header().Get("Allow") != "POST" {
+				t.Fatalf("wrong Allow header: %v", response.Header())
+			}
+		})
+	}
+}
+
+func TestAquariumToggleUsesOneLocalSubmissionAndRequiresMatchingReadBack(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "submit.sock")
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	d := Dashboard{aquariumSocket: path}
+	for _, tc := range []struct {
+		reply     string
+		wantState string
+		status    int
+	}{
+		{`{"state":"confirmed","on":false,"error":"private"}`, "confirmed", 200},
+		{`{"state":"confirmed","on":true}`, "unknown", 504},
+		{`{"state":"mismatch"}`, "mismatch", 409},
+		{`{"state":"writes_disabled"}`, "writes_disabled", 503},
+	} {
+		_ = listener.SetDeadline(time.Now().Add(time.Second))
+		posted := make(chan string, 1)
+		go func() {
+			conn, err := listener.AcceptUnix()
+			if err != nil {
+				posted <- err.Error()
+				return
+			}
+			defer conn.Close()
+			_ = conn.SetDeadline(time.Now().Add(time.Second))
+			var body json.RawMessage
+			if err := json.NewDecoder(conn).Decode(&body); err != nil {
+				posted <- err.Error()
+				return
+			}
+			posted <- string(body)
+			_, _ = io.WriteString(conn, tc.reply)
+		}()
+		body := `{"device":"dosing","channel":"channel_4","on":false}`
+		r := aquariumToggleRequest(body)
+		r.Host = "cluster.huynm.dev"
+		r.Header.Set("Origin", "https://cluster.huynm.dev")
+		r.Header.Set("X-Forwarded-Proto", "https")
+		r.Header.Set("Sec-Fetch-Site", "same-origin")
+		response := httptest.NewRecorder()
+		d.handle(response, r)
+		if got := <-posted; got != body {
+			t.Fatalf("unexpected local submission: %s", got)
+		}
+		var result aquariumToggleResult
+		if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || response.Code != tc.status ||
+			result.State != tc.wantState || strings.Contains(response.Body.String(), "private") {
+			t.Fatalf("unexpected response %d: %s (%v)", response.Code, response.Body, err)
+		}
+		if tc.status == 200 && (result.On == nil || *result.On) || tc.status != 200 && (result.On != nil || result.Error == "") {
+			t.Fatalf("unexpected read-back result %+v", result)
+		}
+	}
+	_ = listener.SetDeadline(time.Now().Add(20 * time.Millisecond))
+	if extra, err := listener.AcceptUnix(); err == nil {
+		extra.Close()
+		t.Fatal("unexpected second local submission")
+	}
+}
+
+func TestAquariumReusesMetadataForSameOwnerGeneration(t *testing.T) {
+	d := &Dashboard{}
+	start := time.Unix(1000, 0)
+	meta := map[string]any{"power": map[string]any{"schedule_status": "cloud"}}
+	row := func(gen string, m any) map[string]map[string]any {
+		r := map[string]any{"owner": "deskb3x", "generation": gen, "available": true}
+		if m != nil {
+			r["metadata"] = m
+		}
+		return map[string]map[string]any{"aquarium_uv": r}
+	}
+	d.reuseAquariumMetadata(row("g1", meta), start)
+	rows := row("g1", nil)
+	d.reuseAquariumMetadata(rows, start.Add(time.Minute))
+	if rows["aquarium_uv"]["metadata"] == nil {
+		t.Fatal("metadata not reused for same owner and generation")
+	}
+	rows = row("g2", nil)
+	d.reuseAquariumMetadata(rows, start.Add(time.Minute))
+	if rows["aquarium_uv"]["metadata"] != nil {
+		t.Fatal("metadata reused across generations")
+	}
+	rows = row("g1", nil)
+	d.reuseAquariumMetadata(rows, start.Add(aquariumMetaTTL+time.Second))
+	if rows["aquarium_uv"]["metadata"] != nil {
+		t.Fatal("metadata reused after TTL")
 	}
 }

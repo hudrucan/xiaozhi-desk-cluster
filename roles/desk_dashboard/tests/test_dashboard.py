@@ -21,7 +21,7 @@ guard = module('dashboard_guard', ROOT / 'roles/desk_ui/files/ui_guard.py')
 https = module('dashboard_https_fixture', ROOT / 'roles/desk_https/tests/test_https.py')
 
 DASHBOARD_PATHS = [
-    '/', '/aquarium', '/aquarium-view.js', '/api/cluster/aquarium',
+    '/', '/aquarium', '/aquarium-view.js', '/api/cluster/aquarium', '/api/cluster/aquarium/toggle',
     '/api/cluster/status', '/api/cluster/panel', '/favicon.ico', '/favicon.svg',
     '/manifest.webmanifest', '/apple-touch-icon.png', '/icon-192.png',
     '/icon-512.png', '/icon-square.svg',

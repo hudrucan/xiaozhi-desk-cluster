@@ -1,4 +1,4 @@
-"""Separate HA-only signed subject. Voter/control RPC never admits device writes."""
+"""Separate signed power subject. Voter/control RPC never admits device writes."""
 import asyncio
 import copy
 import math
@@ -6,7 +6,7 @@ import re
 import time
 from lease import clock
 from protocol import encoded,pack,unpack
-from toggle_contract import permitted
+from toggle_contract import aquarium_capability, permitted
 from worker import PREFIX
 
 
@@ -16,30 +16,38 @@ class ToggleRPC:
         self.jobs={};self.nonces={};self.tasks=set()
 
     async def received(self,msg,bus):
-        v=None
+        if not self.c['write_enabled'] or msg.subject!=PREFIX+'.set.'+self.c['node']:return
         try:
-            if not self.c['write_enabled'] or msg.subject!=PREFIX+'.set.'+self.c['node']:return
             v=unpack(msg.data,self.c['set_key'])
-            if (set(v)!={'sender','recipient','id','at','action','value'} or v['action']!='set'
-                    or v['recipient']!=self.c['node']
-                    or msg.reply!=PREFIX+'.set_reply.'+v['sender']+'.'+v['id']):return
+        except Exception:
+            return
+        if (set(v)!={'sender','recipient','id','at','action','value'} or v['action']!='set'
+                or v['recipient']!=self.c['node']):return
+        prefix=PREFIX+'.set_reply.'+v['sender']+'.'
+        aquarium=msg.reply==prefix+'aquarium.'+v['id']
+        if not aquarium and msg.reply!=prefix+v['id']:return
+        try:
             self.nonces={k:t for k,t in self.nonces.items() if clock()-t<20}
             nonce=v['sender'],v['id']
             if nonce in self.nonces or len(self.nonces)>=1024:return
             self.nonces[nonce]=clock()
-            result=await self.submit(v['value'],v['sender'])
+            result=await self.submit(v['value'],v['sender'],aquarium=aquarium)
             out=pack(dict(sender=self.c['node'],recipient=v['sender'],id=v['id'],at=time.time(),ok=True,value=result),self.c['set_key'])
         except Exception:
-            if v is None:return
             out=pack(dict(sender=self.c['node'],recipient=v['sender'],id=v['id'],at=time.time(),ok=False,value={'state':'rejected'}),self.c['set_key'])
         await bus.publish(msg.reply,out)
 
-    async def submit(self,value,sender):
+    async def submit(self,value,sender,aquarium=False):
         if (not isinstance(value,dict) or set(value)!={'device','generation','request_id','capability','value','deadline'}
                 or len(encoded(value))>2048):raise ValueError('Toggle fields')
         for key in ('generation','request_id'):
             if not isinstance(value[key],str) or not re.fullmatch('[a-f0-9]{32}',value[key]):raise ValueError('Toggle identity')
         controller=self.controllers[value['device']];worker=controller.worker
+        if aquarium:
+            capability=value['capability']
+            channel=None if capability=='power' else capability
+            if controller.area!='aquarium' or aquarium_capability(value['device'],channel)!=capability:
+                raise ValueError('Unknown aquarium power control')
         from toggle_contract import power
         power(value['capability'],value['value'])
         if value['capability'] not in worker.driver.capabilities:raise ValueError('Unknown capability')

@@ -1,4 +1,4 @@
-/* Aquarium UI: HA entities only for commands; cluster page is read-only. */
+/* Shared aquarium schedules with separate controls for HA and the cluster page. */
 (() => {
 'use strict';
 
@@ -217,27 +217,31 @@ function band(start, end, event, preset = false) {
   return `<span class="band${end === null ? ' marker' : ''}" title="${escape(title)}" style="left:${percent(start)};${position}${fill}"></span>`;
 }
 
-function timeline(device, events) {
+function timelineSegments(device, events) {
   const today = events.filter(event => event.at >= 0 && event.at < dayMinutes);
   if (device.id === 'dosing') {
-    return today.filter(event => event.action === 'on').map(event => band(event.at, null, event)).join('');
+    return today.filter(event => event.action === 'on').map(event => ({start: event.at, end: null, event}));
   }
   const previous = events.findLast(event => event.at < 0);
   const visible = previous ? [previous, ...today] : today;
   const following = events.find(event => event.at >= dayMinutes);
   const hasOff = events.some(event => event.action === 'off');
-  return visible.map((event, index) => {
-    if (event.action !== 'on') return '';
+  return visible.flatMap((event, index) => {
+    if (event.action !== 'on') return [];
     const end = visible[index + 1]?.at ?? following?.at;
     const preset = device.id === 'bar_light' && lightPreset(event.timer);
-    if (device.id === 'bar_light' && !preset) return '';
+    if (device.id === 'bar_light' && !preset) return [];
     if (end === undefined || (!preset && !hasOff)) {
-      return event.at >= 0 ? band(event.at, null, event, preset) : '';
+      return event.at >= 0 ? [{start: event.at, end: null, event, preset}] : [];
     }
     const start = Math.max(0, event.at);
     const stop = Math.min(dayMinutes, end);
-    return stop > start ? band(start, stop, event, preset) : '';
-  }).join('');
+    return stop > start ? [{start, end: stop, event, preset}] : [];
+  });
+}
+
+function timeline(device, events) {
+  return timelineSegments(device, events).map(({start, end, event, preset}) => band(start, end, event, preset)).join('');
 }
 
 function hero(events, now, weekday) {
@@ -260,7 +264,7 @@ function dayLabel(days) {
   return [1, 2, 3, 4, 5, 6, 0].filter(day => days.includes(day)).map(day => weekdays[day]).join(', ');
 }
 
-function switchDetails(device) {
+function switchDetails(device, describe) {
   const week = dayMinutes * 7;
   const events = schedule(device, 0);
   const times = new Map();
@@ -271,13 +275,22 @@ function switchDetails(device) {
     const end = events[index + 1];
     const at = event.at % dayMinutes;
     const time = timeLabel(at);
-    const label = formsInterval(event, end) ? time + '–' + timeLabel(end.at % dayMinutes)
+    const stop = formsInterval(event, end) ? timeLabel(end.at % dayMinutes) : null;
+    const label = describe ? describe(time, stop, changeLabel(event)) : stop ? time + '–' + stop
       : time + ' · ' + changeLabel(event);
     if (!times.has(label)) times.set(label, {at, days: []});
     times.get(label).days.push(Math.floor(event.at / dayMinutes));
   }
   return [...times.entries()].sort((a, b) => a[1].at - b[1].at)
-    .map(([label, {days}]) => dayLabel([...new Set(days)]) + ' · ' + label);
+    .map(([label, {days}]) => {
+      const recurrence = dayLabel([...new Set(days)]);
+      return describe && recurrence === 'Daily' ? label : recurrence + ' · ' + label;
+    });
+}
+
+function timerFallback(timer) {
+  return {once: 'One-time timer', duration: 'Duration timer', countdown: 'Countdown timer'}[timer.type]
+    || (timer.repeat === 'unsupported_calendar' ? 'Calendar-based timer' : 'Timer time unavailable');
 }
 
 function timerDetails(device, timer) {
@@ -286,9 +299,7 @@ function timerDetails(device, timer) {
   const action = actionFor(timer);
   const channel = device.id === 'dosing' ? dosingLabel(timer) + ' · ' : '';
   if (!days.length || !['on', 'off'].includes(action)) {
-    const label = {once: 'One-time timer', duration: 'Duration timer', countdown: 'Countdown timer'}[timer.type]
-      || (timer.repeat === 'unsupported_calendar' ? 'Calendar-based timer' : 'Timer time unavailable');
-    return channel + label;
+    return channel + timerFallback(timer);
   }
   if (device.id === 'dosing') {
     return channel + dayLabel(days) + ' ' + timeLabel(at) + (action === 'off' ? ' · Off' : '');
@@ -389,7 +400,11 @@ function mount(root, ...args) {
   }
 }
 
-window.DeskAquarium = {render, mount, points};
+window.DeskAquarium = {
+  render, mount, points, escape, dayMinutes, vietnamOffset, schedule, timeLabel, changeLabel,
+  percent, timelineSegments, timerList, scheduledDays, dayLabel, switchDetails, actionFor,
+  lightPreset, timerFallback, dosingNames, dosingLabel,
+};
 const ids=['switch.aquarium_uv','switch.biotope_leds','switch.co2_reactor','light.bar_light','switch.dosing_macros','switch.dosing_water_change','switch.dosing_micros','switch.dosing_fe'];
 class AquariumCard extends HTMLElement{
  constructor(){super();this.attachShadow({mode:'open'});this.pending=new Map();this.uncertain=new Map();this.shadowRoot.addEventListener('click',e=>{const id=e.target.dataset.id;if(id)this.toggle(id);});}

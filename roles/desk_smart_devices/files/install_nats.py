@@ -40,9 +40,14 @@ def candidate(old, users=None):
         if set(user) != {'user','password'} or not all(isinstance(v,str) and v for v in user.values()):
             raise ValueError('Invalid credentials')
         # Replies target requesting peers; envelope identity/correlation is checked there.
-        records.append(dict(user,permissions=dict(
-            publish={'allow':[PREFIX+'.control.*',PREFIX+'.reply.*.*']+([PREFIX+'.set_reply.*.*'] if ha else [])},
-            subscribe={'allow':[PREFIX+'.control.'+node,PREFIX+'.reply.'+node+'.*']+([PREFIX+'.set.'+node] if ha else [])})))
+        publish=[PREFIX+'.control.*',PREFIX+'.reply.*.*']
+        subscribe=[PREFIX+'.control.'+node,PREFIX+'.reply.'+node+'.*']
+        if ha:
+            publish += [PREFIX+'.set_reply.*.*']
+            publish += [PREFIX+'.set.'+peer for peer in sorted(NODES)]
+            publish += [PREFIX+'.set_reply.'+peer+'.aquarium.*' for peer in sorted(NODES)]
+            subscribe += [PREFIX+'.set.'+node,PREFIX+'.set_reply.'+node+'.aquarium.*']
+        records.append(dict(user,permissions=dict(publish={'allow':publish},subscribe={'allow':subscribe})))
     names=[u['user'] for u in users.values()]
     for node,user in sorted(ha.items()):
         if set(user)!={'user','password'} or not all(isinstance(v,str) and v for v in user.values()):raise ValueError('Invalid HA credentials')

@@ -4,6 +4,14 @@ import json
 import math
 
 
+def aquarium_capability(device, channel):
+    if device == 'dosing' and channel in ('channel_1','channel_2','channel_3','channel_4'):
+        return channel
+    if device in ('bar_light','biotope_leds','aquarium_uv','co2_reactor') and channel is None:
+        return 'power'
+    raise ValueError('Unknown aquarium power control')
+
+
 def power(capability, value):
     if (not isinstance(capability,str) or not re.fullmatch(r'power|channel_[1-4]',capability)
             or type(value) is not bool):

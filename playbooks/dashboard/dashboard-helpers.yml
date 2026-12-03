@@ -27,11 +27,21 @@
         mode: '0755'
         backup: true
       register: dashboard_helpers_binary
-    - name: Restart only a changed collector
+    - name: Refresh the dashboard service sandbox
+      ansible.builtin.template:
+        src: '{{ desk_repo_root }}/roles/desk_dashboard/templates/desk-dashboard.service.j2'
+        dest: /etc/systemd/system/desk-dashboard.service
+        owner: root
+        group: root
+        mode: '0644'
+        backup: true
+      register: dashboard_helpers_unit
+    - name: Restart only a changed dashboard service
       ansible.builtin.systemd_service:
         name: desk-dashboard
+        daemon_reload: '{{ dashboard_helpers_unit.changed }}'
         state: restarted
-      when: dashboard_helpers_binary.changed
+      when: dashboard_helpers_binary.changed or dashboard_helpers_unit.changed
     - name: Wait for collector readiness
       ansible.builtin.uri:
         url: 'http://{{ cluster_ip }}:{{ desk_dashboard_port | default(8010) }}/health'

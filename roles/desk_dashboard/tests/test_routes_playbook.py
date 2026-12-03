@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[3]
 SHARED = ROOT / 'playbooks/dashboard/tasks/dashboard-routes.yml'
 PLAY = ROOT / 'playbooks/dashboard/dashboard-routes.yml'
 EXPECTED_ROUTES = [
-    '/', '/aquarium', '/aquarium-view.js', '/api/cluster/aquarium',
+    '/', '/aquarium', '/aquarium-view.js', '/api/cluster/aquarium', '/api/cluster/aquarium/toggle',
     '/api/cluster/status', '/api/cluster/panel', '/favicon.ico', '/favicon.svg',
     '/manifest.webmanifest', '/apple-touch-icon.png', '/icon-192.png',
     '/icon-512.png', '/icon-square.svg',
@@ -82,9 +82,12 @@ class RoutesPlaybook(unittest.TestCase):
             def connect(self, path): self.path = path
             def sendall(self, data): self.sent.append(data)
         class Response:
-            status = 200
-            def __init__(self, peer): pass
+            override = None
+            def __init__(self, peer):
+                self.toggle = b'GET /api/cluster/aquarium/toggle ' in peer.sent[1]
+                self.status = self.override or (405 if self.toggle else 200)
             def begin(self): pass
+            def getheader(self, key): return 'POST' if key == 'Allow' and self.toggle else None
             def read(self): return b'ok'
         with patch('socket.socket', Peer), patch('http.client.HTTPResponse', Response), patch('sys.argv', ['probe', json.dumps(paths)]), contextlib.redirect_stdout(io.StringIO()):
             exec(compile(script, str(PLAY), 'exec'), {})
@@ -93,6 +96,6 @@ class RoutesPlaybook(unittest.TestCase):
                 self.assertEqual(peer.path, '/run/haproxy/desk-https-cluster.sock')
                 self.assertEqual(peer.sent[0], b'\r\n\r\n\x00\r\nQUIT\n\x21\x11\x00\x0c' + b'\x7f\x00\x00\x01' * 2 + b'\xc0\x00\x00\x50')
                 self.assertIn(('GET ' + path + ' HTTP/1.1\r\n').encode(), peer.sent[1])
-            Response.status = 404
+            Response.override = 404
             with self.assertRaisesRegex(SystemExit, 'expected 200, got 404'):
                 exec(compile(script, str(PLAY), 'exec'), {})

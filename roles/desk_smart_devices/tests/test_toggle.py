@@ -20,6 +20,7 @@ from lease import clock
 from protocol import pack,unpack
 from driver import Capability
 from worker import Worker,PREFIX
+from aquarium_submit import AquariumSubmit
 from toggle_rpc import ToggleRPC
 from toggle_contract import schedules
 import test_drivers as fixtures
@@ -213,4 +214,110 @@ class RPC(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(set(row['permissions']['publish']['allow']),{PREFIX+'.set.'+n for n in install_nats.NODES})
                 self.assertNotIn('*',''.join(row['permissions']['publish']['allow']))
                 self.assertEqual(row['permissions']['subscribe']['allow'],[PREFIX+'.set_reply.'+row['user'][3:]+'.*'])
-            else:self.assertFalse(any('.set.' in p for p in row['permissions']['publish']['allow']))
+            else:
+                node = row['user'].removeprefix('worker-')
+                self.assertEqual(set(row['permissions']['publish']['allow']), {
+                    PREFIX+'.control.*', PREFIX+'.reply.*.*', PREFIX+'.set_reply.*.*',
+                    *(PREFIX+'.set.'+n for n in install_nats.NODES),
+                    *(PREFIX+'.set_reply.'+n+'.aquarium.*' for n in install_nats.NODES),
+                })
+                self.assertEqual(set(row['permissions']['subscribe']['allow']), {
+                    PREFIX+'.control.'+node, PREFIX+'.reply.'+node+'.*',
+                    PREFIX+'.set.'+node, PREFIX+'.set_reply.'+node+'.aquarium.*',
+                })
+
+
+class AquariumRPC(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.driver = Driver()
+        self.worker = Worker('aquarium_uv', self.driver, authority(), write_enabled=True)
+        self.owner = dict(owner='deskb2x', generation=GEN, available=True, observed={'power': False})
+        self.controller = types.SimpleNamespace(area='aquarium', stopping=False, worker=self.worker,
+                                                public=lambda: self.owner.copy())
+        self.controllers = {'aquarium_uv': self.controller}
+        self.config = dict(node='deskb1x', write_enabled=True, set_key=KEY, servers=['nats://fake:4222'],
+                           nats={'user': 'synthetic', 'password': 'synthetic'})
+        self.server = ToggleRPC(dict(self.config, node='deskb2x'), self.controllers)
+        self.sent = []
+        self.on_flush = lambda: None
+        self.drop_reply = False
+        fixture = self
+
+        class Bus:
+            async def subscribe(self, subject, cb, **limits):
+                self.reply = subject
+                self.callback = cb
+
+            async def flush(self, **kwargs):
+                fixture.on_flush()
+
+            async def publish(self, subject, data, reply=None):
+                msg = types.SimpleNamespace(subject=subject, data=data, reply=reply)
+                if reply:
+                    fixture.sent.append(msg)
+                    await fixture.server.received(msg, self)
+                elif not fixture.drop_reply:
+                    fixture.assertEqual(subject, self.reply)
+                    await self.callback(msg)
+
+            async def close(self):
+                pass
+
+        async def connect(**kwargs):
+            self.assertFalse(kwargs['allow_reconnect'])
+            return Bus()
+
+        self.bridge = AquariumSubmit(self.config, self.controllers, connect)
+
+    async def test_aquarium_submission_uses_signed_owner_rpc_and_device_read_back(self):
+        for on in [True, False]:
+            result = await self.bridge.submit(dict(device='aquarium_uv', on=on))
+            self.assertEqual(result, dict(state='confirmed', on=on))
+            msg = self.sent[-1]
+            envelope = unpack(msg.data, KEY)
+            self.assertEqual(msg.subject, PREFIX+'.set.deskb2x')
+            self.assertEqual(msg.reply, PREFIX+'.set_reply.deskb1x.aquarium.'+envelope['id'])
+            self.assertEqual(envelope['value']['generation'], GEN)
+            self.assertIs(envelope['value']['value'], on)
+        self.assertEqual(len(self.sent), 2)
+        self.assertNotEqual(self.sent[0].reply, self.sent[1].reply)
+        self.assertEqual(self.driver.sent, [('power', True), ('power', False)])
+        self.assertEqual(self.driver.reads, 2)
+
+    async def test_rejected_before_publish_and_when_owner_changes_during_connect(self):
+        for invalid in [dict(device='aquarium_uv', on=True, channel=None),
+                        dict(device='aquarium_uv', on=True, brightness=90),
+                        dict(device='aquarium_uv', on=1),
+                        dict(device='dosing', channel='channel_5', on=True),
+                        dict(device='printer_3d', on=True)]:
+            with self.assertRaises(ValueError):
+                await self.bridge.submit(invalid)
+        value = dict(device='aquarium_uv', on=True)
+        self.config['write_enabled'] = False
+        self.assertEqual(await self.bridge.submit(value), {'state': 'writes_disabled'})
+        self.config['write_enabled'] = True
+        self.on_flush = lambda: self.owner.update(generation='c'*32)
+        self.assertEqual(await self.bridge.submit(value), {'state': 'unavailable'})
+        self.assertEqual(self.sent, [])
+        self.assertEqual(self.driver.sent, [])
+
+    async def test_owner_scope_mismatch_and_lost_reply_do_not_resend(self):
+        value = dict(device='aquarium_uv', on=True)
+        self.on_flush = lambda: setattr(self.controller, 'area', 'workshop')
+        self.assertEqual(await self.bridge.submit(value), {'state': 'rejected'})
+        self.assertEqual(self.driver.sent, [])
+        self.controller.area = 'aquarium'
+        self.on_flush = lambda: None
+        self.driver.after = lambda: setattr(self.driver, 'value', False)
+        self.assertEqual(await self.bridge.submit(value), {'state': 'mismatch'})
+        self.drop_reply = True
+        wait_for = asyncio.wait_for
+
+        async def wait_now(future, timeout):
+            return await wait_for(future, 0)
+
+        with patch('aquarium_submit.asyncio.wait_for', side_effect=wait_now):
+            with self.assertRaises(TimeoutError):
+                await self.bridge.submit(value)
+        self.assertEqual(len(self.sent), 3)
+        self.assertEqual(self.driver.sent, [('power', True), ('power', True)])

@@ -57,7 +57,7 @@ class HTTPS(unittest.TestCase):
             self.assertEqual(updated.count('mode 600 accept-proxy'),3)
             self.assertIn(
                 'use_backend desk_dashboard if { path / /aquarium /aquarium-view.js '
-                '/api/cluster/aquarium /api/cluster/status /api/cluster/panel /favicon.ico '
+                '/api/cluster/aquarium /api/cluster/aquarium/toggle /api/cluster/status /api/cluster/panel /favicon.ico '
                 '/favicon.svg /manifest.webmanifest /apple-touch-icon.png /icon-192.png '
                 '/icon-512.png /icon-square.svg }',
                 updated,

@@ -84,3 +84,147 @@ hass.states['sensor.dosing_next_schedule'] = {state:'03:30 on',attributes:{timer
 c.hass = hass;
 assert(c.shadowRoot.innerHTML.includes('Water change · Daily 03:30'));
 assert.equal((c.shadowRoot.innerHTML.match(/<h3>Dosing<\/h3>/g) || []).length, 1);
+
+async function testClusterPower() {
+  const page = fs.readFileSync('roles/desk_ui/templates/aquarium.html.j2', 'utf8');
+  const source = page.match(/<script>\s*([\s\S]+?)<\/script>/)[1];
+  for (const section of ['today', 'devices', 'schedules']) {
+    assert(page.includes('href="#' + section + '"'));
+    assert(page.includes('class="page-section" id="' + section + '"'));
+  }
+  assert.match(page, /Lights &amp; equipment[\s\S]*Dosing pump/);
+  assert(page.includes('Read only · set in vendor apps'));
+  assert(page.includes('HSV · W 0'));
+  assert.doesNotMatch(page, /desk-cluster"|dc-aquarium|Power controls|Turn on|Turn off/);
+
+  const now = at('14:30');
+  const snapshot = {write_enabled: true, observed_at: now.getTime() / 1000 - 2, devices: devices.map(device =>
+    device.id === 'dosing' ? {...device, channels: {channel_1: 'Off', channel_2: 'On', channel_3: 'Off', channel_4: 'Off'}}
+      : device)};
+  const pendingFetches = [];
+  let poll, change;
+  const elements = new Map();
+  const byId = id => {
+    if (!elements.has(id)) elements.set(id, {innerHTML: '', textContent: '', dataset: {}});
+    return elements.get(id);
+  };
+  const view = byId('view');
+  view.addEventListener = (name, handle) => {
+    assert.equal(name, 'change');
+    change = handle;
+  };
+  const request = () => {
+    const next = pendingFetches.shift();
+    assert(next, 'Expected a request');
+    return next;
+  };
+  const rows = () => byId('equipment-rows').innerHTML + byId('dosing-rows').innerHTML;
+  const row = id => [...rows().matchAll(/<div class="toggle-row[^"]*">[\s\S]*?<\/label><\/div>/g)]
+    .map(([markup]) => markup).find(markup => markup.includes('data-id="' + id + '"'));
+  const toggle = id => change({target: {dataset: {id}}});
+  vm.runInNewContext(source, {
+    document: {getElementById: byId, querySelector: () => ({}), querySelectorAll: () => []},
+    window: {addEventListener() {}},
+    Date: class extends Date {
+      constructor(...args) { super(...(args.length ? args : [now.getTime()])); }
+    },
+    DeskAquarium: r, AbortSignal,
+    fetch: (url, options) => new Promise(resolve => pendingFetches.push({url, options,
+      reply: (body, ok = true) => resolve({ok, json: async () => body})})),
+    setTimeout: (run, delay) => { assert.equal(delay, 5000); poll = run; },
+    clearTimeout: () => { poll = undefined; },
+  });
+
+  const initial = request();
+  assert.equal(initial.url, '/api/cluster/aquarium');
+  initial.reply(snapshot);
+  await new Promise(setImmediate);
+  assert.equal((rows().match(/role="switch"/g) || []).length, 8);
+  assert.match(row('channel_1'), />Macros<.*>Off</);
+  assert.doesNotMatch(row('channel_1'), / checked| disabled/);
+  assert.match(row('channel_2'), />Water change<.*class="on">On<.*<input[^>]+ checked>/);
+  assert.match(row('channel_3'), />Micros</);
+  assert.match(row('channel_4'), />Fe</);
+  assert.match(row('bar_light'), /class="on">On · 15%/);
+  assert.equal(byId('connection-state').textContent, 'Ready');
+  assert.match(byId('connection-details').textContent, /5 devices · read from cluster · updated 2 s ago/);
+  assert.equal(byId('clock').textContent, 'Now 14:30');
+  assert.equal(byId('bar-summary').textContent, 'Bar light · 15% · next 16:00 at 75%');
+  assert.match(byId('next-change').textContent, /15:00 — Micros dose/);
+  assert.match(byId('summary-details').innerHTML, /<dt>Lights<\/dt><dd>2 of 2 on/);
+  const timeline = byId('timeline').innerHTML;
+  assert.equal((timeline.match(/class="aq-lane"/g) || []).length, 5);
+  assert.equal((timeline.match(/class="now"/g) || []).length, 5);
+  assert.match(timeline, /data-device="co2_reactor"><i class="none"/);
+  assert.match(timeline, /class="tick" title="Micros · 15:00 · Start"/);
+  assert.match(timeline, /background:#96CBFF;height:4px/);
+  assert.match(timeline, /class="aq-axis"><span>00<\/span><span>06<\/span><span>12<\/span><span>18<\/span><span>24/);
+  const scheduleDetails = byId('schedule-details').innerHTML;
+  assert.match(scheduleDetails, /6 presets · 08:00 → 21:00 off/);
+  assert.match(scheduleDetails, /<dt>Aquarium UV<\/dt><dd>On 00:00 · off 06:00/);
+  assert.match(scheduleDetails, /<dt>Macros · Fe<\/dt><dd>No enabled schedule/);
+  assert.match(scheduleDetails, /Thu 05:30/);
+  assert.doesNotMatch(scheduleDetails, /30 22 \* \* 3|30 18 \* \* 1/);
+  assert.match(byId('preset-details').innerHTML, /background:#D6E7FF.*08:00<\/dt><dd>60%<\/dd><dd>R 214 · G 231 · B 255/);
+
+  const polling = poll();
+  const stale = request();
+  const sending = toggle('channel_2');
+  const post = request();
+  assert.equal(post.url, '/api/cluster/aquarium/toggle');
+  assert.equal(post.options.method, 'POST');
+  assert.equal(post.options.headers['Content-Type'], 'application/json');
+  assert.deepEqual(JSON.parse(post.options.body), {device: 'dosing', on: false, channel: 'channel_2'});
+  assert.match(row('channel_2'), /toggle-row pending.*Turning off… waiting for confirmation.* checked disabled>/);
+  assert.match(page, /\.pending \.toggle-track\{opacity:\.45\}/);
+  assert.match(row('aquarium_uv'), /<input[^>]+ disabled>/);
+  await toggle('aquarium_uv');
+  assert.equal(pendingFetches.length, 0);
+  post.reply({state: 'confirmed', on: false});
+  await sending;
+  assert.doesNotMatch(row('channel_2'), / checked| disabled| pending/);
+  stale.reply(snapshot);
+  await polling;
+  assert.doesNotMatch(row('channel_2'), / checked/);
+
+  const failure = toggle('aquarium_uv');
+  const failedPost = request();
+  assert.deepEqual(JSON.parse(failedPost.options.body), {device: 'aquarium_uv', on: true});
+  assert.match(row('aquarium_uv'), /Turning on… waiting for confirmation.* disabled>/);
+  assert.doesNotMatch(row('aquarium_uv'), / checked/);
+  failedPost.reply({state: 'mismatch', error: 'Read-back did not match the requested switch state.'}, false);
+  await failure;
+  assert.match(row('aquarium_uv'), /class="err" role="alert">Not confirmed · try again<.* disabled>/);
+  assert.equal(pendingFetches.length, 0);
+
+  const readOnly = poll();
+  request().reply({...snapshot, write_enabled: false, devices: snapshot.devices
+    .map(device => device.id === 'co2_reactor' ? {...device, state: 'Unavailable'} : device)});
+  await readOnly;
+  assert.match(row('biotope_leds'), /On · Writes disabled<.* disabled>/);
+  assert.match(row('co2_reactor'), /Unavailable<.* disabled>/);
+  assert.equal(byId('connection-state').textContent, 'Ready');
+
+  const unavailable = poll();
+  request().reply({}, false);
+  await unavailable;
+  assert.equal(byId('connection').dataset.state, 'Unavailable');
+  assert.match(byId('connection-details').textContent, /showing last reported schedules/);
+  assert.match(row('bar_light'), /Stale · Device offline<.* disabled>/);
+  assert.match(byId('schedule-details').innerHTML, /6 presets/);
+
+  const recover = poll();
+  request().reply({...snapshot, devices: snapshot.devices.map(device => device.id === 'dosing'
+    ? {...device, timers: device.timers.filter(timer => timer.channel === 'channel_2')}
+    : device)});
+  await recover;
+  assert.match(byId('schedule-details').innerHTML, /<dt>Macros · Micros · Fe<\/dt><dd>No enabled schedule<\/dd>/);
+  assert.match(row('aquarium_uv'), /Not confirmed · try again/);
+  assert.doesNotMatch(row('aquarium_uv'), / disabled/);
+  console.log('PASS: cluster layout, schedules, switches, pending, read-back, stale GET, errors and disabled states');
+}
+
+testClusterPower().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

@@ -16,7 +16,7 @@
         dest: /etc/desk-ui/index.html
         mode: '0644'
       register: desk_ui_landing
-    - name: Install Aquarium read-only page
+    - name: Install Aquarium page
       ansible.builtin.template:
         src: aquarium.html.j2
         dest: /etc/desk-ui/aquarium.html

@@ -173,7 +173,8 @@ class Metadata:
         return Handler
 
 
-async def serve(c,secrets,root='/var/lib/desk-smart-devices',connect=None,cloud_credentials=None):
+async def serve(c,secrets,root='/var/lib/desk-smart-devices',connect=None,cloud_credentials=None,
+                aquarium_socket=None):
     validate(c)
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -205,8 +206,14 @@ async def serve(c,secrets,root='/var/lib/desk-smart-devices',connect=None,cloud_
     server.get_request = accepted
     thread = threading.Thread(target=server.serve_forever,daemon=True)
     tasks = []
+    submit_server = None
     try:
         await transport.start()
+        if c['write_enabled'] and aquarium_socket:
+            from aquarium_submit import AquariumSubmit
+            Path(aquarium_socket).unlink(missing_ok=True)
+            submit = AquariumSubmit(c,controllers,transport.connect)
+            submit_server = await asyncio.start_unix_server(submit.handle,aquarium_socket,limit=512,backlog=8)
         thread.start()
         tasks = [asyncio.create_task(placement.run(stop)),
                  asyncio.create_task(placement.rebalance.run(stop))]
@@ -223,6 +230,9 @@ async def serve(c,secrets,root='/var/lib/desk-smart-devices',connect=None,cloud_
         # Revoke admission before awaiting real IO threads; voter grants are never released early.
         for controller in controllers.values():
             controller.stopping = True
+        if submit_server:
+            submit_server.close()
+            await submit_server.wait_closed()
         stop.set()
         await asyncio.gather(*(c.worker.drain() for c in controllers.values()))
         await asyncio.gather(*tasks,return_exceptions=True)
@@ -243,7 +253,8 @@ def main():
         except Exception:
             logging.warning('Optional cloud credentials unavailable; local polling continues')
             cloud={}
-        asyncio.run(serve(c,secrets,cloud_credentials=cloud))
+        asyncio.run(serve(c,secrets,cloud_credentials=cloud,
+                          aquarium_socket='/run/desk-smart-devices/aquarium.sock'))
     except Exception:
         raise SystemExit('Smart devices startup failed; configuration/dependency details withheld')
 

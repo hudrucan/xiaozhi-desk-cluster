@@ -7,47 +7,647 @@
   <title>Aquarium · Desk Cluster</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <style>
-    {% include 'cluster-shell.css.j2' %}
-    #desk-cluster .dc-surface.aquarium{max-width:none;font:inherit}
-    #desk-cluster .dc-aquarium-path{text-decoration:none}
-    #desk-cluster .dc-aquarium-path:hover{color:var(--dc-gold)}
-    #desk-cluster .dc-aquarium-status:not(:empty){margin:0 0 10px;color:var(--dc-muted)}
+:root {
+  color-scheme: dark;
+  --bg: #0b0906;
+  --surface-panel: linear-gradient(145deg, rgba(34, 27, 18, 0.88), rgba(20, 16, 11, 0.94));
+  --border: #3b3022;
+  --border-bright: #5e4b31;
+  --text: #f3ead8;
+  --muted: #a99c88;
+  --faint: #746958;
+  --accent: #d5a85e;
+  --accent-bright: #f0c779;
+  --green: #81c995;
+  --red: #e17b6d;
+  --shadow: 0 24px 70px rgba(0, 0, 0, 0.32);
+  --radius: 18px;
+  --radius-small: 11px;
+  --sidebar: 240px;
+}
+
+* { box-sizing: border-box; }
+
+html { scroll-behavior: smooth; }
+
+body {
+  margin: 0;
+  min-width: 320px;
+  min-height: 100vh;
+  background:
+    radial-gradient(circle at 70% 0%, rgba(120, 83, 34, 0.09), transparent 34rem),
+    var(--bg);
+  color: var(--text);
+  font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  line-height: 1.5;
+}
+
+.ambient {
+  position: fixed;
+  z-index: -1;
+  width: 26rem;
+  height: 26rem;
+  border-radius: 50%;
+  filter: blur(100px);
+  opacity: 0.09;
+  pointer-events: none;
+}
+.ambient-one { top: -12rem; right: 8%; background: var(--accent); }
+.ambient-two { bottom: -16rem; left: 18%; background: #905c28; }
+
+.app-shell { display: grid; grid-template-columns: var(--sidebar) minmax(0, 1fr); min-height: 100vh; }
+
+.sidebar {
+  position: fixed;
+  inset: 0 auto 0 0;
+  width: var(--sidebar);
+  padding: 28px 18px 22px;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid rgba(94, 75, 49, 0.45);
+  background: rgba(11, 9, 6, 0.88);
+  backdrop-filter: blur(18px);
+  overflow-y: auto;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 8px 28px;
+  color: var(--text);
+  text-decoration: none;
+}
+.brand strong { display: block; font-size: 18px; letter-spacing: 0.02em; }
+.brand small { display: block; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.14em; }
+.brand-mark {
+  width: 43px;
+  height: 35px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border: 1px solid var(--border-bright);
+  border-radius: 13px 13px 16px 16px;
+  background: linear-gradient(150deg, #2b2115, #17120d);
+  box-shadow: inset 0 1px rgba(255, 255, 255, 0.05);
+}
+.brand-mark span { width: 6px; height: 9px; border-radius: 5px; background: var(--accent-bright); box-shadow: 0 0 12px rgba(240, 199, 121, 0.55); }
+
+.navigation { display: grid; gap: 5px; }
+.navigation a {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 12px;
+  border: 1px solid transparent;
+  border-radius: 11px;
+  color: var(--muted);
+  text-decoration: none;
+  font-size: 14px;
+  transition: 160ms ease;
+}
+.navigation a span { color: var(--faint); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; }
+.navigation a:hover { color: var(--text); background: rgba(255, 255, 255, 0.025); }
+.navigation a.active { color: var(--accent-bright); border-color: var(--border); background: linear-gradient(90deg, rgba(213, 168, 94, 0.12), rgba(213, 168, 94, 0.03)); }
+
+.sidebar-status { margin-top: 10px; padding: 14px; border: 1px solid var(--border); border-radius: var(--radius-small); background: rgba(255, 255, 255, 0.018); }
+.sidebar-status p { margin: 7px 0 0; overflow-wrap: anywhere; color: var(--faint); font: 10px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.status-row { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 11px; }
+.status-row strong { margin-left: auto; color: var(--green); font-weight: 600; }
+.status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); box-shadow: 0 0 10px rgba(129, 201, 149, 0.6); }
+
+main { grid-column: 2; min-width: 0; }
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  min-height: 92px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 19px clamp(24px, 4vw, 58px);
+  border-bottom: 1px solid rgba(94, 75, 49, 0.35);
+  background: rgba(11, 9, 6, 0.78);
+  backdrop-filter: blur(18px);
+}
+.topbar h1 { margin: 1px 0 0; font-family: Georgia, "Times New Roman", serif; font-size: 27px; font-weight: 500; letter-spacing: -0.015em; }
+.topbar-actions { display: flex; align-items: center; gap: 10px; }
+.save-state { margin-right: 5px; color: var(--faint); font-size: 12px; }
+
+.content { width: 100%; padding: 0 clamp(24px, 4vw, 58px) 100px; }
+
+.section-heading { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; margin-bottom: 22px; }
+.section-heading h2 { margin: 2px 0 0; font-family: Georgia, "Times New Roman", serif; font-size: clamp(29px, 3vw, 40px); font-weight: 500; letter-spacing: -0.02em; }
+.section-copy { max-width: 640px; margin: 7px 0 0; color: var(--muted); font-size: 14px; }
+.eyebrow { margin: 0; color: var(--accent); font-size: 10px; font-weight: 700; letter-spacing: 0.17em; text-transform: uppercase; }
+
+.badge { display: inline-flex; align-items: center; gap: 8px; padding: 7px 11px; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); font-size: 11px; }
+.badge i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.badge.online { color: var(--green); }
+
+.panel {
+  padding: 22px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-panel);
+  box-shadow: var(--shadow);
+}
+
+.panel-heading { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 19px; }
+.panel h3 { margin: 2px 0 0; font-size: 16px; font-weight: 600; }
+
+.detail-list { display: grid; gap: 2px; margin: 0; }
+.detail-list div { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 12px; padding: 11px 0; border-top: 1px solid rgba(94, 75, 49, 0.32); }
+.detail-list dt { color: var(--faint); font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; }
+.detail-list dd { margin: 0; overflow-wrap: anywhere; color: var(--muted); font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+.toggle-row { width: 100%; display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; }
+.toggle-copy { min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+
+.toggle { position: relative; width: 44px; height: 24px; flex: 0 0 auto; }
+.toggle input { position: absolute; opacity: 0; pointer-events: none; }
+.toggle-track { position: absolute; inset: 0; border: 1px solid var(--border-bright); border-radius: 999px; background: #15110c; transition: 160ms ease; }
+.toggle-track::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: var(--faint); transition: 160ms ease; }
+.toggle input:checked + .toggle-track { border-color: var(--accent); background: rgba(213, 168, 94, 0.18); }
+.toggle input:checked + .toggle-track::after { transform: translateX(20px); background: var(--accent-bright); }
+
+@media (min-width: 781px) {
+  .sidebar { gap: 24px; padding: 28px 20px 24px; }
+  .sidebar > * { flex-shrink: 0; }
+  .brand { padding: 0 6px; }
+  .sidebar-status { margin-top: auto; }
+}
+
+@media (max-width: 1100px) { :root { --sidebar: 205px; } }
+
+@media (max-width: 780px) {
+  .app-shell { display: block; }
+  .sidebar { position: sticky; z-index: 20; top: 0; width: 100%; height: auto; padding: 11px 16px; flex-direction: row; align-items: center; gap: 20px; border-right: 0; border-bottom: 1px solid var(--border); }
+  .brand { padding: 0; flex-shrink: 0; }
+  .brand small, .sidebar-status { display: none; }
+  .navigation { min-width: 0; margin-left: auto; display: flex; overflow-x: auto; }
+  .navigation a { flex-shrink: 0; padding: 8px 10px; font-size: 0; }
+  .navigation a span { font-size: 10px; }
+  main { display: block; }
+  .topbar { top: 58px; min-height: 80px; padding: 14px 18px; }
+  .save-state { display: none; }
+  .content { padding: 24px 18px 70px; }
+}
+
+@media (max-width: 520px) {
+  .brand strong { display: none; }
+  .brand-mark { width: 39px; }
+  .topbar h1 { font-size: 21px; }
+  .topbar-actions { gap: 7px; }
+}
+
+.aq-summary .detail-list{grid-template-columns:repeat(4,minmax(0,1fr));gap:18px;margin-top:14px}
+.aq-summary .detail-list div{grid-template-columns:1fr;gap:3px;padding:8px 0 0}
+.aq-summary p{margin:8px 0 0;color:var(--muted);font-size:14px}
+.aq-tl{display:grid;grid-template-columns:150px minmax(0,1fr);gap:8px 18px;align-items:center}
+.aq-tl>span{color:var(--muted);font-size:12px}
+.aq-lane{position:relative;height:14px;border-radius:5px;background:rgba(255,255,255,.035)}
+.aq-lane i{position:absolute;top:0;bottom:0;border-radius:4px}
+.aq-lane .tick{width:2px;background:#7da7e8;border-radius:1px}
+.aq-lane .none{inset:0;background:repeating-linear-gradient(135deg,transparent 0 6px,rgba(255,255,255,.04) 6px 9px)}
+.aq-lane .now{width:1px;top:-6px;bottom:-6px;background:var(--red);border-radius:0;z-index:2}
+.aq-axis{display:flex;justify-content:space-between;color:var(--faint);font:10px ui-monospace,monospace;grid-column:2}
+.aq-cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.aq-rows .toggle-row{align-items:center;padding:14px 0;border-top:1px solid rgba(94,75,49,.32)}
+.aq-rows .toggle-copy { gap: 3px; }
+.aq-rows strong{font-size:14px;font-weight:600}
+.aq-rows small{color:var(--muted);font-size:12px}
+.aq-rows small.on{color:var(--green)} .aq-rows small.err{color:var(--red)}
+.aq-rows .pending .toggle-track{opacity:.45}
+.aq-sched .detail-list div{grid-template-columns:150px minmax(0,1fr)}
+.aq-sched dd{font:13px/1.5 Inter,ui-sans-serif,sans-serif}
+.aq-sched dt{color:var(--text);text-transform:none;letter-spacing:0;font-size:13px;font-weight:600}
+.aq-presets .detail-list div { grid-template-columns: 90px 60px minmax(0, 1fr); align-items: center; }
+.aq-presets dt {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+  color: var(--muted);
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.aq-presets .aq-preset-note { grid-column: 2 / -1; }
+.sw{width:10px;height:10px;border-radius:3px;display:inline-block}
+.content { padding-top: 32px; }
+.page-section { padding-top: 32px; scroll-margin-top: 96px; }
+.aq-summary + .section-heading { margin-top: 44px; }
+@media(max-width:780px){.aq-cols{grid-template-columns:1fr}.aq-summary .detail-list{grid-template-columns:1fr 1fr}.aq-tl{grid-template-columns:96px minmax(0,1fr)}}
+.aq-lane .band { top: 50%; bottom: auto; transform: translateY(-50%); height: 100%; }
+.aq-lane[data-device="biotope_leds"] .band { background: var(--green); }
+.aq-lane[data-device="aquarium_uv"] .band { background: #9c86f0; }
+.aq-lane[data-device="co2_reactor"] .band { background: var(--accent); }
+.status-row[data-state="Loading"] strong { color: var(--muted); }
+.status-row[data-state="Loading"] .status-dot { background: var(--faint); box-shadow: none; }
+.status-row[data-state="Unavailable"] strong { color: var(--red); }
+.status-row[data-state="Unavailable"] .status-dot { background: var(--red); box-shadow: none; }
+.toggle { cursor: pointer; }
+.toggle:has(input:disabled) { cursor: default; }
+.toggle input:focus-visible + .toggle-track, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+@media (max-width: 780px) {
+  .content { padding-top: 24px; }
+  .page-section { padding-top: 28px; scroll-margin-top: 138px; }
+  .aq-sched .detail-list div { grid-template-columns: minmax(96px, 35%) minmax(0, 1fr); }
+}
+@media (max-width: 520px) {
+  .aq-presets .detail-list div { grid-template-columns: 58px 32px minmax(0, 1fr); gap: 8px; }
+  .aq-presets dt { grid-template-columns: 10px minmax(0, 1fr); gap: 8px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+}
   </style>
 </head>
 <body>
-  <main id="desk-cluster" class="dc-app">
-    <header class="dc-top">
-      <a class="dc-brand" href="/" aria-label="Desk Cluster home"><span class="dc-mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 3 8l9 5 9-5-9-5ZM3 12l9 5 9-5M3 16l9 5 9-5"/></svg></span>Desk Cluster</a>
-      <a class="dc-address dc-aquarium-path" href="/">← Back to dashboard</a>
-    </header>
-    <div class="dc-intro">
-      <div><div class="dc-eyebrow">Services</div><h1>Aquarium</h1><p>Lights, UV, dosing and CO2 schedules.</p></div>
-      <span class="dc-role">Read only</span>
-    </div>
-    <p id="view-status" class="dc-aquarium-status" role="status">Loading aquarium status…</p>
-    <div id="view"></div>
-  </main>
+  <div class="ambient ambient-one"></div>
+  <div class="ambient ambient-two"></div>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <a class="brand" href="#today" aria-label="Aquarium">
+        <span class="brand-mark" aria-hidden="true"><span></span><span></span></span>
+        <span><strong>Aquarium</strong><small>Desk cluster service</small></span>
+      </a>
+      <nav class="navigation" aria-label="Aquarium sections">
+        <a class="active" href="#today" aria-current="location"><span aria-hidden="true">01</span>Today</a>
+        <a href="#devices"><span aria-hidden="true">02</span>Devices</a>
+        <a href="#schedules"><span aria-hidden="true">03</span>Schedules</a>
+        <a href="/"><span aria-hidden="true">←</span>Cluster</a>
+      </nav>
+      <div class="sidebar-status">
+        <div class="status-row" id="connection" data-state="Loading" role="status">
+          <i class="status-dot" aria-hidden="true"></i><span>Smart devices</span><strong id="connection-state">Loading</strong>
+        </div>
+        <p id="connection-details">Waiting for aquarium status…</p>
+      </div>
+    </aside>
+    <main>
+      <header class="topbar">
+        <div><p class="eyebrow">Desk cluster · Services</p><h1>Aquarium</h1></div>
+        <div class="topbar-actions">
+          <span class="save-state">Vietnam time</span>
+          <span class="badge online"><i aria-hidden="true"></i><span id="clock">Now</span></span>
+        </div>
+      </header>
+      <div class="content" id="view">
+        <section class="page-section" id="today" aria-labelledby="today-heading">
+          <article class="panel aq-summary">
+            <h3 id="bar-summary">Bar light</h3>
+            <p id="next-change">Loading aquarium status…</p>
+            <dl class="detail-list" id="summary-details"></dl>
+          </article>
+          <div class="section-heading"><div><p class="eyebrow">24 hours</p><h2 id="today-heading">Today</h2></div></div>
+          <article class="panel">
+            <div class="aq-tl" id="timeline" aria-label="24-hour aquarium schedule"></div>
+          </article>
+        </section>
+        <section class="page-section" id="devices" aria-labelledby="devices-heading">
+          <div class="section-heading"><div>
+            <p class="eyebrow">Power</p><h2 id="devices-heading">Devices</h2>
+            <p class="section-copy">Each switch sends one command and turns on only after the device confirms it.</p>
+          </div></div>
+          <div class="aq-cols">
+            <article class="panel aq-rows">
+              <div class="panel-heading"><div><p class="eyebrow">Lights &amp; equipment</p><h3>4 devices</h3></div></div>
+              <div id="equipment-rows"></div>
+            </article>
+            <article class="panel aq-rows">
+              <div class="panel-heading"><div><p class="eyebrow">Dosing pump</p><h3>4 channels</h3></div></div>
+              <div id="dosing-rows"></div>
+            </article>
+          </div>
+        </section>
+        <section class="page-section" id="schedules" aria-labelledby="schedules-heading">
+          <div class="section-heading"><div><p class="eyebrow">Read only · set in vendor apps</p><h2 id="schedules-heading">Schedules</h2></div></div>
+          <div class="aq-cols">
+            <article class="panel aq-sched">
+              <div class="panel-heading"><div><p class="eyebrow">Daily</p><h3>Devices</h3></div></div>
+              <dl class="detail-list" id="schedule-details"></dl>
+            </article>
+            <article class="panel aq-presets">
+              <div class="panel-heading"><div><p class="eyebrow">Bar light</p><h3>Presets</h3></div><span class="badge">HSV · W 0</span></div>
+              <dl class="detail-list" id="preset-details"></dl>
+            </article>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
   <script src="/aquarium-view.js"></script>
   <script>
-    const view = document.getElementById('view');
-    const status = document.getElementById('view-status');
-    let last = [];
+    const {
+      escape, dayMinutes, vietnamOffset, schedule, timeLabel, changeLabel, percent, timelineSegments,
+      timerList, points, scheduledDays, dayLabel, switchDetails, actionFor, lightPreset, timerFallback,
+      dosingNames, dosingLabel,
+    } = DeskAquarium;
+    const byId = id => document.getElementById(id);
+    const view = byId('view');
+    const equipment = new Map([
+      ['bar_light', 'Bar light'], ['biotope_leds', 'Biotope LEDs'],
+      ['aquarium_uv', 'Aquarium UV'], ['co2_reactor', 'CO2 reactor'],
+    ]);
+    const names = new Map([...equipment, ['dosing', 'Dosing']]);
+    const errors = new Set();
+    let devices = [];
+    let controls = [];
+    let writeEnabled = false;
+    let connection = 'Loading';
+    let observedAt;
+    let pending = null;
+    let pollTimer;
+    let revision = 0;
+
+    function detail(name, value) {
+      return '<div><dt>' + escape(name) + '</dt><dd>' + escape(value) + '</dd></div>';
+    }
+
+    function activePreset(events, minute) {
+      const current = events.findLast(event => event.at <= minute);
+      return current?.action === 'on' && lightPreset(current.timer) ? changeLabel(current) : '';
+    }
+
+    function paintToday(rows, minute, weekday) {
+      const light = rows.get('bar_light');
+      const brightness = light.state === 'On' ? activePreset(light.events, minute) : '';
+      const nextPreset = light.events.find(event => event.at > minute);
+      const current = brightness || light.state;
+      const formatTime = event => timeLabel(event.at, weekday);
+      const presetLabel = nextPreset && (nextPreset.action === 'on' && lightPreset(nextPreset.timer)
+        ? formatTime(nextPreset) + ' at ' + changeLabel(nextPreset)
+        : formatTime(nextPreset) + ' ' + changeLabel(nextPreset).toLowerCase());
+      byId('bar-summary').textContent = 'Bar light · ' + current + (presetLabel ? ' · next ' + presetLabel : '');
+      const next = [...rows.values()].map(row => row.events.find(event => event.at > minute)).filter(Boolean)
+        .sort((a, b) => a.at - b.at)[0];
+      const nextLabel = next && (next.device.id === 'dosing' && next.action === 'on'
+        ? dosingLabel(next.timer) + ' dose' : next.device.name + ' · ' + changeLabel(next));
+      byId('next-change').textContent = next
+        ? 'Next change across the tank is at ' + formatTime(next) + ' — ' + nextLabel + '.'
+        : connection === 'Loading' ? 'Loading aquarium status…' : 'No upcoming change reported.';
+
+      const on = [light, rows.get('biotope_leds')];
+      const lights = on.every(row => ['On', 'Off'].includes(row.state))
+        ? on.filter(row => row.state === 'On').length + ' of 2 on' : 'State unavailable';
+      const runtime = id => {
+        const row = rows.get(id);
+        return row.state + ' · ' + (switchDetails(row, (start, end, action) =>
+          end ? start + '–' + end : start + ' ' + action).join(' / ') ||
+          (row.timers.length ? 'schedule unavailable' : 'no schedule'));
+      };
+      const nextDose = rows.get('dosing').events.find(event => event.at > minute && event.action === 'on');
+      byId('summary-details').innerHTML = detail('Lights', lights) +
+        detail('Aquarium UV', runtime('aquarium_uv')) + detail('CO2 reactor', runtime('co2_reactor')) +
+        detail('Dosing', nextDose ? 'Next ' + formatTime(nextDose) + ' · ' + dosingLabel(nextDose.timer) : 'No dose scheduled');
+
+      byId('timeline').innerHTML = [...rows.values()].map(row => {
+        const bands = timelineSegments(row, row.events).map(({start, end, event, preset}) => {
+          const tick = end === null && !preset;
+          const width = end === null ? (preset ? '2px' : '') : percent(end - start);
+          const fill = preset
+            ? 'background:' + event.timer.color + ';height:' + Math.max(4, Math.round(.14 * event.timer.brightness)) + 'px;'
+            : '';
+          const title = (row.id === 'dosing' ? dosingLabel(event.timer) : row.name) + ' · ' +
+            timeLabel(start) + ' · ' + changeLabel(event);
+          return '<i class="' + (tick ? 'tick' : 'band') + '" title="' + escape(title) + '" style="left:' +
+            percent(start) + ';' + (width ? 'width:' + width + ';' : '') + fill + '"></i>';
+        }).join('');
+        return '<span>' + escape(row.name) + '</span><div class="aq-lane" data-device="' + row.id + '">' +
+          (bands || (!row.events.length ? '<i class="none"></i>' : '')) +
+          '<i class="now" aria-hidden="true" style="left:' + percent(minute) + '"></i></div>';
+      }).join('') + '<div class="aq-axis"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>';
+      return brightness;
+    }
+
+    function paintSchedules(rows) {
+      function timerTime(timer) {
+        const minute = points(timer);
+        const days = minute === null ? [] : scheduledDays(timer, minute);
+        return days.length && ['on', 'off'].includes(actionFor(timer))
+          ? (days.length === 7 ? '' : dayLabel(days) + ' ') + timeLabel(minute) : '';
+      }
+
+      const light = rows.get('bar_light');
+      const presets = light.timers.filter(timer => timerTime(timer))
+        .sort((a, b) => points(a) - points(b));
+      const first = presets[0];
+      const last = presets.at(-1);
+      const lightDetail = first ? presets.length + (presets.length === 1 ? ' preset · ' : ' presets · ') +
+        (first === last ? timerTime(first) : timerTime(first) + ' → ' + timerTime(last)) +
+        (actionFor(last) === 'off' ? ' off' : '') : 'No schedule reported';
+      const gear = [...equipment.keys()].slice(1).map(id => {
+        const row = rows.get(id);
+        const lines = switchDetails(row, (start, end, action) =>
+          end ? 'On ' + start + ' · off ' + end : action + ' ' + start);
+        lines.push(...row.timers.filter(timer => !timerTime(timer)).map(timerFallback));
+        return detail(row.name, [...new Set(lines)].join(' / ') || 'No schedule reported');
+      });
+
+      const unscheduled = [];
+      const dosing = rows.get('dosing');
+      const doseLines = [...dosingNames, ['', 'Dosing']].map(([channel, name]) => {
+        const timers = dosing.timers.filter(timer => (dosingNames.has(timer.channel) ? timer.channel : '') === channel);
+        if (!timers.length) {
+          if (channel) unscheduled.push(name);
+          return '';
+        }
+        const times = timers.sort((a, b) => (points(a) ?? dayMinutes) - (points(b) ?? dayMinutes)).map(timer => {
+          const time = timerTime(timer);
+          return time ? time + (actionFor(timer) === 'off' ? ' off' : '') : timerFallback(timer);
+        });
+        return detail(name, [...new Set(times)].join(' · '));
+      }).join('');
+      byId('schedule-details').innerHTML = detail(light.name, lightDetail) + gear.join('') + doseLines +
+        (unscheduled.length ? detail(unscheduled.join(' · '), 'No enabled schedule') : '');
+
+      const otherPresets = light.timers.filter(timer => !timerTime(timer)).map(timer =>
+        '<div><dt></dt><dd class="aq-preset-note">' + escape(timerFallback(timer)) + '</dd></div>');
+      const presetRows = presets.map(timer => {
+        const off = actionFor(timer) === 'off';
+        const hasColor = !off && lightPreset(timer);
+        const swatch = hasColor ? '<span class="sw" aria-hidden="true" style="background:' + timer.color + '"></span>' : '';
+        const rgb = hasColor ? ['R', 'G', 'B'].map((channel, i) =>
+          channel + ' ' + parseInt(timer.color.slice(i * 2 + 1, i * 2 + 3), 16)).join(' · ') : '';
+        return '<div><dt><span aria-hidden="true">' + swatch + '</span>' + escape(timerTime(timer)) + '</dt><dd>' +
+          changeLabel({device: light, action: actionFor(timer), timer}) + '</dd><dd>' + rgb + '</dd></div>';
+      });
+      byId('preset-details').innerHTML = [...presetRows, ...otherPresets].join('') ||
+        detail('Presets', 'No schedule reported');
+    }
+
+    function renderControls(rows, brightness) {
+      const dosing = rows.get('dosing');
+      controls = [
+        ...[...equipment].map(([id, name]) => ({id, device: id, name, state: rows.get(id).state})),
+        ...[...dosingNames].map(([channel, name]) => ({id: channel, device: 'dosing', channel, name,
+          state: ['Stale', 'Unavailable'].includes(dosing.state) ? dosing.state : dosing.channels?.[channel] ?? 'Unknown'})),
+      ];
+      const markup = controls.map(control => {
+        const isOn = control.state === 'On';
+        const known = isOn || control.state === 'Off';
+        const sending = pending === control.id;
+        const failed = errors.has(control.id);
+        control.disabled = !writeEnabled || pending !== null || !known;
+        const state = control.id === 'bar_light' && brightness ? 'On · ' + brightness : control.state;
+        let status = state;
+        if (sending) status = 'Turning ' + (isOn ? 'off' : 'on') + '… waiting for confirmation';
+        else if (failed) status = 'Not confirmed · try again';
+        else if (known && !writeEnabled) status += ' · Writes disabled';
+        else if (control.state === 'Stale') status += ' · Device offline';
+        else if (control.state === 'Unknown') status += ' · Device state unavailable';
+        const tone = failed ? 'err' : !sending && isOn ? 'on' : '';
+
+        return '<div class="toggle-row' + (sending ? ' pending' : '') + '">' +
+          '<div class="toggle-copy"><strong id="name-' + control.id + '">' + escape(control.name) + '</strong>' +
+          '<small id="status-' + control.id + '" class="' + tone + '"' +
+          (failed ? ' role="alert"' : sending ? ' role="status"' : '') + '>' + escape(status) + '</small></div>' +
+          '<label class="toggle"><input type="checkbox" role="switch" data-id="' + control.id +
+          '" aria-labelledby="name-' + control.id + '" aria-describedby="status-' + control.id + '"' +
+          (isOn ? ' checked' : '') + (control.disabled ? ' disabled' : '') +
+          '><span class="toggle-track" aria-hidden="true"></span></label></div>';
+      });
+      const focused = document.activeElement?.dataset?.id;
+      for (const [id, html] of [['equipment-rows', markup.slice(0, equipment.size).join('')],
+        ['dosing-rows', markup.slice(equipment.size).join('')]]) {
+        const panel = byId(id);
+        if (panel.rendered !== html) {
+          panel.rendered = html;
+          panel.innerHTML = html;
+        }
+      }
+      if (focused && document.activeElement === document.body) {
+        view.querySelector('input[data-id="' + focused + '"]:enabled')?.focus({preventScroll: true});
+      }
+    }
+
+    function paint() {
+      const now = new Date();
+      const local = new Date(now.getTime() + vietnamOffset * 60000);
+      const minute = local.getUTCHours() * 60 + local.getUTCMinutes();
+      const weekday = local.getUTCDay();
+      const rows = new Map([...names].map(([id, name]) => {
+        const device = {...devices.find(device => device.id === id), id, name};
+        const events = schedule(device, weekday);
+        return [id, {...device, state: device.state || 'Unavailable', events,
+          timers: timerList(device).filter(timer => timer.enabled === true)}];
+      }));
+      const seconds = Math.max(0, Math.floor(now.getTime() / 1000 - observedAt));
+      byId('clock').textContent = 'Now ' + timeLabel(minute);
+      byId('connection').dataset.state = connection;
+      byId('connection-state').textContent = connection;
+      byId('connection-details').textContent = connection === 'Loading' ? 'Waiting for aquarium status…'
+        : connection === 'Unavailable' && !devices.length ? 'Aquarium status unavailable.'
+        : devices.length + ' devices · read from cluster' +
+          (Number.isFinite(seconds) ? ' · updated ' + seconds + ' s ago' : '') +
+          (connection === 'Unavailable' ? ' · showing last reported schedules' : '');
+      renderControls(rows, paintToday(rows, minute, weekday));
+      paintSchedules(rows);
+    }
+
+    function schedulePoll() {
+      pollTimer = setTimeout(update, 5000);
+    }
+
     async function update() {
+      const started = revision;
       try {
         const response = await fetch('/api/cluster/aquarium', {cache: 'no-store'});
         if (!response.ok) throw Error();
         const snapshot = await response.json();
         if (!Array.isArray(snapshot.devices)) throw Error();
-        last = snapshot.devices;
-        status.textContent = '';
-        DeskAquarium.mount(view, last);
+        if (started !== revision) return;
+        devices = snapshot.devices;
+        observedAt = snapshot.observed_at;
+        writeEnabled = snapshot.write_enabled === true;
+        connection = 'Ready';
       } catch {
-        status.textContent = last.length ? 'Aquarium status unavailable. Showing the last reported schedules.' : 'Aquarium status unavailable.';
-        DeskAquarium.mount(view, last.map(device => ({...device, state: 'Stale'})));
+        if (started !== revision) return;
+        writeEnabled = false;
+        connection = 'Unavailable';
+        devices = devices.map(device => ({...device, state: 'Stale', channels: undefined}));
       } finally {
-        setTimeout(update, 5000);
+        if (started === revision) {
+          paint();
+          schedulePoll();
+        }
       }
     }
+
+    function setState(control, state) {
+      devices = devices.map(device => {
+        if (device.id !== control.device) return device;
+        if (!control.channel) return {...device, state};
+        const channels = {...device.channels, [control.channel]: state};
+        const observed = Object.values(channels);
+        const aggregate = observed.includes('On') ? 'On' : observed.includes('Off') ? 'Off' : 'Unknown';
+        return {...device, channels, state: aggregate};
+      });
+    }
+
+    view.addEventListener('change', async event => {
+      const input = event.target;
+      const control = controls.find(control => control.id === input.dataset.id);
+      if (!control) return;
+      input.checked = control.state === 'On';
+      if (control.disabled) return;
+      const on = control.state === 'Off';
+      const request = {device: control.device, on};
+      if (control.channel) request.channel = control.channel;
+      const restoreFocus = document.activeElement === input;
+      pending = control.id;
+      errors.delete(control.id);
+      clearTimeout(pollTimer);
+      revision++;
+      paint();
+      try {
+        const response = await fetch('/api/cluster/aquarium/toggle', {
+          method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(request),
+          signal: AbortSignal.timeout(7000),
+        });
+        const result = await response.json();
+        if (response.ok && result.state === 'confirmed' && result.on === on) {
+          setState(control, on ? 'On' : 'Off');
+        } else {
+          if (!['busy', 'rejected', 'unavailable', 'writes_disabled'].includes(result.state)) {
+            setState(control, 'Unknown');
+          }
+          errors.add(control.id);
+        }
+      } catch {
+        setState(control, 'Unknown');
+        errors.add(control.id);
+      } finally {
+        pending = null;
+        paint();
+        if (restoreFocus && document.activeElement === document.body) {
+          view.querySelector('input[data-id="' + control.id + '"]:enabled')?.focus({preventScroll: true});
+        }
+        schedulePoll();
+      }
+    });
+
+    const topbar = document.querySelector('.topbar');
+    const sections = [...document.querySelectorAll('.navigation a[href^="#"]')].map(link =>
+      ({link, section: byId(link.hash.slice(1))}));
+    function highlightSection() {
+      const boundary = topbar.getBoundingClientRect().bottom + 5;
+      const atBottom = window.scrollY > 0 && window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 1;
+      const active = atBottom ? sections.at(-1) :
+        sections.findLast(({section}) => section.getBoundingClientRect().top <= boundary) ?? sections[0];
+      for (const entry of sections) {
+        entry.link.classList.toggle('active', entry === active);
+        if (entry === active) entry.link.setAttribute('aria-current', 'location');
+        else entry.link.removeAttribute('aria-current');
+      }
+    }
+    window.addEventListener('scroll', highlightSection, {passive: true});
+    window.addEventListener('resize', highlightSection);
+    paint();
     update();
   </script>
 </body>

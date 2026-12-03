@@ -1,4 +1,4 @@
-// Read-only cluster overview. Standard library only; no database or packet path.
+// Cluster overview and aquarium power controls. Standard library only.
 package main
 
 import (
@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"mime"
 	"net"
 	"net/http"
 	"net/url"
@@ -441,6 +442,9 @@ type Dashboard struct {
 	preferredSince   time.Time
 	monitorCandidate string
 	candidateSince   time.Time
+	aquariumSocket   string
+	aquariumMu       sync.Mutex
+	aquariumMeta     map[string]aquariumMetaEntry
 }
 
 func unknown(member Member) Node {
@@ -1697,6 +1701,10 @@ func serveUIAsset(w http.ResponseWriter, r *http.Request, directory string) bool
 }
 
 const aquariumProbeTimeout = 350 * time.Millisecond
+const aquariumTogglePath = "/api/cluster/aquarium/toggle"
+const aquariumSubmitTimeout = 4400 * time.Millisecond
+
+var aquariumDosingChannels = [...]string{"channel_1", "channel_2", "channel_3", "channel_4"}
 
 var aquariumDevices = []struct{ id, name string }{
 	{"bar_light", "Bar light"},
@@ -1719,19 +1727,21 @@ type AquariumTimer struct {
 }
 
 type AquariumDevice struct {
-	ID                string          `json:"id"`
-	Name              string          `json:"name"`
-	State             string          `json:"state"`
-	Timers            []AquariumTimer `json:"timers"`
-	ScheduleStatus    string          `json:"schedule_status,omitempty"`
-	ScheduleState     string          `json:"schedule_state,omitempty"`
-	ScheduleUpdatedAt *float64        `json:"schedule_updated_at"`
+	ID                string            `json:"id"`
+	Name              string            `json:"name"`
+	State             string            `json:"state"`
+	Channels          map[string]string `json:"channels,omitempty"`
+	Timers            []AquariumTimer   `json:"timers"`
+	ScheduleStatus    string            `json:"schedule_status,omitempty"`
+	ScheduleState     string            `json:"schedule_state,omitempty"`
+	ScheduleUpdatedAt *float64          `json:"schedule_updated_at"`
 }
 
 type AquariumSnapshot struct {
-	Version    int              `json:"version"`
-	ObservedAt float64          `json:"observed_at"`
-	Devices    []AquariumDevice `json:"devices"`
+	Version      int              `json:"version"`
+	ObservedAt   float64          `json:"observed_at"`
+	WriteEnabled bool             `json:"write_enabled"`
+	Devices      []AquariumDevice `json:"devices"`
 }
 
 func aquariumRows(payload map[string]any) map[string]map[string]any {
@@ -1757,6 +1767,41 @@ func aquariumFresh(row map[string]any, now float64) bool {
 	return ok && stamp <= now && now-stamp < 15
 }
 
+// Schedules change rarely, but a single slow owner read (seen up to ~2 s) would
+// otherwise blank them for one poll. Reuse the last schedule metadata seen for
+// the same owner and lease generation for a bounded time.
+const aquariumMetaTTL = 5 * time.Minute
+
+type aquariumMetaEntry struct {
+	owner      string
+	generation string
+	metadata   any
+	at         time.Time
+}
+
+func (d *Dashboard) reuseAquariumMetadata(rows map[string]map[string]any, now time.Time) {
+	d.aquariumMu.Lock()
+	defer d.aquariumMu.Unlock()
+	if d.aquariumMeta == nil {
+		d.aquariumMeta = map[string]aquariumMetaEntry{}
+	}
+	for id, row := range rows {
+		owner, _ := row["owner"].(string)
+		generation, _ := row["generation"].(string)
+		if owner == "" || generation == "" || row["available"] != true {
+			continue
+		}
+		if row["metadata"] != nil {
+			d.aquariumMeta[id] = aquariumMetaEntry{owner, generation, row["metadata"], now}
+			continue
+		}
+		cached, ok := d.aquariumMeta[id]
+		if ok && cached.owner == owner && cached.generation == generation && now.Sub(cached.at) < aquariumMetaTTL {
+			row["metadata"] = cached.metadata
+		}
+	}
+}
+
 func (d *Dashboard) aquarium(ctx context.Context) (AquariumSnapshot, bool) {
 	members := []Member{d.member}
 	for _, m := range d.config.Members {
@@ -1765,6 +1810,7 @@ func (d *Dashboard) aquarium(ctx context.Context) (AquariumSnapshot, bool) {
 		}
 	}
 	var rows map[string]map[string]any
+	var writeEnabled bool
 	for _, m := range members {
 		if ctx.Err() != nil {
 			break
@@ -1782,8 +1828,12 @@ func (d *Dashboard) aquarium(ctx context.Context) (AquariumSnapshot, bool) {
 			continue
 		}
 		probe, cancel := context.WithTimeout(ctx, aquariumProbeTimeout)
-		candidate := aquariumRows(d.get(probe, "http://"+net.JoinHostPort(m.Private, "20227")+"/status"))
+		payload := d.get(probe, "http://"+net.JoinHostPort(m.Private, "20227")+"/status")
 		cancel()
+		if m.ID == d.member.ID {
+			writeEnabled = payload["write_enabled"] == true
+		}
+		candidate := aquariumRows(payload)
 		if len(rows) == 0 {
 			rows = candidate
 			continue
@@ -1798,8 +1848,11 @@ func (d *Dashboard) aquarium(ctx context.Context) (AquariumSnapshot, bool) {
 			}
 		}
 	}
+	d.reuseAquariumMetadata(rows, time.Now())
 	now := float64(time.Now().UnixNano()) / 1e9
-	return projectAquarium(rows, now), len(rows) != 0
+	snapshot := projectAquarium(rows, now)
+	snapshot.WriteEnabled = writeEnabled
+	return snapshot, len(rows) != 0
 }
 
 func projectAquarium(rows map[string]map[string]any, now float64) AquariumSnapshot {
@@ -1815,17 +1868,26 @@ func projectAquarium(rows map[string]map[string]any, now float64) AquariumSnapsh
 			device.State = "Unknown"
 			if row["available"] == true && row["state"] == "available" {
 				observed, _ := row["observed"].(map[string]any)
-				for _, value := range observed {
-					if light, ok := value.(map[string]any); ok {
-						value = light["on"]
-					}
-					if power, ok := value.(bool); ok {
-						device.State = "Off"
-						if power {
-							device.State = "On"
-							break
+				if device.ID == "dosing" {
+					device.Channels = make(map[string]string, len(aquariumDosingChannels))
+					for _, channel := range aquariumDosingChannels {
+						state := aquariumPowerState(observed[channel])
+						device.Channels[channel] = state
+						if state == "On" || state == "Off" && device.State == "Unknown" {
+							device.State = state
 						}
 					}
+				} else {
+					value := observed["power"]
+					if device.ID == "bar_light" {
+						if value == nil {
+							value = observed["light"]
+						}
+						if light, ok := value.(map[string]any); ok {
+							value = light["on"]
+						}
+					}
+					device.State = aquariumPowerState(value)
 				}
 				device.setSchedule(row, now)
 			}
@@ -1833,6 +1895,187 @@ func projectAquarium(rows map[string]map[string]any, now float64) AquariumSnapsh
 		out.Devices = append(out.Devices, device)
 	}
 	return out
+}
+
+func aquariumPowerState(value any) string {
+	if on, ok := value.(bool); ok {
+		if on {
+			return "On"
+		}
+		return "Off"
+	}
+	return "Unknown"
+}
+
+type aquariumToggle struct {
+	Device  string  `json:"device"`
+	Channel *string `json:"channel,omitempty"`
+	On      *bool   `json:"on"`
+}
+
+func decodeAquariumToggle(body io.Reader) (aquariumToggle, error) {
+	var toggle aquariumToggle
+	decoder := json.NewDecoder(body)
+	invalid := errors.New("Expected a known aquarium power control and a boolean on value")
+	start, err := decoder.Token()
+	if err != nil || start != json.Delim('{') {
+		return toggle, invalid
+	}
+	seen := make(map[string]bool, 3)
+	for decoder.More() {
+		token, err := decoder.Token()
+		key, ok := token.(string)
+		if err != nil || !ok || seen[key] {
+			return toggle, invalid
+		}
+		seen[key] = true
+		var field any
+		switch key {
+		case "device":
+			field = &toggle.Device
+		case "channel":
+			field = &toggle.Channel
+		case "on":
+			field = &toggle.On
+		default:
+			return toggle, invalid
+		}
+		if decoder.Decode(field) != nil {
+			return toggle, invalid
+		}
+	}
+	if end, err := decoder.Token(); err != nil || end != json.Delim('}') {
+		return toggle, invalid
+	}
+	if _, err := decoder.Token(); err != io.EOF || toggle.On == nil || seen["channel"] && toggle.Channel == nil {
+		return toggle, invalid
+	}
+	if toggle.Device == "dosing" && toggle.Channel != nil {
+		for _, channel := range aquariumDosingChannels {
+			if *toggle.Channel == channel {
+				return toggle, nil
+			}
+		}
+	}
+	if toggle.Device != "dosing" && toggle.Channel == nil {
+		for _, device := range aquariumDevices {
+			if toggle.Device == device.id {
+				return toggle, nil
+			}
+		}
+	}
+	return toggle, invalid
+}
+
+func aquariumSameOrigin(r *http.Request) bool {
+	origins := r.Header.Values("Origin")
+	site := r.Header.Values("Sec-Fetch-Site")
+	forwarded := r.Header.Values("X-Forwarded-Proto")
+	if len(origins) != 1 || len(site) > 1 || len(site) == 1 && site[0] != "same-origin" {
+		return false
+	}
+	// HAProxy removes client-supplied X-Forwarded-Proto on HTTP and sets it
+	// only for the trusted HTTPS ingress. Check both approved public hosts.
+	switch r.Host {
+	case "192.168.1.186":
+		return len(forwarded) == 0 && origins[0] == "http://192.168.1.186"
+	case "cluster.huynm.dev":
+		return len(forwarded) == 1 && forwarded[0] == "https" && origins[0] == "https://cluster.huynm.dev"
+	}
+	return false
+}
+
+type aquariumToggleResult struct {
+	State string `json:"state"`
+	On    *bool  `json:"on,omitempty"`
+	Error string `json:"error,omitempty"`
+}
+
+func (d *Dashboard) submitAquariumToggle(ctx context.Context, toggle aquariumToggle) aquariumToggleResult {
+	unknown := aquariumToggleResult{State: "unknown", Error: "Aquarium did not confirm the switch state."}
+	ctx, cancel := context.WithTimeout(ctx, aquariumSubmitTimeout)
+	defer cancel()
+	dialer := net.Dialer{}
+	conn, err := dialer.DialContext(ctx, "unix", d.aquariumSocket)
+	if err != nil {
+		return aquariumToggleResult{State: "unavailable", Error: "Aquarium power controls are unavailable."}
+	}
+	defer conn.Close()
+	deadline, _ := ctx.Deadline()
+	_ = conn.SetDeadline(deadline)
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+	if json.NewEncoder(conn).Encode(toggle) != nil {
+		return unknown
+	}
+	var reply aquariumToggleResult
+	if json.NewDecoder(io.LimitReader(conn, 512)).Decode(&reply) != nil {
+		return unknown
+	}
+	switch reply.State {
+	case "confirmed":
+		if reply.On != nil && *reply.On == *toggle.On {
+			return aquariumToggleResult{State: "confirmed", On: reply.On}
+		}
+	case "busy":
+		return aquariumToggleResult{State: reply.State, Error: "The device is busy."}
+	case "unavailable":
+		return aquariumToggleResult{State: reply.State, Error: "The device owner or switch state is unavailable."}
+	case "writes_disabled":
+		return aquariumToggleResult{State: reply.State, Error: "Aquarium power controls are disabled."}
+	case "rejected":
+		return aquariumToggleResult{State: reply.State, Error: "The device owner rejected the request."}
+	case "mismatch":
+		return aquariumToggleResult{State: reply.State, Error: "Read-back did not match the requested switch state."}
+	}
+	return unknown
+}
+
+func (d *Dashboard) handleAquariumToggle(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	respond := func(status int, result aquariumToggleResult) {
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(result)
+	}
+	reject := func(status int, reason string) {
+		respond(status, aquariumToggleResult{State: "rejected", Error: reason})
+	}
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		reject(http.StatusMethodNotAllowed, "Use POST for aquarium power controls.")
+		return
+	}
+	if !aquariumSameOrigin(r) {
+		reject(http.StatusForbidden, "Aquarium power controls require a same-origin request.")
+		return
+	}
+	contentType := r.Header.Values("Content-Type")
+	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if len(contentType) != 1 || err != nil || mediaType != "application/json" {
+		reject(http.StatusUnsupportedMediaType, "Send aquarium power controls as application/json.")
+		return
+	}
+	if r.URL.RawQuery != "" || r.URL.ForceQuery {
+		reject(http.StatusBadRequest, "Aquarium power controls do not accept query parameters.")
+		return
+	}
+	toggle, err := decodeAquariumToggle(http.MaxBytesReader(w, r.Body, 512))
+	if err != nil {
+		reject(http.StatusBadRequest, err.Error()+".")
+		return
+	}
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(4600 * time.Millisecond))
+	result := d.submitAquariumToggle(r.Context(), toggle)
+	status := http.StatusServiceUnavailable
+	switch result.State {
+	case "confirmed":
+		status = http.StatusOK
+	case "busy", "mismatch", "rejected":
+		status = http.StatusConflict
+	case "unknown":
+		status = http.StatusGatewayTimeout
+	}
+	respond(status, result)
 }
 
 func (device *AquariumDevice) setSchedule(row map[string]any, now float64) {
@@ -1908,6 +2151,10 @@ func (d *Dashboard) handle(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if !d.allowed(r) {
 		http.Error(w, "Forbidden", 403)
+		return
+	}
+	if r.URL.Path == aquariumTogglePath {
+		d.handleAquariumToggle(w, r)
 		return
 	}
 	if r.Method != "GET" {
@@ -2034,6 +2281,7 @@ func main() {
 			d.member = m
 		}
 	}
+	d.aquariumSocket = "/run/desk-smart-devices/aquarium.sock"
 	d.local = unknown(d.member)
 	d.snapshot = Snapshot{Protocol: protocol, Nodes: []Node{}, Events: []Event{}}
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
