@@ -17,7 +17,7 @@ from urllib.parse import parse_qs, urlsplit
 from fixture_env import fixture_env
 from test_https import load, probe, proxy, render
 
-POLL = ['/api/cluster/panel', '/api/cluster/status', '/monitor/api/realtime']
+POLL = ['/api/cluster/panel', '/api/cluster/aquarium/toggle', '/monitor/api/realtime', '/vpn/api/peers']
 
 
 class App(http.server.BaseHTTPRequestHandler):
@@ -170,13 +170,14 @@ class PollLogging(unittest.TestCase):
                                 for code in (200,201,204,206,299,301,400,403,404,500,503):
                                     exercise(transport, uri+f'?code={code}', code, quiet=200<=code<300)
                                 for method in ('POST','PUT','DELETE','HEAD'):
-                                    exercise(transport, uri+'?code=200', 200, method)
+                                    exercise(transport, uri+'?code=200', 200, method, quiet=True)
+                                    exercise(transport, uri+'?code=500', 500, method)
                                 for failure, code in [('refused',503),('nosrv',503),('empty',502),('timeout',504)]:
                                     exercise(transport, uri+'?failure='+failure, code)
                             # Prove the documented limit: a truncated body after
                             # a 2xx header is already silent on HAProxy 2.6's hook.
                             exercise(transport, POLL[0]+'?failure=late', 200, quiet=True)
-                            for uri in ('/api/cluster/operations', '/api/cluster/panel/', '/api/cluster/status/extra', '/monitor/api/realtime/', '/api/cluster/PANEL'):
+                            for uri in ('/', '/aquarium', '/monitor/', '/apix/cluster', '/API/cluster/panel', '/a/b/api/x'):
                                 exercise(transport, uri, 200)
                         messages = []
                         deadline = time.monotonic()+4

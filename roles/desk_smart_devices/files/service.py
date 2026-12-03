@@ -204,7 +204,14 @@ async def serve(c,secrets,root='/var/lib/desk-smart-devices',connect=None,cloud_
         conn.settimeout(2)
         return conn,peer
     server.get_request = accepted
-    thread = threading.Thread(target=server.serve_forever,daemon=True)
+    handle_error_original = server.handle_error
+    def handle_error(request, peer):
+        # A reader that gave up (dashboard probe timeout) is not a service fault.
+        if isinstance(sys.exc_info()[1], (BrokenPipeError, ConnectionResetError, TimeoutError)):
+            return
+        handle_error_original(request, peer)
+    server.handle_error = handle_error
+    thread =threading.Thread(target=server.serve_forever,daemon=True)
     tasks = []
     submit_server = None
     try:

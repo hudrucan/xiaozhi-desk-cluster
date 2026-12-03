@@ -91,7 +91,7 @@ def full_candidate(current, rendered):
     """A full ingress or HA rerun must retain the installed HTTPS activation."""
     return https_candidate(rendered, https_fragment(current)) if https_fragment(current) else rendered
 
-POLL_LOGGING = ('    http-request set-var(txn.desk_poll) bool(true) if { method GET } { path /api/cluster/panel /api/cluster/status /monitor/api/realtime }\n'
+POLL_LOGGING = ('    http-request set-var(txn.desk_poll) bool(true) if { path_beg /api/ } or { path_reg ^/[^/]+/api/ }\n'
                 '    http-response set-log-level silent if { var(txn.desk_poll) -m bool } { status 200:299 }\n')
 
 

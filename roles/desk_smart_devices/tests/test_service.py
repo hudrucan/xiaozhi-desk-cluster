@@ -179,6 +179,13 @@ class Cluster(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(value['devices'][0]['available'])
                 self.assertEqual((await asyncio.to_thread(get,'/other'))[0],404)
                 self.assertNotIn('synthetic',raw.decode());self.assertNotIn('192.168.',raw.decode())
+                import io,contextlib
+                for error,logged in ((BrokenPipeError(),False),(ConnectionResetError(),False),(ValueError('x'),True)):
+                    out=io.StringIO()
+                    with contextlib.redirect_stderr(out):
+                        try:raise error
+                        except Exception:servers[0].handle_error(None,('127.0.0.1',1))
+                    self.assertEqual('Traceback' in out.getvalue(),logged,error)
                 # Production bind validation is tested independently; loopback override is test only.
                 import signal
                 signals[signal.SIGTERM]()
