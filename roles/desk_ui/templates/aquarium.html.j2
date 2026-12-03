@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Aquarium</title>
+  <style>
+    html{color-scheme:light dark}
+    body{margin:0;padding:0 12px 16px;color:var(--dc-text,light-dark(#352a1b,#f3ead8))}
+    nav{max-width:960px;margin:auto;padding:12px 2px;font:14px Inter,system-ui,sans-serif}
+    nav a{color:inherit}
+  </style>
+</head>
+<body class="aquarium-page">
+  <nav><a href="/">← Cluster</a></nav>
+  <main id="view"></main>
+  <script src="/aquarium-view.js"></script>
+  <script>
+    const view = document.getElementById('view');
+    let last = null;
+    async function update() {
+      try {
+        const response = await fetch('/api/cluster/aquarium', {cache: 'no-store'});
+        if (!response.ok) throw Error();
+        const snapshot = await response.json();
+        if (!Array.isArray(snapshot.devices)) throw Error();
+        last = snapshot;
+        DeskAquarium.mount(view, snapshot.devices, snapshot.owner);
+      } catch {
+        const devices = last?.devices ?? [];
+        DeskAquarium.mount(view, devices.map(device => ({...device, state: 'Stale'})), 'Unavailable');
+      }
+    }
+    DeskAquarium.mount(view, [], 'Loading');
+    update();
+    setInterval(update, 5000);
+  </script>
+</body>
+</html>

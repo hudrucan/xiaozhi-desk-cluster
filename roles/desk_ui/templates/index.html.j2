@@ -232,7 +232,7 @@ body{margin:0;background:#100d08;color:#f3ead8;font-family:Inter,ui-sans-serif,s
 <div id="node-operation" class="dc-operation" role="status" hidden></div>
 <div id="details" hidden></div>
 <details class="dc-dns" id="dns-health" aria-label="DNS health"><summary><span><span data-icon="arrow"></span>DNS health</span><span id="dns-health-summary">Waiting for telemetry…</span></summary><div id="dns-health-content"></div></details>
-<h2 class="dc-services-title">Services</h2><nav class="dc-services" aria-label="Cluster services">
+<h2 class="dc-services-title">Services</h2><nav class="dc-services" aria-label="Cluster services"><a class="dc-service" href="/aquarium"><h3>Aquarium · <span id="aquarium-owner">Unconfirmed</span></h3><p>Daily timeline and schedules</p></a>
 {% if desk_homeassistant_enabled | default(false) | bool %}
 <a class="dc-service" href="http://{{ dashboard_management_vip | default('192.168.1.186') }}:8123/"><div class="dc-service-title"><span data-icon="layers"></span>Home Assistant</div><p id="homeassistant-checkpoint">Recovery from the last clean checkpoint.</p><div class="dc-service-bottom"><span id="homeassistant-status">Checking Core…</span><span data-icon="arrow"></span></div></a>
 {% endif %}
@@ -631,6 +631,7 @@ if(nodeControlEnabled)pollOperation();
 new ResizeObserver(drawTopology).observe(document.getElementById('topology'));
 render();poll();
 {% endraw %}
+fetch('/api/cluster/panel').then(r=>r.json()).then(p=>{const o=p.owners?.aquarium;document.getElementById('aquarium-owner').textContent=o?.state==='known'?o.node:o?.state==='conflict'?'Owner conflict':'Unconfirmed';}).catch(()=>{});
 </script></body></html>
 
 {% else %}

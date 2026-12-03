@@ -13,6 +13,12 @@ import yaml
 ROOT = Path(__file__).resolve().parents[3]
 SHARED = ROOT / 'playbooks/dashboard/tasks/dashboard-routes.yml'
 PLAY = ROOT / 'playbooks/dashboard/dashboard-routes.yml'
+EXPECTED_ROUTES = [
+    '/', '/aquarium', '/aquarium-view.js', '/api/cluster/aquarium',
+    '/api/cluster/status', '/api/cluster/panel', '/favicon.ico', '/favicon.svg',
+    '/manifest.webmanifest', '/apple-touch-icon.png', '/icon-192.png',
+    '/icon-512.png', '/icon-square.svg',
+]
 
 
 class RoutesPlaybook(unittest.TestCase):
@@ -57,9 +63,7 @@ class RoutesPlaybook(unittest.TestCase):
         self.assertIn("ansible_play_hosts_all == ['deskb1x', 'deskb2x', 'deskb3x']", tasks[0]['ansible.builtin.assert']['that'])
         imports = [t for t in tasks if 'ansible.builtin.import_tasks' in t]
         self.assertEqual([t['ansible.builtin.import_tasks'] for t in imports], ['tasks/dashboard-routes.yml'])
-        self.assertEqual(len(play['vars']['dashboard_route_paths']), 10)
-        self.assertEqual(play['vars']['dashboard_route_paths'][:3], ['/', '/api/cluster/status', '/api/cluster/panel'])
-        self.assertEqual(len(set(play['vars']['dashboard_route_paths'])), 10)
+        self.assertEqual(play['vars']['dashboard_route_paths'], EXPECTED_ROUTES)
         self.assertTrue(play['vars']['dashboard_page']['changed'])
         for task in tasks:
             self.assertNotIn('ansible.builtin.include_role', task)
@@ -84,8 +88,8 @@ class RoutesPlaybook(unittest.TestCase):
             def read(self): return b'ok'
         with patch('socket.socket', Peer), patch('http.client.HTTPResponse', Response), patch('sys.argv', ['probe', json.dumps(paths)]), contextlib.redirect_stdout(io.StringIO()):
             exec(compile(script, str(PLAY), 'exec'), {})
-            self.assertEqual(len(peers), 10)
-            for peer, path in zip(peers, paths):
+            self.assertEqual(len(peers), len(EXPECTED_ROUTES))
+            for peer, path in zip(peers, EXPECTED_ROUTES):
                 self.assertEqual(peer.path, '/run/haproxy/desk-https-cluster.sock')
                 self.assertEqual(peer.sent[0], b'\r\n\r\n\x00\r\nQUIT\n\x21\x11\x00\x0c' + b'\x7f\x00\x00\x01' * 2 + b'\xc0\x00\x00\x50')
                 self.assertIn(('GET ' + path + ' HTTP/1.1\r\n').encode(), peer.sent[1])

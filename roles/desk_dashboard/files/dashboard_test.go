@@ -974,3 +974,28 @@ func TestCollectorWiresFirmwareWakeFromLocalAndPeerMQTT(t *testing.T) {
 		t.Fatal("same peer count kept waking probe")
 	}
 }
+
+func TestAquariumOptionalOwnerConflictAndPanelBudget(t *testing.T) {
+	now := time.Now()
+	snapshot, members := panelFixture(now)
+	if _, exists := panelSnapshot(snapshot, members, now).Owners["aquarium"]; exists {
+		t.Fatal("legacy panel gained an unobserved owner")
+	}
+	yes, no := true, false
+	for i := range snapshot.Nodes {
+		snapshot.Nodes[i].VIP["aquarium"] = &no
+	}
+	snapshot.Nodes[0].VIP["aquarium"] = &yes
+	p := panelSnapshot(snapshot, members, now)
+	if p.Owners["aquarium"].State != "known" || *p.Owners["aquarium"].Node != snapshot.Nodes[0].ID {
+		t.Fatal(p.Owners)
+	}
+	raw, _ := json.Marshal(p)
+	if len(raw) > panelMaxBytes {
+		t.Fatal(len(raw))
+	}
+	snapshot.Nodes[1].VIP["aquarium"] = &yes
+	if panelSnapshot(snapshot, members, now).Owners["aquarium"].State != "conflict" {
+		t.Fatal("split VIP accepted")
+	}
+}

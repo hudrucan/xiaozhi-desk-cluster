@@ -772,6 +772,7 @@ func (d *Dashboard) collect(ctx context.Context) {
 	}
 	addresses := localAddresses()
 	n.VIP["xiaozhi"] = vipOwner("/etc/xiaozhi-ingress.json", addresses)
+	n.VIP["aquarium"] = vipOwner("/etc/xiaozhi-ingress.json", addresses)
 	n.VIP["dns"] = vipOwner("/etc/desk-dns/vip.json", addresses)
 	n.VIP["vpn"] = vipOwner("/etc/desk-vpn/public.json", addresses)
 	n.VPNReady = vpnReadiness(readJSON("/run/desk-vpn-vip/status.json", 4096), n.Boot, n.ID, time.Now())
@@ -1078,7 +1079,7 @@ func (d *Dashboard) observeAt(previous, current Node, now time.Time) {
 	} else {
 		d.resetCandidate("dns_routing")
 	}
-	for _, key := range []string{"xiaozhi", "dns", "vpn"} {
+	for _, key := range []string{"xiaozhi", "dns", "vpn", "aquarium"} {
 		a, b := previous.VIP[key], current.VIP[key]
 		if a != nil && b != nil && *a != *b {
 			label := "Xiaozhi VIP"
@@ -1086,6 +1087,8 @@ func (d *Dashboard) observeAt(previous, current Node, now time.Time) {
 				label = "DNS VIP"
 			} else if key == "vpn" {
 				label = "VPN VIP"
+			} else if key == "aquarium" {
+				label = "Aquarium VIP"
 			}
 			verb, from, to := "released", "Owner", "Standby"
 			if *b {
@@ -1481,7 +1484,19 @@ func panelSnapshot(snapshot Snapshot, members []Member, now time.Time) Panel {
 			p.State = "ready"
 		}
 	}
-	for _, key := range []string{"xiaozhi", "dns", "vpn"} {
+	for _, key := range []string{"xiaozhi", "dns", "vpn", "aquarium"} {
+		if key == "aquarium" {
+			present := false
+			for _, n := range fresh {
+				if n.VIP[key] != nil {
+					present = true
+				}
+			}
+			if !present {
+				continue
+			}
+			p.Owners[key] = PanelOwner{State: "unknown"}
+		}
 		owners := []string{}
 		for _, m := range members {
 			if n, ok := fresh[m.ID]; ok && n.VIP[key] != nil && *n.VIP[key] {
@@ -1598,7 +1613,7 @@ func panelSnapshot(snapshot Snapshot, members []Member, now time.Time) Panel {
 			n.Network = panelNetwork(value.Network, now)
 			n.HomeAssistant = panelHomeAssistant(value.HomeAssistant, now)
 			n.Components["vpn"] = value.Components["vpn"]
-			for _, key := range []string{"xiaozhi", "dns", "vpn"} {
+			for _, key := range []string{"xiaozhi", "dns", "vpn", "aquarium"} {
 				n.VIP[key] = value.VIP[key]
 			}
 			for _, key := range []string{"worker", "core", "mqtt"} {
@@ -1718,6 +1733,30 @@ func (d *Dashboard) handle(w http.ResponseWriter, r *http.Request) {
 	defer d.mu.RUnlock()
 	var value any
 	switch r.URL.Path {
+	case "/aquarium-view.js":
+		w.Header().Set("Content-Type", "application/javascript")
+		http.ServeFile(w, r, "/etc/desk-ui/aquarium-card.js")
+		return
+	case "/aquarium":
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		http.ServeFile(w, r, "/etc/desk-ui/aquarium.html")
+		return
+	case "/api/cluster/aquarium":
+		p := panelSnapshot(d.snapshot, d.config.Members, time.Now())
+		owner := p.Owners["aquarium"]
+		value = map[string]any{"state": owner.State, "owner": owner.Node, "devices": []any{}}
+		if owner.State == "known" && owner.Node != nil {
+			for _, m := range d.config.Members {
+				if m.ID == *owner.Node {
+					ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+					v := d.get(ctx, "http://"+m.Private+":20228/status")
+					cancel()
+					if v != nil && v["owner"] == m.ID {
+						value = v
+					}
+				}
+			}
+		}
 	case "/":
 		// A normal backend response avoids HAProxy's small inline-return buffer.
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")

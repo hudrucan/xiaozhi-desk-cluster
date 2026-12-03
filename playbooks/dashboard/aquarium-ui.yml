@@ -1,0 +1,8 @@
+---
+- name: Install read-only Aquarium service on all existing VIP participants
+  hosts: deskboxes
+  become: true
+  serial: 1
+  any_errors_fatal: true
+  roles:
+    - desk_aquarium_ui

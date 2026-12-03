@@ -1,0 +1,34 @@
+---
+- name: Require symmetric Aquarium membership
+  ansible.builtin.assert:
+    that:
+      - groups['deskboxes'] | sort == ['deskb1x', 'deskb2x', 'deskb3x']
+- name: Create public Aquarium directory
+  ansible.builtin.file:
+    path: /etc/desk-aquarium-ui
+    state: directory
+    mode: '0755'
+- name: Install read-only service
+  ansible.builtin.copy:
+    src: service.py
+    dest: /usr/local/libexec/desk-aquarium-ui
+    mode: '0755'
+  register: aquarium_binary
+- name: Install public Aquarium membership
+  ansible.builtin.template:
+    src: config.json.j2
+    dest: /etc/desk-aquarium-ui/config.json
+    mode: '0644'
+  register: aquarium_config
+- name: Install bounded Aquarium unit
+  ansible.builtin.template:
+    src: desk-aquarium-ui.service.j2
+    dest: /etc/systemd/system/desk-aquarium-ui.service
+    mode: '0644'
+  register: aquarium_unit
+- name: Start Aquarium projection
+  ansible.builtin.systemd_service:
+    name: desk-aquarium-ui
+    enabled: true
+    daemon_reload: true
+    state: "{{ 'restarted' if aquarium_binary.changed or aquarium_config.changed or aquarium_unit.changed else 'started' }}"

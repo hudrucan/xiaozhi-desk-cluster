@@ -179,10 +179,10 @@ async def async_setup(hass,config):
  hass.http.register_view(ThumbnailView(hass))
  hass.http.register_view(ThumbnailScopeView(hass))
  hass.http.register_view(Readiness(hass))
- await hass.http.async_register_static_paths([StaticPathConfig('/desk-cluster-assets/'+name,str(pathlib.Path(__file__).parent/name),False) for name in ('panel.js','camera-card.js','thumbnail-focus.js','recording-loading.svg')])
+ await hass.http.async_register_static_paths([StaticPathConfig('/desk-cluster-assets/'+name,str(pathlib.Path(__file__).parent/name),False) for name in ('panel.js','aquarium-card.js','camera-card.js','thumbnail-focus.js','recording-loading.svg')])
  # Content-hash cache key: assets have no Cache-Control, so a fixed ?v= kept
  # phones on a stale card after deploys.
- for name in ('camera-card.js','thumbnail-focus.js'):
+ for name in ('camera-card.js','aquarium-card.js','thumbnail-focus.js'):
   data=await hass.async_add_executor_job((pathlib.Path(__file__).parent/name).read_bytes)
   frontend.add_extra_js_url(hass,f'/desk-cluster-assets/{name}?v={hashlib.sha256(data).hexdigest()[:12]}')
  websocket_api.async_register_command(hass,thumbnail_scope_command)

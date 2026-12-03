@@ -16,6 +16,16 @@
         dest: /etc/desk-ui/index.html
         mode: '0644'
       register: desk_ui_landing
+    - name: Install Aquarium read-only page
+      ansible.builtin.template:
+        src: aquarium.html.j2
+        dest: /etc/desk-ui/aquarium.html
+        mode: '0644'
+    - name: Install shared Aquarium renderer
+      ansible.builtin.copy:
+        src: "{{ desk_repo_root }}/roles/desk_homeassistant/files/desk_cluster/aquarium-card.js"
+        dest: /etc/desk-ui/aquarium-card.js
+        mode: '0644'
     - name: Install the public page assets
       ansible.builtin.import_tasks: assets.yml
     - name: Render DNS UI forwarding to its existing floating authority

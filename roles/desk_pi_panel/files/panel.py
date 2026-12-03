@@ -183,7 +183,7 @@ def validate(value):
         raise ValueError('Invalid routing metadata')
     if value.get('monitoring_preferred') is not None and value['monitoring_preferred'] not in MEMBERS:
         raise ValueError('Invalid monitoring preference')
-    for key in ('dns','xiaozhi')+tuple(k for k in ('vpn','network','homeassistant') if k in value['owners']):
+    for key in ('dns','xiaozhi')+tuple(k for k in ('vpn','network','homeassistant','aquarium') if k in value['owners']):
         o=value['owners'].get(key)
         if not isinstance(o,dict) or o.get('state') not in ('known','conflict','unknown') or (o.get('node') is not None and o['node'] not in MEMBERS):
             raise ValueError('Invalid owner')
@@ -586,16 +586,17 @@ class Renderer:
         mode=(value or {}).get('dns',{}).get('mode')
         label={'adguard':'AdGuard filtering','fallback':'Fallback · 1.1.1.1','unavailable':'DNS unavailable'}.get(mode,'DNS unconfirmed') if live else 'DNS unconfirmed'
         online=sum(node_live(n,live,elapsed) for n in value['nodes']) if value else 0
-        self.text(d,(14,236),label,12,GREEN if live and mode=='adguard' else RED)
-        self.right_text(d,(340,232,466,254),f'{online}/3 online',12,MUTED)
+        self.text(d,(14,222),label,12,GREEN if live and mode=='adguard' else RED)
+        self.right_text(d,(340,218,466,240),f'{online}/3 online',12,MUTED)
         ha_owner=self.owner(value,'homeassistant',live,elapsed)
         active=next((n for n in (value or {}).get('nodes',[]) if n['id']==ha_owner),None)
         if active:
             detail=homeassistant_detail(active,value,live,elapsed)
-            self.text(d,(14,256),'HA · '+ha_owner+' · '+detail['label'],11,GREEN if detail['ok'] and active['homeassistant']['ready'] else GOLD,width=310)
-            self.right_text(d,(338,251,466,273),detail['revision'],11,MUTED)
-        elif 'homeassistant' in (value or {}).get('owners',{}):self.text(d,(14,256),'HA · '+ha_owner,11,RED)
-        else:self.text(d,(14,256),'Touch a node for details',11,MUTED)
+            self.text(d,(14,240),'HA · '+ha_owner+' · '+detail['label'],11,GREEN if detail['ok'] and active['homeassistant']['ready'] else GOLD,width=310)
+            self.right_text(d,(338,235,466,257),detail['revision'],11,MUTED)
+        elif 'homeassistant' in (value or {}).get('owners',{}):self.text(d,(14,240),'HA · '+ha_owner,11,RED)
+        else:self.text(d,(14,240),'Touch a node for details',11,MUTED)
+        if 'aquarium' in (value or {}).get('owners',{}):self.text(d,(14,258),'Aquarium · '+self.owner(value,'aquarium',live,elapsed),11,GOLD,width=310)
     def network(self,d,value,live,elapsed):
         self.text(d,(14,46),'Network collector',14,TEXT,True)
         owner=self.owner(value,'network',live,elapsed)
