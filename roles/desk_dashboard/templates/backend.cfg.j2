@@ -6,6 +6,8 @@ backend desk_dashboard
     retry-on conn-failure empty-response 502 503 504
     http-request disable-l7-retry unless METH_GET
     timeout server 5s
+    timeout tunnel 1h
+    http-request set-header X-Desk-Camera-Client %[src] if { path /cameras/api/ws }
     option httpchk
     http-check send meth GET uri /health ver HTTP/1.1 hdr Host localhost
     http-check expect status 200

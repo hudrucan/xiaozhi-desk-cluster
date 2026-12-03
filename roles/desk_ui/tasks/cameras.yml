@@ -1,0 +1,17 @@
+---
+- name: Install Cameras page
+  ansible.builtin.template:
+    src: "{{ desk_repo_root }}/roles/desk_ui/templates/cameras.html.j2"
+    dest: /etc/desk-ui/cameras.html
+    mode: '0644'
+- name: Install Cameras player
+  ansible.builtin.copy:
+    src: "{{ desk_repo_root }}/roles/desk_ui/files/cameras-view.js"
+    dest: /etc/desk-ui/cameras-view.js
+    mode: '0644'
+- name: Install pinned go2rtc browser modules and license
+  ansible.builtin.copy:
+    src: "{{ desk_repo_root }}/roles/desk_ui/files/cameras/"
+    dest: /etc/desk-ui/cameras/
+    directory_mode: '0755'
+    mode: '0644'

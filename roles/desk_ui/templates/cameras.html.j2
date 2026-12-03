@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Cameras · Desk Cluster</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <style>
+:root {
+  color-scheme: dark;
+  --bg: #0b0906;
+  --surface-panel: linear-gradient(145deg, rgba(34, 27, 18, 0.88), rgba(20, 16, 11, 0.94));
+  --border: #3b3022;
+  --border-bright: #5e4b31;
+  --text: #f3ead8;
+  --muted: #a99c88;
+  --faint: #746958;
+  --accent: #d5a85e;
+  --accent-bright: #f0c779;
+  --green: #81c995;
+  --red: #e17b6d;
+  --shadow: 0 24px 70px rgba(0, 0, 0, 0.32);
+  --radius: 18px;
+  --radius-small: 11px;
+  --sidebar: 240px;
+}
+
+* { box-sizing: border-box; }
+
+html { scroll-behavior: smooth; }
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background:
+    radial-gradient(circle at 70% 0%, rgba(120, 83, 34, 0.09), transparent 34rem),
+    var(--bg);
+  color: var(--text);
+  font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  line-height: 1.5;
+}
+
+button, input, select, textarea { font: inherit; }
+button, select { cursor: pointer; }
+
+.ambient {
+  position: fixed;
+  z-index: -1;
+  width: 26rem;
+  height: 26rem;
+  border-radius: 50%;
+  filter: blur(100px);
+  opacity: 0.09;
+  pointer-events: none;
+}
+.ambient-one { top: -12rem; right: 8%; background: var(--accent); }
+.ambient-two { bottom: -16rem; left: 18%; background: #905c28; }
+
+.app-shell { display: grid; grid-template-columns: var(--sidebar) minmax(0, 1fr); min-height: 100vh; }
+
+.sidebar {
+  position: fixed;
+  inset: 0 auto 0 0;
+  width: var(--sidebar);
+  padding: 28px 18px 22px;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid rgba(94, 75, 49, 0.45);
+  background: rgba(11, 9, 6, 0.88);
+  backdrop-filter: blur(18px);
+  overflow-y: auto;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 8px 28px;
+  color: var(--text);
+  text-decoration: none;
+}
+.brand strong { display: block; font-size: 18px; letter-spacing: 0.02em; }
+.brand small { display: block; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.14em; }
+.brand-mark {
+  width: 43px;
+  height: 35px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border: 1px solid var(--border-bright);
+  border-radius: 13px 13px 16px 16px;
+  background: linear-gradient(150deg, #2b2115, #17120d);
+  box-shadow: inset 0 1px rgba(255, 255, 255, 0.05);
+}
+.brand-mark span { width: 6px; height: 9px; border-radius: 5px; background: var(--accent-bright); box-shadow: 0 0 12px rgba(240, 199, 121, 0.55); }
+
+.navigation { display: grid; gap: 5px; }
+.navigation a {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 12px;
+  border: 1px solid transparent;
+  border-radius: 11px;
+  color: var(--muted);
+  text-decoration: none;
+  font-size: 14px;
+  transition: 160ms ease;
+}
+.navigation a span { color: var(--faint); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; }
+.navigation a:hover { color: var(--text); background: rgba(255, 255, 255, 0.025); }
+.navigation a.active { color: var(--accent-bright); border-color: var(--border); background: linear-gradient(90deg, rgba(213, 168, 94, 0.12), rgba(213, 168, 94, 0.03)); }
+
+.sidebar-status { margin-top: 10px; padding: 14px; border: 1px solid var(--border); border-radius: var(--radius-small); background: rgba(255, 255, 255, 0.018); }
+.sidebar-status p { margin: 7px 0 0; overflow-wrap: anywhere; color: var(--faint); font: 10px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.status-row { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 11px; }
+.status-row strong { margin-left: auto; color: var(--green); font-weight: 600; }
+.status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); box-shadow: 0 0 10px rgba(129, 201, 149, 0.6); }
+
+main { grid-column: 2; min-width: 0; }
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  min-height: 92px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 19px clamp(24px, 4vw, 58px);
+  border-bottom: 1px solid rgba(94, 75, 49, 0.35);
+  background: rgba(11, 9, 6, 0.78);
+  backdrop-filter: blur(18px);
+}
+.topbar h1 { margin: 1px 0 0; font-family: Georgia, "Times New Roman", serif; font-size: 27px; font-weight: 500; letter-spacing: -0.015em; }
+.topbar-actions { display: flex; align-items: center; gap: 10px; }
+.save-state { margin-right: 5px; color: var(--faint); font-size: 12px; }
+
+.content { width: 100%; padding: 0 clamp(24px, 4vw, 58px) 100px; }
+.page-section { display: none; padding-top: 48px; }
+@keyframes page-in { from { opacity: 0; transform: translateY(5px); } }
+.eyebrow { margin: 0; color: var(--accent); font-size: 10px; font-weight: 700; letter-spacing: 0.17em; text-transform: uppercase; }
+
+.badge { display: inline-flex; align-items: center; gap: 8px; padding: 7px 11px; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); font-size: 11px; }
+.badge i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.badge.online { color: var(--green); }
+.badge.attention { color: var(--red); }
+
+.panel {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-panel);
+  box-shadow: var(--shadow);
+}
+body[data-settings-mode="control-plane"] .content > .panel p { margin: 10px 0 0; }
+body[data-settings-mode="control-plane"] .page-section { padding-top: 32px; }
+
+@media (min-width: 781px) {
+  body[data-settings-mode="control-plane"] .sidebar { gap: 24px; padding: 28px 20px 24px; }
+  body[data-settings-mode="control-plane"] .sidebar > * { flex-shrink: 0; }
+  body[data-settings-mode="control-plane"] .brand { padding: 0 6px; }
+  body[data-settings-mode="control-plane"] .sidebar-status { margin-top: auto; }
+}
+
+@media (max-width: 1100px) { :root { --sidebar: 205px; } }
+
+@media (max-width: 780px) {
+  .app-shell { display: block; }
+  .sidebar { position: sticky; z-index: 20; top: 0; width: 100%; height: auto; padding: 11px 16px; flex-direction: row; align-items: center; gap: 20px; border-right: 0; border-bottom: 1px solid var(--border); }
+  .brand { padding: 0; flex-shrink: 0; }
+  .brand small, .sidebar-live, .sidebar-status { display: none; }
+  .navigation { min-width: 0; margin-left: auto; display: flex; overflow-x: auto; }
+  .navigation a { flex-shrink: 0; padding: 8px 10px; font-size: 0; }
+  .navigation a span { font-size: 10px; }
+  main { display: block; }
+  .topbar { top: 58px; min-height: 80px; padding: 14px 18px; }
+  .save-state { display: none; }
+  .content { padding: 0 18px 70px; }
+  body[data-settings-mode="control-plane"] .content { padding-top: 24px; }
+  body[data-settings-mode="control-plane"] .page-section { padding-top: 28px; }
+}
+
+@media (max-width: 520px) {
+  .brand strong { display: none; }
+  .brand-mark { width: 39px; }
+  .topbar h1 { font-size: 21px; }
+  .topbar-actions { gap: 7px; }
+}
+
+.page-section{display:none}.page-section.active{display:block}
+main .content{padding-top:20px}
+main .content>#live{padding-top:0}
+.cam-tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+.cam-tab{display:flex;align-items:center;gap:8px;padding:8px 14px;border:1px solid var(--border);border-radius:999px;background:rgba(255,255,255,.02);color:var(--muted);font:600 13px Inter,ui-sans-serif,sans-serif;cursor:pointer}
+.cam-tab i{width:7px;height:7px;border-radius:50%;background:var(--green)}
+.cam-tab i.warn{background:#e0b25a}
+.cam-tab.active{color:var(--text);border-color:var(--accent);background:rgba(213,168,94,.12)}
+.cam-stage{padding:0;overflow:hidden}
+.cam-video{position:relative;width:100%;aspect-ratio:16/9;max-height:calc(100vh - 230px);background:#000 radial-gradient(ellipse at 40% 45%,#2b2a24 0,#14130f 55%,#050504 100%);display:block}
+.cam-osd{position:absolute;left:16px;top:14px;display:flex;gap:8px;align-items:center}
+.cam-osd span{padding:4px 9px;border-radius:6px;background:rgba(0,0,0,.55);color:#f4ead8;font:600 12px Inter,sans-serif;backdrop-filter:blur(4px)}
+.cam-osd .live{color:#fff;background:rgba(225,123,109,.85)}
+.cam-time{position:absolute;right:16px;top:14px;padding:4px 9px;border-radius:6px;background:rgba(0,0,0,.55);color:#f4ead8;font:12px ui-monospace,monospace}
+.cam-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;border-top:1px solid rgba(94,75,49,.4);flex-wrap:wrap}
+.cam-bar .meta{color:var(--muted);font-size:13px}
+.cam-bar .meta strong{color:var(--text);font-weight:600;margin-right:8px}
+.seg{display:inline-flex;border:1px solid var(--border);border-radius:9px;overflow:hidden}
+.seg button{background:none;border:0;padding:6px 12px;color:var(--muted);font:600 12px Inter,sans-serif}
+.seg button.on{background:rgba(213,168,94,.16);color:var(--text)}
+.icon-btn{border:1px solid var(--border);border-radius:9px;background:none;color:var(--text);padding:6px 10px;font:600 12px Inter,sans-serif}
+.cam-actions{display:flex;gap:8px;align-items:center}
+.wall-head{display:flex;align-items:end;justify-content:space-between;gap:12px;margin-bottom:14px}
+.wall-head h2{margin:0}
+.cam-wall{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;background:transparent}
+.wall-cell{position:relative;aspect-ratio:16/9;border:1px solid var(--border);border-radius:14px;overflow:hidden;padding:0;cursor:pointer;background:#000 radial-gradient(ellipse at 40% 45%,#2b2a24 0,#14130f 55%,#050504 100%)}
+.wall-cell:hover{border-color:var(--accent)}
+.wall-cell.offline{background:repeating-linear-gradient(135deg,#0d0c0a 0 10px,#12110e 10px 20px)}
+.wall-name{position:absolute;left:12px;top:10px;display:flex;align-items:center;gap:7px;padding:4px 9px;border-radius:6px;background:rgba(0,0,0,.55);color:#f4ead8;font:600 12px Inter,sans-serif}
+.wall-name i{width:7px;height:7px;border-radius:50%;background:var(--green)}.wall-name i.warn{background:#e0b25a}
+.wall-cell .cam-time{top:10px;right:12px}
+.wall-info{display:flex;flex-direction:column;justify-content:center;gap:6px;padding:20px;border:1px dashed var(--border);border-radius:14px;color:var(--muted);font-size:13px}
+.wall-info strong{color:var(--text);font-size:16px}.wall-info .faint{color:var(--faint)}
+:fullscreen{background:#000}
+.cam-wall:fullscreen{gap:2px;margin:0;padding:0;width:100%;height:100%;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(2,minmax(0,1fr))}
+.cam-wall:fullscreen .wall-cell{min-height:0;aspect-ratio:auto;border-radius:0;border:0}
+.cam-wall:fullscreen .wall-info{display:flex;border:0;border-radius:0;background:#0b0906}
+.cam-stage:fullscreen{display:flex;flex-direction:column}
+.cam-stage:fullscreen .cam-video{min-height:0;max-height:none;flex:1;aspect-ratio:auto}
+@media(max-width:780px){.cam-wall{grid-template-columns:1fr;margin-inline:calc(-1*var(--gutter,18px));gap:2px}.wall-cell{border-radius:0;border-inline:0}.wall-info{display:none}}
+@media(orientation:portrait){.cam-wall:fullscreen{grid-template-columns:1fr;grid-template-rows:repeat(3,minmax(0,1fr))}.cam-wall:fullscreen .wall-info{display:none}}
+@media (max-width:780px) {
+  .cam-stage { margin-inline:-18px; border-radius:0; border-inline:0; }
+  .cam-bar .meta { width:100%; }
+  .cam-video { max-height:none; }
+  .cam-bar { padding:10px 12px; }
+  .cam-osd { left:10px; top:10px; }
+  .cam-time { right:10px; top:10px; }
+  .cam-tab { padding:7px 11px; }
+}
+[hidden] { display:none !important; }
+button:focus-visible, a:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.wall-head h2 { font-size:1.5em; }
+.cam-picture, desk-camera-video, desk-camera-video video, .cam-snapshot, .wall-open { position:absolute; inset:0; width:100%; height:100%; }
+desk-camera-video video, .cam-snapshot { object-fit:contain; }
+desk-camera-video { visibility:hidden; }
+.has-video desk-camera-video { visibility:visible; }
+.cam-snapshot { opacity:.22; }
+.cam-video.offline, .wall-cell.offline { background:repeating-linear-gradient(135deg,#0d0c0a 0 10px,#12110e 10px 20px); }
+.wall-open { border:0; background:none; }
+.wall-open:focus-visible { outline-offset:-3px; }
+.cam-osd, .cam-time, .wall-name { pointer-events:none; }
+.cam-reconnect { position:absolute; inset:0; margin:0; display:grid; align-content:center; justify-items:center; gap:8px; padding:36px 12px 12px; text-align:center; color:var(--muted); font-size:13px; pointer-events:none; }
+.cam-reconnect button { pointer-events:auto; background:rgba(11,9,6,.76); }
+.status-row .warn { background:#e0b25a; box-shadow:none; }
+.status-row strong.warn { color:#e0b25a; background:none; }
+@media (prefers-reduced-motion:reduce) { .page-section.active { animation:none; } }
+  </style>
+  <script type="module" src="/cameras-view.js"></script>
+</head>
+<body data-settings-mode="control-plane">
+<div class="ambient ambient-one"></div><div class="ambient ambient-two"></div>
+<div class="app-shell">
+  <aside class="sidebar">
+    <a class="brand" href="#live" aria-label="Cameras"><span class="brand-mark" aria-hidden="true"><span></span><span></span></span><span><strong>Cameras</strong><small>Desk cluster service</small></span></a>
+    <nav class="navigation" aria-label="Camera views">
+      <a class="active" href="#live" aria-label="Live" aria-current="page"><span aria-hidden="true">01</span>Live</a>
+      <a href="#all" aria-label="All cameras"><span aria-hidden="true">02</span>All cameras</a>
+      <a href="/" aria-label="Cluster"><span aria-hidden="true">←</span>Cluster</a>
+    </nav>
+    <div class="sidebar-status"><div class="status-row"><span class="status-dot warn"></span><span>Camera relay</span><strong id="relay-state" class="warn">Checking</strong></div><p id="relay-summary">3 cameras · WebRTC / MSE</p></div>
+  </aside>
+  <main>
+    <header class="topbar"><div><p class="eyebrow">Desk cluster · Services</p><h1>Cameras</h1></div><div class="topbar-actions"><span class="save-state">LAN only</span><span class="badge" role="status"><i></i><span id="online-count">— online</span></span></div></header>
+    <div class="content">
+      <section class="page-section active" id="live" aria-label="Live camera">
+        <div class="cam-tabs" role="group" aria-label="Camera">
+          <button class="cam-tab active" type="button" data-camera="bed" aria-pressed="true"><i class="warn" aria-hidden="true"></i>Bed</button>
+          <button class="cam-tab" type="button" data-camera="living" aria-pressed="false"><i class="warn" aria-hidden="true"></i>Living room</button>
+          <button class="cam-tab" type="button" data-camera="guess" aria-pressed="false"><i class="warn" aria-hidden="true"></i>Guess</button>
+        </div>
+        <article class="panel cam-stage" id="stage">
+          <div class="cam-video" data-feed="live">
+            <div class="cam-picture"></div>
+            <div class="cam-osd"><span class="live" hidden>● LIVE</span><span id="osd-quality">HD</span></div>
+            <time class="cam-time"></time>
+            <div class="cam-reconnect"><span>Connecting…</span><button type="button" class="icon-btn" hidden>Retry</button></div>
+          </div>
+          <div class="cam-bar">
+            <div class="meta"><strong id="live-name">Bed</strong><span id="live-meta">Connecting…</span></div>
+            <div class="cam-actions">
+              <div class="seg" role="group" aria-label="Quality"><button class="on" type="button" data-quality="hd" aria-pressed="true">HD</button><button type="button" data-quality="sd" aria-pressed="false">SD</button></div>
+              <button class="icon-btn" type="button" id="sound" aria-label="Sound" aria-pressed="false">🔇 Sound</button>
+              <button class="icon-btn" type="button" data-fullscreen="stage">⛶ Full screen</button>
+            </div>
+          </div>
+        </article>
+      </section>
+      <section class="page-section" id="all" aria-label="All cameras">
+        <div class="wall-head"><div><p class="eyebrow">Overview</p><h2>All cameras</h2></div><button class="icon-btn" type="button" data-fullscreen="wall">⛶ Full screen</button></div>
+        <div class="cam-wall" id="wall">
+          {% for id, name in [('bed', 'Bed'), ('living', 'Living room'), ('guess', 'Guess')] %}
+          <div class="wall-cell" data-feed="{{ id }}">
+            <div class="cam-picture"></div>
+            <button class="wall-open" type="button" data-open="{{ id }}" aria-label="Open {{ name }} live"></button>
+            <span class="wall-name"><i class="warn" aria-hidden="true"></i>{{ name }}</span><time class="cam-time"></time>
+            <div class="cam-reconnect"><span>Connecting…</span><button type="button" class="icon-btn" aria-label="Retry {{ name }}" hidden>Retry</button></div>
+          </div>
+          {% endfor %}
+          <div class="wall-info"><strong>3 cameras</strong><span id="wall-quality">SD streams</span><span id="wall-summary">Checking camera relay…</span><span class="faint">Tap a camera to open it in HD</span></div>
+        </div>
+      </section>
+    </div>
+  </main>
+</div>
+</body>
+</html>

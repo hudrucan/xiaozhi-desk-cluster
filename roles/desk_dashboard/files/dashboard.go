@@ -1,4 +1,4 @@
-// Cluster overview and aquarium power controls. Standard library only.
+// Cluster overview, aquarium power controls and camera viewing. Standard library only.
 package main
 
 import (
@@ -14,6 +14,8 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/http/httputil"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/signal"
@@ -445,6 +447,7 @@ type Dashboard struct {
 	aquariumSocket   string
 	aquariumMu       sync.Mutex
 	aquariumMeta     map[string]aquariumMetaEntry
+	cameras          cameraService
 }
 
 func unknown(member Member) Node {
@@ -2146,6 +2149,240 @@ func (device *AquariumDevice) setSchedule(row map[string]any, now float64) {
 	}
 }
 
+const cameraAPI = "/cameras/api/"
+
+var cameraDefinitions = [...]struct{ id, workload, stream string }{
+	{"bed", "tapo_c222_160", "bed"},
+	{"living", "tapo_c222_161", "cam161"},
+	{"guess", "tapo_c222_163", "cam163"},
+}
+
+type cameraStatus struct {
+	Online bool   `json:"online"`
+	Relay  string `json:"relay,omitempty"`
+}
+
+type cameraService struct {
+	mu         sync.Mutex
+	status     [len(cameraDefinitions)]cameraStatus
+	clients    map[netip.Addr]int
+	total      int
+	snapshots  int
+	configPath string
+	relay      string
+}
+
+var cameraTransport = &http.Transport{
+	DialContext:           (&net.Dialer{Timeout: 2 * time.Second}).DialContext,
+	ResponseHeaderTimeout: 2500 * time.Millisecond,
+	IdleConnTimeout:       30 * time.Second,
+	MaxIdleConnsPerHost:   2,
+}
+
+func (d *Dashboard) collectCameras(ctx context.Context) {
+	urls := make([]string, 0, len(d.config.Members))
+	for _, member := range d.config.Members {
+		urls = append(urls, "http://"+net.JoinHostPort(member.Private, "20226")+"/status")
+	}
+	var status [len(cameraDefinitions)]cameraStatus
+	var owners [len(cameraDefinitions)]int
+	for index, reply := range parallelGets(ctx, d, urls) {
+		member := d.config.Members[index]
+		observedAt, _ := reply["observed_at"].(float64)
+		age := float64(time.Now().UnixNano())/1e9 - observedAt
+		if reply["node"] != member.ID || age < -3 || age >= 10 {
+			continue
+		}
+		rows, _ := reply["cameras"].([]any)
+		for id, camera := range cameraDefinitions {
+			for _, entry := range rows {
+				row, _ := entry.(map[string]any)
+				if row["workload"] == camera.workload && row["local_ready"] == true {
+					owners[id]++
+					status[id] = cameraStatus{Online: true, Relay: member.ID}
+					break
+				}
+			}
+		}
+	}
+	for id := range status {
+		if owners[id] != 1 {
+			status[id] = cameraStatus{}
+		}
+	}
+	d.cameras.mu.Lock()
+	d.cameras.status = status
+	d.cameras.mu.Unlock()
+}
+
+func (c *cameraService) reserve(client netip.Addr) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.clients[client] >= 6 || c.total >= 24 {
+		return false
+	}
+	if c.clients == nil {
+		c.clients = make(map[netip.Addr]int)
+	}
+	c.clients[client]++
+	c.total++
+	return true
+}
+
+func (c *cameraService) release(client netip.Addr) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.clients[client]--
+	if c.clients[client] == 0 {
+		delete(c.clients, client)
+	}
+	c.total--
+}
+
+func cameraSource(query string) string {
+	values, err := url.ParseQuery(query)
+	if err != nil || len(values) != 1 || len(values["src"]) != 1 {
+		return ""
+	}
+	src := values.Get("src")
+	for _, camera := range cameraDefinitions {
+		if src == camera.stream+"_hd" || src == camera.stream+"_sd" {
+			return src
+		}
+	}
+	return ""
+}
+
+func (c *cameraService) handle(w http.ResponseWriter, r *http.Request) {
+	endpoint := strings.TrimPrefix(r.URL.Path, cameraAPI)
+	switch endpoint {
+	case "status":
+		if r.URL.RawQuery != "" {
+			http.Error(w, "Query not supported", http.StatusBadRequest)
+			return
+		}
+		c.mu.Lock()
+		status := c.status
+		c.mu.Unlock()
+		result := make(map[string]cameraStatus, len(status))
+		for id, camera := range cameraDefinitions {
+			result[camera.id] = status[id]
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(result)
+		return
+	case "ws", "frame.jpeg":
+	default:
+		http.NotFound(w, r)
+		return
+	}
+	src := cameraSource(r.URL.RawQuery)
+	if src == "" {
+		http.Error(w, "Unknown camera stream", http.StatusBadRequest)
+		return
+	}
+	if endpoint == "ws" {
+		if !aquariumSameOrigin(r) {
+			http.Error(w, "Camera streams require a same-origin request", http.StatusForbidden)
+			return
+		}
+		if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+			http.Error(w, "WebSocket upgrade required", http.StatusBadRequest)
+			return
+		}
+		client, err := netip.ParseAddr(r.Header.Get("X-Desk-Camera-Client"))
+		if err != nil {
+			address, _ := netip.ParseAddrPort(r.RemoteAddr)
+			client = address.Addr()
+		}
+		client = client.Unmap()
+		if !c.reserve(client) {
+			http.Error(w, "Too many camera streams", http.StatusTooManyRequests)
+			return
+		}
+		defer c.release(client)
+	} else {
+		c.mu.Lock()
+		if c.snapshots >= 3 {
+			c.mu.Unlock()
+			http.Error(w, "Too many camera snapshots", http.StatusTooManyRequests)
+			return
+		}
+		c.snapshots++
+		c.mu.Unlock()
+		defer func() {
+			c.mu.Lock()
+			c.snapshots--
+			c.mu.Unlock()
+		}()
+	}
+	var config struct {
+		Relay struct{ User, Password string }
+	}
+	raw, err := os.ReadFile(c.configPath)
+	if err != nil || json.Unmarshal(raw, &config) != nil || config.Relay.User == "" || config.Relay.Password == "" {
+		http.Error(w, "Camera relay unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	target := &url.URL{Scheme: "http", Host: c.relay, Path: "/api/" + endpoint, RawQuery: url.Values{"src": {src}}.Encode()}
+	if endpoint == "frame.jpeg" {
+		ctx, cancel := context.WithTimeout(r.Context(), 2800*time.Millisecond)
+		defer cancel()
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
+		req.SetBasicAuth(config.Relay.User, config.Relay.Password)
+		res, err := cameraTransport.RoundTrip(req)
+		if err == nil {
+			defer res.Body.Close()
+			if res.StatusCode == http.StatusOK && res.Header.Get("Content-Type") == "image/jpeg" {
+				const maxFrame = 4 << 20
+				frame, err := io.ReadAll(io.LimitReader(res.Body, maxFrame+1))
+				if err == nil && len(frame) <= maxFrame {
+					w.Header().Set("Content-Type", "image/jpeg")
+					_, _ = w.Write(frame)
+					return
+				}
+			}
+		}
+		http.Error(w, "Camera snapshot unavailable", http.StatusBadGateway)
+		return
+	}
+	// ReverseProxy bridges both directions and closes the upstream on a downstream disconnect.
+	proxy := httputil.ReverseProxy{
+		Transport: cameraTransport,
+		Rewrite: func(req *httputil.ProxyRequest) {
+			req.Out.URL = target
+			req.Out.Host = target.Host
+			req.Out.Body = nil
+			req.Out.ContentLength = 0
+			req.Out.TransferEncoding = nil
+			req.Out.Trailer = nil
+			req.Out.Header = make(http.Header)
+			for _, name := range []string{"Connection", "Upgrade", "Sec-WebSocket-Key", "Sec-WebSocket-Version"} {
+				req.Out.Header.Set(name, r.Header.Get(name))
+			}
+			req.Out.SetBasicAuth(config.Relay.User, config.Relay.Password)
+		},
+		ModifyResponse: func(res *http.Response) error {
+			if res.StatusCode != http.StatusSwitchingProtocols {
+				return errors.New("camera relay declined upgrade")
+			}
+			for name := range res.Header {
+				switch name {
+				case "Connection", "Upgrade", "Sec-Websocket-Accept":
+				default:
+					res.Header.Del(name)
+				}
+			}
+			res.Header.Set("Cache-Control", "no-store")
+			return nil
+		},
+		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
+			http.Error(w, "Camera stream unavailable", http.StatusBadGateway)
+		},
+	}
+	proxy.ServeHTTP(w, r)
+}
+
 func (d *Dashboard) handle(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -2162,6 +2399,10 @@ func (d *Dashboard) handle(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Read-only API", 405)
 		return
 	}
+	if strings.HasPrefix(r.URL.Path, cameraAPI) {
+		d.cameras.handle(w, r)
+		return
+	}
 	if r.URL.RawQuery != "" {
 		http.Error(w, "Query not supported", 400)
 		return
@@ -2170,6 +2411,14 @@ func (d *Dashboard) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.URL.Path {
+	case "/cameras":
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		http.ServeFile(w, r, "/etc/desk-ui/cameras.html")
+		return
+	case "/cameras-view.js", "/cameras/vendor/video-rtc.js", "/cameras/vendor/video-stream.js":
+		w.Header().Set("Content-Type", "application/javascript")
+		http.ServeFile(w, r, filepath.Join("/etc/desk-ui", r.URL.Path))
+		return
 	case "/aquarium-view.js":
 		w.Header().Set("Content-Type", "application/javascript")
 		http.ServeFile(w, r, "/etc/desk-ui/aquarium-view.js")
@@ -2282,10 +2531,24 @@ func main() {
 		}
 	}
 	d.aquariumSocket = "/run/desk-smart-devices/aquarium.sock"
+	d.cameras.configPath = "/etc/desk-camera/config.json"
+	d.cameras.relay = "127.0.0.1:1986"
 	d.local = unknown(d.member)
 	d.snapshot = Snapshot{Protocol: protocol, Nodes: []Node{}, Events: []Event{}}
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer cancel()
+	go func() {
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			d.collectCameras(ctx)
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
 	// One bounded collector per node. Browser polls are cached and cannot multiply probes.
 	go func() {
 		ticker := time.NewTicker(interval)

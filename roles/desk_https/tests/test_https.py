@@ -56,10 +56,10 @@ class HTTPS(unittest.TestCase):
             self.assertEqual([l for l in updated.splitlines() if 'deny unless { src ' in l], old_acls)
             self.assertEqual(updated.count('mode 600 accept-proxy'),3)
             self.assertIn(
-                'use_backend desk_dashboard if { path / /aquarium /aquarium-view.js '
+                'use_backend desk_dashboard if { path / /aquarium /aquarium-view.js /cameras /cameras-view.js '
                 '/api/cluster/aquarium /api/cluster/aquarium/toggle /api/cluster/status /api/cluster/panel /favicon.ico '
                 '/favicon.svg /manifest.webmanifest /apple-touch-icon.png /icon-192.png '
-                '/icon-512.png /icon-square.svg }',
+                '/icon-512.png /icon-square.svg } or { path_beg /cameras/api/ /cameras/vendor/ }',
                 updated,
             )
             self.assertIn('use_backend desk_vpn_ui if { path_beg /vpn/ }',updated)

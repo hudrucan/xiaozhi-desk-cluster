@@ -21,7 +21,8 @@ guard = module('dashboard_guard', ROOT / 'roles/desk_ui/files/ui_guard.py')
 https = module('dashboard_https_fixture', ROOT / 'roles/desk_https/tests/test_https.py')
 
 DASHBOARD_PATHS = [
-    '/', '/aquarium', '/aquarium-view.js', '/api/cluster/aquarium', '/api/cluster/aquarium/toggle',
+    '/', '/aquarium', '/aquarium-view.js', '/cameras', '/cameras-view.js',
+    '/api/cluster/aquarium', '/api/cluster/aquarium/toggle',
     '/api/cluster/status', '/api/cluster/panel', '/favicon.ico', '/favicon.svg',
     '/manifest.webmanifest', '/apple-touch-icon.png', '/icon-192.png',
     '/icon-512.png', '/icon-square.svg',
@@ -29,11 +30,33 @@ DASHBOARD_PATHS = [
 
 
 def dashboard_paths(config):
-    selectors = re.findall(r'^    use_backend desk_dashboard if \{ path ([^}]+) \}$', config, re.M)
+    selectors = re.findall(r'^    use_backend desk_dashboard if \{ path ([^}]+) \}', config, re.M)
     assert len(selectors) == 1, selectors
     return selectors[0].split()
 
 class DashboardTests(unittest.TestCase):
+    def test_camera_routes_guard_assets_and_api_on_both_ingress_paths(self):
+        previous = ('frontend xiaozhi_settings\n'
+                    '    http-request deny deny_status 404 if { path_beg /internal/ }\n'
+                    '    default_backend xiaozhi_control_planes\n')
+        backend = 'backend desk_dashboard\n    server deskb1x 10.10.10.11:8010 check\n'
+        main, fragment, _ = https.render()
+        for config in (main, proxy.https_candidate(main, fragment),
+                       proxy.candidate(previous, 'backend desk_monitoring_hubs\n',
+                                       'backend desk_adguard_ui\n', backend)):
+            frontend = config.split('frontend xiaozhi_settings\n', 1)[1].split('\nbackend ', 1)[0]
+            deny = next(line for line in frontend.splitlines() if 'http-request deny unless' in line)
+            route = next(line for line in frontend.splitlines() if 'use_backend desk_dashboard if' in line)
+            self.assertIn('src 192.168.1.0/24 127.0.0.1', deny)
+            self.assertIn(' /cameras /cameras-view.js ', deny)
+            self.assertIn(' /cameras /cameras-view.js ', route)
+            self.assertTrue(route.endswith('or { path_beg /cameras/api/ /cameras/vendor/ }'))
+            self.assertLess(frontend.index(deny), frontend.index(route))
+        for backend_config in (main.split('\nbackend desk_dashboard\n', 1)[1].split('\nbackend ', 1)[0],
+                               (ROOT / 'roles/desk_dashboard/templates/backend.cfg.j2').read_text()):
+            self.assertIn('timeout tunnel 1h', backend_config)
+            self.assertIn('set-header X-Desk-Camera-Client %[src] if { path /cameras/api/ws }', backend_config)
+
     def test_exact_pwa_routes_share_http_and_https_cluster_frontend(self):
         for node in ('deskb1x', 'deskb2x', 'deskb3x'):
             with self.subTest(node=node):

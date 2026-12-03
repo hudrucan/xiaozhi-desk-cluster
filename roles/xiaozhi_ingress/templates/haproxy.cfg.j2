@@ -22,7 +22,7 @@ frontend xiaozhi_settings
 # BEGIN DESK DNS UI ROUTE
     http-request set-var(txn.desk_poll) bool(true) if { path_beg /api/ } or { path_reg ^/[^/]+/api/ }
     http-response set-log-level silent if { var(txn.desk_poll) -m bool } { status 200:299 }
-    http-request deny unless { src 192.168.1.0/24 127.0.0.1 } or !{ path_beg /dns /monitor{% if desk_vpn_ui_enabled | default(false) %} /vpn{% endif %}{% if desk_network_enabled | default(false) %} /network{% endif %}{% if desk_dashboard_enabled | default(false) %} /aquarium /aquarium-view.js /api/cluster/aquarium /api/cluster/status /api/cluster/panel /api/cluster/operations{% endif %} } !{ path / }
+    http-request deny unless { src 192.168.1.0/24 127.0.0.1 } or !{ path_beg /dns /monitor{% if desk_vpn_ui_enabled | default(false) %} /vpn{% endif %}{% if desk_network_enabled | default(false) %} /network{% endif %}{% if desk_dashboard_enabled | default(false) %} /aquarium /aquarium-view.js /cameras /cameras-view.js /api/cluster/aquarium /api/cluster/status /api/cluster/panel /api/cluster/operations{% endif %} } !{ path / }
 {% if not (desk_dashboard_enabled | default(false)) %}
     http-request return status 200 content-type text/html file /etc/desk-ui/index.html if { path / }
 {% endif %}
@@ -37,7 +37,7 @@ frontend xiaozhi_settings
 {% if desk_node_control_enabled | default(false) %}
     use_backend desk_node_control if { path /api/cluster/operations /api/cluster/operations/prepare /api/cluster/operations/reboot /api/cluster/operations/resume }
 {% endif %}
-    use_backend desk_dashboard if { path / /aquarium /aquarium-view.js /api/cluster/aquarium /api/cluster/aquarium/toggle /api/cluster/status /api/cluster/panel /favicon.ico /favicon.svg /manifest.webmanifest /apple-touch-icon.png /icon-192.png /icon-512.png /icon-square.svg }
+    use_backend desk_dashboard if { path / /aquarium /aquarium-view.js /cameras /cameras-view.js /api/cluster/aquarium /api/cluster/aquarium/toggle /api/cluster/status /api/cluster/panel /favicon.ico /favicon.svg /manifest.webmanifest /apple-touch-icon.png /icon-192.png /icon-512.png /icon-square.svg } or { path_beg /cameras/api/ /cameras/vendor/ }
 {% endif %}
     use_backend desk_adguard_ui if { path_beg /dns/ }
 # END DESK DNS UI ROUTE
@@ -115,6 +115,8 @@ backend desk_dashboard
     balance roundrobin
     http-request disable-l7-retry unless METH_GET
     timeout server 5s
+    timeout tunnel 1h
+    http-request set-header X-Desk-Camera-Client %[src] if { path /cameras/api/ws }
     option httpchk
     http-check send meth GET uri /health ver HTTP/1.1 hdr Host localhost
     http-check expect status 200

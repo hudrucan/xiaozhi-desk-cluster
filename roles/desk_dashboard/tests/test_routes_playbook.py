@@ -14,7 +14,9 @@ ROOT = Path(__file__).resolve().parents[3]
 SHARED = ROOT / 'playbooks/dashboard/tasks/dashboard-routes.yml'
 PLAY = ROOT / 'playbooks/dashboard/dashboard-routes.yml'
 EXPECTED_ROUTES = [
-    '/', '/aquarium', '/aquarium-view.js', '/api/cluster/aquarium', '/api/cluster/aquarium/toggle',
+    '/', '/aquarium', '/aquarium-view.js',
+    '/cameras', '/cameras-view.js', '/cameras/vendor/video-rtc.js', '/cameras/vendor/video-stream.js',
+    '/cameras/api/status', '/api/cluster/aquarium', '/api/cluster/aquarium/toggle',
     '/api/cluster/status', '/api/cluster/panel', '/favicon.ico', '/favicon.svg',
     '/manifest.webmanifest', '/apple-touch-icon.png', '/icon-192.png',
     '/icon-512.png', '/icon-square.svg',
@@ -68,6 +70,22 @@ class RoutesPlaybook(unittest.TestCase):
         for task in tasks:
             self.assertNotIn('ansible.builtin.include_role', task)
             self.assertNotIn('ansible.builtin.systemd_service', task)
+
+    def test_route_transaction_stages_and_restores_the_camera_backend(self):
+        shared = yaml.safe_load(SHARED.read_text())
+        transaction = shared[-1]
+        backend = '/etc/desk-dashboard/backend.cfg'
+        backup = '{{ dashboard_routes_backup.path }}/dashboard-backend.cfg'
+        preserve = next(t['ansible.builtin.copy'] for t in shared[:-1]
+                        if t.get('ansible.builtin.copy', {}).get('src') == backend)
+        self.assertEqual(preserve['dest'], backup)
+        render = next(t['ansible.builtin.template'] for t in transaction['block'][:-2]
+                      if 'ansible.builtin.template' in t)
+        self.assertEqual(render['dest'], backend)
+        self.assertTrue(render['src'].endswith('/roles/desk_dashboard/templates/backend.cfg.j2'))
+        restore = next(t['ansible.builtin.copy'] for t in transaction['rescue'][:-3]
+                       if t.get('ansible.builtin.copy', {}).get('dest') == backend)
+        self.assertEqual(restore['src'], backup)
 
     def test_local_probe_sends_v2_and_stops_on_bad_http_status(self):
         play = yaml.safe_load(PLAY.read_text())[0]

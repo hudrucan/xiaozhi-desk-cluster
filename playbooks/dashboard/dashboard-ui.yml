@@ -50,6 +50,8 @@
           ansible.builtin.file:
             path: /etc/desk-ui/aquarium-card.js
             state: absent
+        - name: Install the Cameras page and browser modules
+          ansible.builtin.import_tasks: ../../roles/desk_ui/tasks/cameras.yml
         - name: Install the public page assets
           ansible.builtin.import_tasks: ../../roles/desk_ui/tasks/assets.yml
         - name: Validate existing HTTP and MQTT routes and gracefully refresh the page
