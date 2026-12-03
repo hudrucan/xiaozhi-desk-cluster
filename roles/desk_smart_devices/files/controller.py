@@ -43,20 +43,24 @@ class Controller:
     def eligible(self):
         return not self.stopping and self.node in self.enabled and not (self.root/'drain').exists()
 
-    def status(self):
+    def status(self, observe=True):
+        drain = (self.root/'drain').exists()  # One stat per status, not two.
         return dict(node=self.node, definition=self.definition, lease=self.lease.status(),
-                    owned=self.owned(), eligible=self.eligible(), score=self.placement.score(),
+                    owned=self.owned(), eligible=not self.stopping and self.node in self.enabled and not drain,
+                    score=self.placement.score(),
                     remaining=max(0., self.until-self.clock()) if self.owned() else 0.,
                     generation=self.generation if self.owned() else None,
-                    observation=self.worker.status() if self.worker else {},
+                    observation=self.worker.status() if self.worker and observe else {},
                     voter_ready=self.clock() >= self.lease.quarantine,
-                    draining=self.stopping or (self.root/'drain').exists(),
+                    draining=self.stopping or drain,
                     claim_blocked=self.clock() < self.claim_until,
                     rebalance=dict(cooling=self.clock() < self.placement.rebalance.cooldown_until))
 
     def rpc(self, action, value, sender):
         if action == 'fleet_status' and value == {}:
-            return dict(devices={d:c.status() for d,c in self.placement.controllers.items()})
+            # Rebalance reads only lease/placement fields; omitting observations keeps
+            # this 2 s, all-device fanout from encoding every device's metadata.
+            return dict(devices={d:c.status(observe=False) for d,c in self.placement.controllers.items()})
         if action in ('status', 'get'):
             return self.status()  # get is cached: never device IO in the NATS callback.
         if action not in ('lease','release') or value.get('definition') != self.definition or sender not in self.enabled:

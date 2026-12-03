@@ -20,6 +20,11 @@ from protocol import NODES
 from transport import SharedRPC
 from worker import Worker
 
+# HA polls every 5 s; rebuilding /status once a second keeps it fresh at a
+# quarter of the former 4 Hz CPU cost. Older than 3 s means the loop stalled.
+METADATA_PERIOD = 1.
+METADATA_STALE = 3.
+
 
 def private_json(path):
     fd = os.open(path,os.O_RDONLY|os.O_NOFOLLOW)
@@ -152,7 +157,7 @@ class Metadata:
                     return
                 with cache.lock:
                     body = cache.payload
-                    if clock()-cache.at > 1:
+                    if clock()-cache.at > METADATA_STALE:
                         value = json.loads(body)
                         for device in value['devices']:
                             device.update(owner=None,generation=None,available=False,state='unknown',observed_at=None,observed={})
@@ -211,7 +216,7 @@ async def serve(c,secrets,root='/var/lib/desk-smart-devices',connect=None,cloud_
         while not stop.is_set():
             metadata.update(controllers,cloud)
             try:
-                await asyncio.wait_for(stop.wait(),.25)
+                await asyncio.wait_for(stop.wait(),METADATA_PERIOD)
             except TimeoutError:
                 pass
     finally:

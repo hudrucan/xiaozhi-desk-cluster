@@ -277,7 +277,7 @@ class Setup(unittest.TestCase):
         class C:
             def public(self):return dict(device='uv',owner='deskb1x',generation='a'*32,
                                         available=True,state='available',observed_at=123.,observed={'power':False})
-        metadata=Metadata();metadata.update({'uv':C()});metadata.at-=2
+        metadata=Metadata();metadata.update({"uv":C()});metadata.at-=4
         server=http.server.HTTPServer(('127.0.0.1',0),metadata.handler())
         thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
         try:
