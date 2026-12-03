@@ -136,6 +136,11 @@ main { grid-column: 2; min-width: 0; }
 }
 .topbar h1 { margin: 1px 0 0; font-family: Georgia, "Times New Roman", serif; font-size: 27px; font-weight: 500; letter-spacing: -0.015em; }
 .topbar-actions { display: flex; align-items: center; gap: 10px; }
+.topbar-title { display: flex; align-items: center; gap: 16px; }
+.sidebar-toggle { padding: 6px 9px; font-size: 15px; line-height: 1; }
+.sidebar-toggle[aria-pressed="true"] { border-color: var(--accent); color: var(--accent-bright); }
+@media (min-width: 781px) { body.sidebar-hidden .app-shell { grid-template-columns: minmax(0, 1fr); } body.sidebar-hidden .sidebar { display: none; } body.sidebar-hidden main { grid-column: 1; } }
+@media (max-width: 780px) { .sidebar-toggle { display: none; } }
 .save-state { margin-right: 5px; color: var(--faint); font-size: 12px; }
 
 .content { width: 100%; padding: 0 clamp(24px, 4vw, 58px) 100px; }
@@ -213,7 +218,9 @@ main .content>#live{padding-top:0}
 .cam-actions{display:flex;gap:8px;align-items:center}
 .wall-head{display:flex;align-items:end;justify-content:space-between;gap:12px;margin-bottom:14px}
 .wall-head h2{margin:0}
-.cam-wall{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;background:transparent}
+.cam-wall{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;background:transparent}
+.cam-wall:not(:fullscreen) .wall-info{display:none}
+.wall-actions{display:flex;align-items:center;gap:8px}
 .wall-cell{position:relative;aspect-ratio:16/9;border:1px solid var(--border);border-radius:14px;overflow:hidden;padding:0;cursor:pointer;background:#000 radial-gradient(ellipse at 40% 45%,#2b2a24 0,#14130f 55%,#050504 100%)}
 .wall-cell:hover{border-color:var(--accent)}
 .wall-cell.offline{background:repeating-linear-gradient(135deg,#0d0c0a 0 10px,#12110e 10px 20px)}
@@ -272,7 +279,7 @@ desk-camera-video { visibility:hidden; }
     <div class="sidebar-status"><div class="status-row"><span class="status-dot warn"></span><span>Camera relay</span><strong id="relay-state" class="warn">Checking</strong></div><p id="relay-summary">3 cameras · WebRTC / MSE</p></div>
   </aside>
   <main>
-    <header class="topbar"><div><p class="eyebrow">Desk cluster · Services</p><h1>Cameras</h1></div><div class="topbar-actions"><span class="save-state">LAN only</span><span class="badge" role="status"><i></i><span id="online-count">— online</span></span></div></header>
+    <header class="topbar"><div class="topbar-title"><button class="icon-btn sidebar-toggle" type="button" id="sidebar-toggle" aria-label="Hide sidebar" aria-pressed="false">◧</button><div><p class="eyebrow">Desk cluster · Services</p><h1>Cameras</h1></div></div><div class="topbar-actions"><span class="save-state">LAN only</span><span class="badge" role="status"><i></i><span id="online-count">— online</span></span></div></header>
     <div class="content">
       <section class="page-section active" id="live" aria-label="Live camera">
         <div class="cam-tabs" role="group" aria-label="Camera">
@@ -298,7 +305,7 @@ desk-camera-video { visibility:hidden; }
         </article>
       </section>
       <section class="page-section" id="all" aria-label="All cameras">
-        <div class="wall-head"><div><p class="eyebrow">Overview</p><h2>All cameras</h2></div><button class="icon-btn" type="button" data-fullscreen="wall">⛶ Full screen</button></div>
+        <div class="wall-head"><div><p class="eyebrow">Overview</p><h2>All cameras</h2></div><div class="wall-actions"><div class="seg" role="group" aria-label="Quality"><button class="on" type="button" data-quality="hd" aria-pressed="true">HD</button><button type="button" data-quality="sd" aria-pressed="false">SD</button></div><button class="icon-btn" type="button" data-fullscreen="wall">⛶ Full screen</button></div></div>
         <div class="cam-wall" id="wall">
           {% for id, name in [('bed', 'Bed'), ('living', 'Living room'), ('guess', 'Guess')] %}
           <div class="wall-cell" data-feed="{{ id }}">
@@ -308,7 +315,7 @@ desk-camera-video { visibility:hidden; }
             <div class="cam-reconnect"><span>Connecting…</span><button type="button" class="icon-btn" aria-label="Retry {{ name }}" hidden>Retry</button></div>
           </div>
           {% endfor %}
-          <div class="wall-info"><strong>3 cameras</strong><span id="wall-quality">SD streams</span><span id="wall-summary">Checking camera relay…</span><span class="faint">Tap a camera to open it in HD</span></div>
+          <div class="wall-info"><strong>3 cameras</strong><span id="wall-quality">HD streams</span><span id="wall-summary">Checking camera relay…</span><span class="faint">Tap a camera to open it alone</span></div>
         </div>
       </section>
     </div>

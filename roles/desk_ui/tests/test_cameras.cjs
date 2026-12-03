@@ -62,6 +62,7 @@ function fixture() {
     const nav = ['#live', '#all'].map(hash => Object.assign(new Element(), {hash}));
     const open = ['bed', 'living', 'guess'].map(id => new Element({open: id}));
     document.querySelector('#wall').querySelectorAll = () => open;
+    document.body = new Element();
     document.querySelectorAll = selector => ({
         '[data-camera]': tabs,
         '[data-quality]': qualities,
@@ -116,15 +117,20 @@ test('Live defaults to muted HD and closes the old stream when selecting a camer
     assert.equal(f.stopped(), 2);
 });
 
-test('All opens only three SD streams and a tile closes them and selects its HD stream', () => {
+test('All opens three streams in the shared quality and a tile opens that camera alone', () => {
     const f = fixture();
     f.location.hash = '#all';
-    assert.deepEqual(f.streams(), ['bed_sd', 'cam161_sd', 'cam163_sd']);
+    assert.deepEqual(f.streams(), ['bed_hd', 'cam161_hd', 'cam163_hd']);
     assert.equal(f.nav[1].attributes.get('aria-current'), 'page');
     assert.equal(f.stopped(), 1);
+    f.qualities[1].click();
+    assert.deepEqual(f.streams(), ['bed_sd', 'cam161_sd', 'cam163_sd']);
+    assert.equal(f.stopped(), 4);
+    f.qualities[0].click();
+    assert.equal(f.stopped(), 7);
     f.open[2].click();
     assert.deepEqual(f.streams(), ['cam163_hd']);
-    assert.equal(f.stopped(), 4);
+    assert.equal(f.stopped(), 10);
     assert.equal(f.elements.get('#live-name').textContent, 'Guess');
 });
 

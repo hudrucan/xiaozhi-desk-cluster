@@ -206,7 +206,7 @@ function startVisible() {
     for (const tile of Object.values(tiles)) tile.stop();
     if (document.hidden) return;
     if (section === 'all') {
-        for (const id of ids) tiles[id].start(id, 'sd');
+        for (const id of ids) tiles[id].start(id, quality);
     } else {
         live.start(selected, quality, muted);
     }
@@ -245,7 +245,7 @@ function update() {
         for (const id of ids) tiles[id].update(now, status[id]);
         const playing = Object.values(tiles).filter(tile => tile.playing);
         const resolutions = [...new Set(playing.map(tile => tile.info()[1]).filter(Boolean))];
-        wallQuality.textContent = ['SD streams', ...resolutions].join(' · ');
+        wallQuality.textContent = [quality.toUpperCase() + ' streams', ...resolutions].join(' · ');
         const relays = [...new Set(ids.map(id => status[id]?.relay).filter(Boolean))];
         wallSummary.textContent = [relays.length && `Relay ${relays.join(', ')}`,
             `${playing.length} live`, `${ids.length - playing.length} reconnecting`].filter(Boolean).join(' · ');
@@ -300,14 +300,27 @@ for (const tab of tabs) tab.addEventListener('click', () => {
 for (const button of qualities) button.addEventListener('click', () => {
     if (quality === button.dataset.quality) return;
     selectQuality(button.dataset.quality);
+    try { localStorage.setItem('cameras.quality', quality); } catch {}
     startVisible();
 });
 for (const button of wall.querySelectorAll('[data-open]')) button.addEventListener('click', () => {
     if (document.fullscreenElement === wall) void document.exitFullscreen().catch(() => {});
     selectCamera(button.dataset.open);
-    selectQuality('hd');
     location.hash = 'live';
 });
+const sidebarToggle = document.querySelector('#sidebar-toggle');
+function showSidebar(hidden) {
+    document.body.classList.toggle('sidebar-hidden', hidden);
+    sidebarToggle.setAttribute('aria-pressed', hidden);
+    sidebarToggle.setAttribute('aria-label', hidden ? 'Show sidebar' : 'Hide sidebar');
+}
+try { showSidebar(localStorage.getItem('cameras.sidebar') === 'hidden'); } catch { showSidebar(false); }
+sidebarToggle.addEventListener('click', () => {
+    const hidden = !document.body.classList.contains('sidebar-hidden');
+    showSidebar(hidden);
+    try { localStorage.setItem('cameras.sidebar', hidden ? 'hidden' : 'shown'); } catch {}
+});
+try { const saved = localStorage.getItem('cameras.quality'); if (saved === 'hd' || saved === 'sd') selectQuality(saved); } catch {}
 for (const button of document.querySelectorAll('[data-fullscreen]')) button.addEventListener('click', async () => {
     const target = document.getElementById(button.dataset.fullscreen);
     try {
