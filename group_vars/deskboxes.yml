@@ -61,8 +61,10 @@ desk_camera_observation_workloads:
   - tapo_c222_161
   - tapo_c222_163
 
-# Guess command canary; owner writes are activated by camera-commands.yml.
+# Owner commands for all cameras; owner writes are activated by camera-commands.yml.
 desk_camera_command_workloads:
+  - tapo_c222_160
+  - tapo_c222_161
   - tapo_c222_163
 
 # Owner selects a lightweight scan worker through node-specific Core NATS subjects.

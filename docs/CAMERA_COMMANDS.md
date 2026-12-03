@@ -1,8 +1,8 @@
 # Owner-side Tapo commands
 
-Shared configuration selects Guess only (`tapo_c222_163`). Activation requires
-compatible workers and the certified early Core guard on every recovery node.
-Bed and Makeup commands retain their native Core path.
+Shared configuration selects all three cameras (`tapo_c222_160`, `tapo_c222_161`,
+`tapo_c222_163`). Activation requires compatible workers and the certified early
+Core guard on every recovery node.
 
 ## Supported boundary
 
@@ -93,7 +93,8 @@ attempts, not camera-enforced exactly-once physical execution or partition fenci
 
 ## Deployment and rollback
 
-`playbooks/camera/camera-commands.yml` defaults to **Guess only** (`tapo_c222_163`). It requires
+`playbooks/camera/camera-commands.yml` defaults to **Guess only** (`tapo_c222_163`) when no selection is given; the
+shared `group_vars` selects all three. It requires
 owner observations and synced three-node recovery, and issues no physical
 camera command itself. With idle media:
 
@@ -109,7 +110,7 @@ Activation checks certified guard readiness before enabling owner writes. A gap
 between guard installation and activation temporarily rejects the selected UI
 commands. Lease/quorum timing, SDK dependencies and resource budgets are unchanged.
 
-The Guess selection is recorded in `group_vars/deskboxes.yml` as
+The selection is recorded in `group_vars/deskboxes.yml` as
 `desk_camera_command_workloads` so provisioning a new recovery node seeds the same
 Core guard. Generic role defaults remain empty. Forward
 rollout rejects authority removal; use the ordered rollback instead:
