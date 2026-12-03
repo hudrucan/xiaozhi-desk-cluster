@@ -6,7 +6,6 @@ const escape = value => String(value ?? '').replace(/[&<>"']/g, c => (
   {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]
 ));
 const style = `
-.aquarium-page{background:var(--dc-bg,light-dark(#f9f6ef,#100d08))}
 .aquarium{
   --aq-surface:var(--dc-surface,light-dark(#fffdf7,#1c170f));
   --aq-fill:var(--dc-hover,light-dark(#f2ebdd,#241e14));
@@ -35,7 +34,7 @@ const style = `
 .aquarium .hero-next{text-align:right}
 .aquarium .swatch{display:inline-block;border:1px solid var(--aq-border);border-radius:5px;vertical-align:middle}
 .aquarium .hero .swatch{width:34px;height:34px;border-radius:8px}
-.aquarium .detail-color{width:14px;height:14px;margin-right:5px}
+.aquarium .detail-color{width:9px;height:9px;border-radius:50%;margin-right:6px}
 .aquarium .timeline-heading{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
 .aquarium .clock,.aquarium .axis,.aquarium .hero{font-variant-numeric:tabular-nums}
 .aquarium .clock{color:var(--aq-now);font-size:12px;font-weight:600;white-space:nowrap}
@@ -45,7 +44,7 @@ const style = `
 .aquarium .lane,.aquarium .axis-row{display:grid;grid-template-columns:var(--label-width) minmax(0,1fr);gap:var(--lane-gap)}
 .aquarium .lane{align-items:center;min-height:26px}
 .aquarium .lane-label{font-size:12px;line-height:1.2;overflow-wrap:anywhere}
-.aquarium .lane-label small{display:block;font-size:11px}
+.aquarium .lane-label small{display:table;margin-top:2px;font-size:11px}
 .aquarium [data-state="On"]{color:var(--aq-green)}
 .aquarium .track{
   --lane-color:var(--dc-gold,light-dark(#896019,#d5a85e));
@@ -85,8 +84,13 @@ const style = `
 .aquarium details{margin-top:8px;border-top:1px solid var(--aq-border)}
 .aquarium summary{min-height:44px;padding:11px 0;cursor:pointer;color:var(--aq-text)}
 .aquarium .schedule-details{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr));gap:12px}
-.aquarium .schedule-details ul{margin:3px 0 0;padding-left:17px}
-.aquarium .schedule-details li{margin:3px 0}
+.aquarium .schedule-details section{padding:12px;border:1px solid var(--aq-border);border-radius:9px;min-width:0}
+.aquarium .schedule-details ul{list-style:none;margin:6px 0 0;padding:0;font-size:12px}
+.aquarium .schedule-details li+li{border-top:1px solid var(--aq-border)}
+.aquarium .schedule-details li{padding:3px 0}
+.aquarium .schedule-details li:first-child{padding-top:0}
+.aquarium .schedule-details li:last-child{padding-bottom:0}
+.aquarium summary:focus-visible{outline:2px solid var(--dc-gold,var(--aq-text));outline-offset:2px}
 @container (max-width:300px){
   .aquarium .hero{grid-template-columns:auto minmax(0,1fr)}
   .aquarium .hero-next{grid-column:2;text-align:left}
@@ -96,6 +100,10 @@ const style = `
 const dayMinutes = 1440;
 const vietnamOffset = 7 * 60;
 const weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const dosingNames = new Map([
+  ['channel_1', 'Macros'], ['channel_2', 'Water change'], ['channel_3', 'Micros'], ['channel_4', 'Fe'],
+]);
+const dosingEntities = ['dosing_macros', 'dosing_water_change', 'dosing_micros', 'dosing_fe'];
 const laneOrder = new Map([
   'bar_light', 'biotope_leds', 'aquarium_uv', 'dosing', 'co2_reactor', 'printer_3d',
 ].map((id, index) => [id, index]));
@@ -119,20 +127,38 @@ function points(timer) {
   return timer.timezone === 'UTC' ? (minute + vietnamOffset) % dayMinutes : minute;
 }
 
-function runsOn(timer, weekday) {
+function scheduledDays(timer, at) {
+  const shift = timer.timezone === 'UTC' && at < vietnamOffset ? 1 : 0;
+  let selected = weekdays;
   switch (timer.repeat) {
     case undefined:
-    case 'daily': return true;
-    case 'weekdays': return weekday >= 1 && weekday <= 5;
-    case 'weekend': return weekday === 0 || weekday === 6;
+    case 'daily': break;
+    case 'weekdays': selected = weekdays.slice(1, 6); break;
+    case 'weekend': selected = ['Sun', 'Sat']; break;
     case 'cron': {
-      // A 24-hour view can show fixed times, optionally restricted to weekdays.
-      const [, , day, month, days] = timer.at.trim().split(/\s+/);
-      return day === '*' && month === '*' &&
-        (days === '*' || /^[0-6](,[0-6])*$/.test(days) && days.split(',').includes(String(weekday)));
+      const [, , day, month, expression] = timer.at.trim().split(/\s+/);
+      if (day !== '*' || month !== '*') return [];
+      if (expression === '*') break;
+      if (!/^[0-7](?:-[0-7])?(?:,[0-7](?:-[0-7])?)*$/.test(expression)) return [];
+      selected = [];
+      for (const part of expression.split(',')) {
+        const [first, last = first] = part.split('-').map(Number);
+        if (last < first) return [];
+        for (let index = first; index <= last; index++) selected.push(weekdays[index % 7]);
+      }
+      break;
     }
-    default: return typeof timer.repeat === 'string' && timer.repeat.split(',').includes(weekdays[weekday]);
+    default: selected = typeof timer.repeat === 'string' ? timer.repeat.split(',').map(day => day.trim()) : [];
   }
+  return weekdays.map((_, index) => index).filter(index => selected.includes(weekdays[(index - shift + 7) % 7]));
+}
+
+function actionFor(timer) {
+  return timer.action || ({on_default: 'on', on: 'on', off: 'off'})[timer.type];
+}
+
+function dosingLabel(timer) {
+  return dosingNames.get(timer.channel) || 'Dosing';
 }
 
 function timerList(device) {
@@ -143,12 +169,11 @@ function schedule(device, weekday) {
   const events = [];
   for (const timer of timerList(device)) {
     const at = points(timer);
-    const action = timer.action || ({on_default: 'on', on: 'on', off: 'off'})[timer.type];
+    const action = actionFor(timer);
     if (at === null || !['on', 'off'].includes(action)) continue;
-    // A UTC timer before 07:00 in Vietnam came from the previous UTC date.
-    const utcDayShift = timer.timezone === 'UTC' && at < vietnamOffset ? 1 : 0;
+    const days = scheduledDays(timer, at);
     for (let offset = -7; offset <= 7; offset++) {
-      if (runsOn(timer, (weekday + offset - utcDayShift + 14) % 7)) {
+      if (days.includes((weekday + offset + 7) % 7)) {
         events.push({at: at + offset * dayMinutes, action, timer, device});
       }
     }
@@ -187,7 +212,7 @@ function percent(minute) {
 function band(start, end, event, preset = false) {
   const position = end === null ? '' : 'width:' + percent(end - start) + ';';
   const fill = preset ? `background:${event.timer.color};height:${Math.max(22, event.timer.brightness)}%;` : '';
-  const name = event.timer.channel ? event.device.name + ' · ' + event.timer.channel : event.device.name;
+  const name = event.device.id === 'dosing' && event.timer.channel ? 'Dosing · ' + dosingLabel(event.timer) : event.device.name;
   const title = `${name} · ${timeLabel(event.at)} · ${changeLabel(event)}`;
   return `<span class="band${end === null ? ' marker' : ''}" title="${escape(title)}" style="left:${percent(start)};${position}${fill}"></span>`;
 }
@@ -228,22 +253,74 @@ function hero(events, now, weekday) {
   </div>`;
 }
 
-function details(device) {
-  const timers = timerList(device).map(timer => {
-    const preset = device.id === 'bar_light' && lightPreset(timer);
-    const fields = [timer.at, timer.action || 'Unknown action', preset ? timer.brightness + '%' : '',
-      timer.repeat, timer.channel, timer.enabled ? 'Enabled' : 'Disabled'];
-    return `<li>${preset ? `<span class="swatch detail-color" style="background:${timer.color}"></span>` : ''}${fields.filter(Boolean).map(escape).join(' · ')}</li>`;
-  });
-  return `<section><h3>${escape(device.name)}</h3>
+function dayLabel(days) {
+  if (days.length === 7) return 'Daily';
+  if (days.join() === '1,2,3,4,5') return 'Weekdays';
+  if (days.join() === '0,6') return 'Weekends';
+  return [1, 2, 3, 4, 5, 6, 0].filter(day => days.includes(day)).map(day => weekdays[day]).join(', ');
+}
+
+function switchDetails(device) {
+  const week = dayMinutes * 7;
+  const events = schedule(device, 0);
+  const times = new Map();
+  const formsInterval = (on, off) => on?.action === 'on' && off?.action === 'off' &&
+    off.at > on.at && off.at - on.at < dayMinutes;
+  for (const [index, event] of events.entries()) {
+    if (event.at < 0 || event.at >= week || formsInterval(events[index - 1], event)) continue;
+    const end = events[index + 1];
+    const at = event.at % dayMinutes;
+    const time = timeLabel(at);
+    const label = formsInterval(event, end) ? time + '–' + timeLabel(end.at % dayMinutes)
+      : time + ' · ' + changeLabel(event);
+    if (!times.has(label)) times.set(label, {at, days: []});
+    times.get(label).days.push(Math.floor(event.at / dayMinutes));
+  }
+  return [...times.entries()].sort((a, b) => a[1].at - b[1].at)
+    .map(([label, {days}]) => dayLabel([...new Set(days)]) + ' · ' + label);
+}
+
+function timerDetails(device, timer) {
+  const at = points(timer);
+  const days = at === null ? [] : scheduledDays(timer, at);
+  const action = actionFor(timer);
+  const channel = device.id === 'dosing' ? dosingLabel(timer) + ' · ' : '';
+  if (!days.length || !['on', 'off'].includes(action)) {
+    const label = {once: 'One-time timer', duration: 'Duration timer', countdown: 'Countdown timer'}[timer.type]
+      || (timer.repeat === 'unsupported_calendar' ? 'Calendar-based timer' : 'Timer time unavailable');
+    return channel + label;
+  }
+  if (device.id === 'dosing') {
+    return channel + dayLabel(days) + ' ' + timeLabel(at) + (action === 'off' ? ' · Off' : '');
+  }
+  const event = {device, timer, action};
+  const preset = device.id === 'bar_light' && action === 'on' && lightPreset(timer);
+  const color = preset ? `<span class="swatch detail-color" style="background:${timer.color}" aria-hidden="true"></span>` : '';
+  // Colour-mode timers (HSV) drive RGB only, so white is 0, matching the HA table.
+  const [r, g, b] = preset ? [1, 3, 5].map(i => parseInt(timer.color.slice(i, i + 2), 16)) : [];
+  const code = preset ? ` <small class="muted">W 0 · R ${r} · G ${g} · B ${b}</small>` : '';
+  return color + (days.length === 7 ? '' : dayLabel(days) + ' · ') + timeLabel(at) + ' · ' + changeLabel(event) + code;
+}
+
+function details(devices) {
+  const device = devices[0];
+  const individual = ['dosing', 'bar_light'].includes(device.id);
+  const timers = devices.flatMap(timerList).filter(timer => timer.enabled === true);
+  const listed = timers.filter(timer => {
+    const at = points(timer);
+    return individual || at === null || !scheduledDays(timer, at).length || !['on', 'off'].includes(actionFor(timer));
+  }).sort((a, b) => (points(a) ?? dayMinutes) - (points(b) ?? dayMinutes));
+  const lines = [...(individual ? [] : switchDetails(device)), ...listed.map(timer => timerDetails(device, timer))];
+  return `<section><h3>${escape(device.id === 'dosing' ? 'Dosing' : device.name)}</h3>
     ${validColor(device.color) ? `<span class="swatch detail-color" style="background:${device.color}"></span><small>Observed color</small>` : ''}
     ${device.schedule_state ? `<div class="muted">${escape(device.schedule_state)}</div>` : ''}
-    ${device.next ? `<div class="muted">Reported next · ${escape(device.next)}</div>` : ''}
-    ${timers.length ? '<ul>' + timers.join('') + '</ul>' : '<small>No schedule reported</small>'}
+    ${device.next && device.id !== 'dosing' ? `<div class="muted">Reported next · ${escape(device.next)}</div>` : ''}
+    ${lines.length ? '<ul>' + [...new Set(lines)].map(line => `<li>${line}</li>`).join('') + '</ul>'
+      : '<small>No enabled schedule reported</small>'}
   </section>`;
 }
 
-function render(devices, owner, controls = false, now = new Date(), darkMode) {
+function render(devices, controls = false, now = new Date(), darkMode) {
   const local = new Date(now.getTime() + vietnamOffset * 60000);
   const minute = local.getUTCHours() * 60 + local.getUTCMinutes();
   const weekday = local.getUTCDay();
@@ -258,19 +335,18 @@ function render(devices, owner, controls = false, now = new Date(), darkMode) {
     if (device.id === 'dosing' && lane) {
       lane.device = {id: 'dosing', name: 'Dosing'};
       lane.events.push(...events);
+      lane.devices.push(device);
     } else {
-      lanes.set(device.id, {device, events: events.slice()});
+      lanes.set(device.id, {device, devices: [device], events: events.slice()});
     }
   }
   const theme = typeof darkMode === 'boolean' ? ` data-theme="${darkMode ? 'dark' : 'light'}"` : '';
-  const ownerLine = owner === 'Loading' || owner === 'Unavailable'
-    ? owner : 'Owner ' + escape(owner || 'Unconfirmed');
-  return `<style>${style}</style><section class="aquarium"${theme}>
-    <h1>Aquarium</h1>
-    ${controls ? '' : `<p class="muted">${ownerLine} · Read only</p>`}
+  if (!controls && !rows.length) return '';
+  return `<style>${style}</style><section class="aquarium${controls ? '' : ' dc-surface'}"${theme}>
+    ${controls ? '<h1>Aquarium</h1>' : ''}
     ${hero(light?.events ?? [], minute, weekday)}
     <div class="timeline-heading">
-      <h2>Today <small>· Vietnam time</small></h2>
+      <h2 class="dc-label">Today <small>· Vietnam time</small></h2>
       <span class="clock">Now ${timeLabel(minute)}</span>
     </div>
     <p class="muted next-change">Next change · ${next
@@ -278,9 +354,9 @@ function render(devices, owner, controls = false, now = new Date(), darkMode) {
       : 'Unavailable'}</p>
     ${lanes.size ? `<div class="timeline">
       <div class="lanes">${[...lanes.values()].map(({device, events}) => `<div class="lane">
-        <div class="lane-label">${escape(device.name)}${device.state ? `<small data-state="${escape(device.state)}">${escape(device.state)}</small>` : ''}</div>
+        <div class="lane-label">${escape(device.name)}${device.state ? `<small class="dc-role" data-state="${escape(device.state)}">${escape(device.state)}</small>` : ''}</div>
         <div class="track" data-kind="${escape(device.id)}">${events.length ? timeline(device, events) :
-          `<span class="empty">${timerList(device).length ? 'No recurring schedule' : 'No schedule reported'}</span>`}</div>
+          `<span class="empty">${timerList(device).some(timer => timer.enabled === true) ? 'No recurring schedule' : 'No schedule reported'}</span>`}</div>
       </div>`).join('')}
         <div class="now-overlay" aria-hidden="true"><span class="now-line" style="left:${percent(minute)}"></span></div>
       </div>
@@ -290,7 +366,7 @@ function render(devices, owner, controls = false, now = new Date(), darkMode) {
       <div><strong>${escape(device.name)}</strong><small data-state="${escape(device.state)}">${escape(device.state)}</small></div>
       <button data-id="${escape(device.entity)}" ${!['On', 'Off'].includes(device.state) ? 'disabled' : ''} aria-label="Toggle ${escape(device.name)}">${device.state === 'On' ? 'Turn off' : 'Turn on'}</button>
     </div>`).join('')}</div>` : ''}
-    ${rows.length ? `<details><summary>Schedule details</summary><div class="schedule-details">${rows.map(({device}) => details(device)).join('')}</div></details>` : ''}
+    ${rows.length ? `<details><summary>Schedule details</summary><div class="schedule-details">${[...lanes.values()].map(lane => details(lane.devices)).join('')}</div></details>` : ''}
   </section>`;
 }
 
@@ -322,7 +398,7 @@ class AquariumCard extends HTMLElement{
  getCardSize(){return 12;}
  connectedCallback(){this.clock=setInterval(()=>this.paint(),15000);}
  disconnectedCallback(){clearInterval(this.clock);for(const p of this.pending.values())clearTimeout(p.timer);this.pending.clear();}
- paint(){if(!this._hass)return;const states=this._hass.states;const devices=ids.map(id=>{const e=states[id];const device=id.split('.')[1];const schedule=states['sensor.'+(device.startsWith('dosing_')?'dosing':device)+'_next_schedule'];let state=!e||e.state==='unavailable'?'Unavailable':e.state==='unknown'?'Unknown':['on','off'].includes(e.state)?(e.state==='on'?'On':'Off'):'Unknown';const metadata=schedule?.attributes||{};const status=metadata.schedule_status;if(status==='cloud_auth_expired')state='Cloud auth expired';if(status==='cloud_stale')state='Stale';if(this._hass.connection?.connected===false)state='Stale';if(this.uncertain.has(id)){if(e?.last_updated!==this.uncertain.get(id))this.uncertain.delete(id);else state='Unknown';}if(e?.attributes?.owner_conflict===true)state='Owner conflict';const pending=this.pending.get(id);if(pending){if(e?.state!==pending.before&&['on','off'].includes(e?.state)){clearTimeout(pending.timer);this.pending.delete(id);}else state='Sending';}const color=states['sensor.bar_light_color']?.state;return {color:device==='bar_light'&&/^#[0-9a-f]{6}$/i.test(color)?color:null,id:device.startsWith('dosing_')?'dosing':device,entity:id,name:e?.attributes?.friendly_name||device.replaceAll('_',' '),state,timers:(Array.isArray(e?.attributes?.timers)?e.attributes.timers:Array.isArray(metadata.timers)?metadata.timers:[]).filter(t=>!device.startsWith('dosing_')||!t.channel||t.channel==='channel_'+(['dosing_macros','dosing_water_change','dosing_micros','dosing_fe'].indexOf(device)+1)),next:schedule?.state==='unknown'?null:schedule?.state,schedule_state:status==='cloud_auth_expired'?'Cloud auth expired':device.startsWith('dosing_')&&Number.isFinite(Number(states['sensor.dosing_pulse']?.state))?'Pulse · '+states['sensor.dosing_pulse'].state+' s':''};});this.devices=devices;mount(this.shadowRoot,devices,null,true,new Date(),this._hass.themes?.darkMode);}
+ paint(){if(!this._hass)return;const states=this._hass.states;const devices=ids.map(id=>{const e=states[id];const device=id.split('.')[1];const schedule=states['sensor.'+(device.startsWith('dosing_')?'dosing':device)+'_next_schedule'];let state=!e||e.state==='unavailable'?'Unavailable':e.state==='unknown'?'Unknown':['on','off'].includes(e.state)?(e.state==='on'?'On':'Off'):'Unknown';const metadata=schedule?.attributes||{};const status=metadata.schedule_status;if(status==='cloud_auth_expired')state='Cloud auth expired';if(status==='cloud_stale')state='Stale';if(this._hass.connection?.connected===false)state='Stale';if(this.uncertain.has(id)){if(e?.last_updated!==this.uncertain.get(id))this.uncertain.delete(id);else state='Unknown';}if(e?.attributes?.owner_conflict===true)state='Owner conflict';const pending=this.pending.get(id);if(pending){if(e?.state!==pending.before&&['on','off'].includes(e?.state)){clearTimeout(pending.timer);this.pending.delete(id);}else state='Sending';}const color=states['sensor.bar_light_color']?.state;return {color:device==='bar_light'&&/^#[0-9a-f]{6}$/i.test(color)?color:null,id:device.startsWith('dosing_')?'dosing':device,entity:id,name:e?.attributes?.friendly_name||device.replaceAll('_',' '),state,timers:(Array.isArray(e?.attributes?.timers)?e.attributes.timers:Array.isArray(metadata.timers)?metadata.timers:[]).filter(t=>!device.startsWith('dosing_')||!t.channel||t.channel==='channel_'+(dosingEntities.indexOf(device)+1)).map(t=>device.startsWith('dosing_')&&!t.channel?{...t,channel:'channel_'+(dosingEntities.indexOf(device)+1)}:t),next:schedule?.state==='unknown'?null:schedule?.state,schedule_state:status==='cloud_auth_expired'?'Cloud auth expired':device.startsWith('dosing_')&&Number.isFinite(Number(states['sensor.dosing_pulse']?.state))?'Pulse · '+states['sensor.dosing_pulse'].state+' s':''};});this.devices=devices;mount(this.shadowRoot,devices,true,new Date(),this._hass.themes?.darkMode);}
  async toggle(id){const d=this.devices?.find(d=>d.entity===id);if(!d||!['On','Off'].includes(d.state)||this.pending.has(id))return;const before=this._hass.states[id].state;const timer=setTimeout(()=>{this.pending.delete(id);this.uncertain.set(id,this._hass.states[id]?.last_updated);this.paint();},3000);this.pending.set(id,{before,timer});this.paint();try{await this._hass.callService(id.split('.')[0],before==='on'?'turn_off':'turn_on',{entity_id:id});}catch{clearTimeout(timer);this.pending.delete(id);this.uncertain.set(id,this._hass.states[id]?.last_updated);this.paint();}}
 }
 function register(){if(!customElements.get('desk-aquarium-card'))customElements.define('desk-aquarium-card',AquariumCard);}

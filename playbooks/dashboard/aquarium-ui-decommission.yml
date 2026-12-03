@@ -1,0 +1,33 @@
+---
+- name: Remove the retired Aquarium collector from deskboxes
+  hosts: deskboxes
+  become: true
+  gather_facts: false
+  serial: 1
+  any_errors_fatal: true
+  tasks:
+    - name: Check for the installed Aquarium unit
+      ansible.builtin.stat:
+        path: /etc/systemd/system/desk-aquarium-ui.service
+        follow: false
+      register: aquarium_unit
+
+    - name: Stop and disable the retired collector
+      ansible.builtin.systemd_service:
+        name: desk-aquarium-ui.service
+        state: stopped
+        enabled: false
+      when: aquarium_unit.stat.exists
+
+    - name: Remove the retired collector files
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /usr/local/libexec/desk-aquarium-ui
+        - /etc/desk-aquarium-ui
+        - /etc/systemd/system/desk-aquarium-ui.service
+
+    - name: Reload systemd unit files
+      ansible.builtin.systemd_service:
+        daemon_reload: true

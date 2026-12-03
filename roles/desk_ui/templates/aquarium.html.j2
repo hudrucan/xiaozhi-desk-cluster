@@ -3,37 +3,52 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Aquarium</title>
+  <meta name="color-scheme" content="dark">
+  <title>Aquarium · Desk Cluster</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <style>
-    html{color-scheme:light dark}
-    body{margin:0;padding:0 12px 16px;color:var(--dc-text,light-dark(#352a1b,#f3ead8))}
-    nav{max-width:960px;margin:auto;padding:12px 2px;font:14px Inter,system-ui,sans-serif}
-    nav a{color:inherit}
+    {% include 'cluster-shell.css.j2' %}
+    #desk-cluster .dc-surface.aquarium{max-width:none;font:inherit}
+    #desk-cluster .dc-aquarium-path{text-decoration:none}
+    #desk-cluster .dc-aquarium-path:hover{color:var(--dc-gold)}
+    #desk-cluster .dc-aquarium-status:not(:empty){margin:0 0 10px;color:var(--dc-muted)}
   </style>
 </head>
-<body class="aquarium-page">
-  <nav><a href="/">← Cluster</a></nav>
-  <main id="view"></main>
+<body>
+  <main id="desk-cluster" class="dc-app">
+    <header class="dc-top">
+      <a class="dc-brand" href="/" aria-label="Desk Cluster home"><span class="dc-mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 3 8l9 5 9-5-9-5ZM3 12l9 5 9-5M3 16l9 5 9-5"/></svg></span>Desk Cluster</a>
+      <a class="dc-address dc-aquarium-path" href="/">← Back to dashboard</a>
+    </header>
+    <div class="dc-intro">
+      <div><div class="dc-eyebrow">Services</div><h1>Aquarium</h1><p>Lights, UV, dosing and CO2 schedules.</p></div>
+      <span class="dc-role">Read only</span>
+    </div>
+    <p id="view-status" class="dc-aquarium-status" role="status">Loading aquarium status…</p>
+    <div id="view"></div>
+  </main>
   <script src="/aquarium-view.js"></script>
   <script>
     const view = document.getElementById('view');
-    let last = null;
+    const status = document.getElementById('view-status');
+    let last = [];
     async function update() {
       try {
         const response = await fetch('/api/cluster/aquarium', {cache: 'no-store'});
         if (!response.ok) throw Error();
         const snapshot = await response.json();
         if (!Array.isArray(snapshot.devices)) throw Error();
-        last = snapshot;
-        DeskAquarium.mount(view, snapshot.devices, snapshot.owner);
+        last = snapshot.devices;
+        status.textContent = '';
+        DeskAquarium.mount(view, last);
       } catch {
-        const devices = last?.devices ?? [];
-        DeskAquarium.mount(view, devices.map(device => ({...device, state: 'Stale'})), 'Unavailable');
+        status.textContent = last.length ? 'Aquarium status unavailable. Showing the last reported schedules.' : 'Aquarium status unavailable.';
+        DeskAquarium.mount(view, last.map(device => ({...device, state: 'Stale'})));
+      } finally {
+        setTimeout(update, 5000);
       }
     }
-    DeskAquarium.mount(view, [], 'Loading');
     update();
-    setInterval(update, 5000);
   </script>
 </body>
 </html>

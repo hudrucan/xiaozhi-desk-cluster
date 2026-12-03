@@ -28,9 +28,10 @@ class Head(HTMLParser):
 
 class PWATests(unittest.TestCase):
     def test_head_metadata_in_dashboard_and_landing_page(self):
-        env = jinja2.Environment(undefined=jinja2.StrictUndefined)
+        env = jinja2.Environment(loader=jinja2.FileSystemLoader(ROOT / 'templates'),
+                                 undefined=jinja2.StrictUndefined)
         env.filters.update(to_json=json.dumps, bool=boolean)
-        template = env.from_string((ROOT / 'templates/index.html.j2').read_text())
+        template = env.get_template('index.html.j2')
         for enabled in (True, False):
             with self.subTest(dashboard=enabled):
                 page = template.render(desk_dashboard_enabled=enabled, dashboard_members=[])

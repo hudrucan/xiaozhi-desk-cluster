@@ -975,27 +975,137 @@ func TestCollectorWiresFirmwareWakeFromLocalAndPeerMQTT(t *testing.T) {
 	}
 }
 
-func TestAquariumOptionalOwnerConflictAndPanelBudget(t *testing.T) {
+func TestPanelOmitsLegacyAquariumOwnership(t *testing.T) {
 	now := time.Now()
 	snapshot, members := panelFixture(now)
-	if _, exists := panelSnapshot(snapshot, members, now).Owners["aquarium"]; exists {
-		t.Fatal("legacy panel gained an unobserved owner")
-	}
-	yes, no := true, false
-	for i := range snapshot.Nodes {
-		snapshot.Nodes[i].VIP["aquarium"] = &no
-	}
+	yes := true
 	snapshot.Nodes[0].VIP["aquarium"] = &yes
-	p := panelSnapshot(snapshot, members, now)
-	if p.Owners["aquarium"].State != "known" || *p.Owners["aquarium"].Node != snapshot.Nodes[0].ID {
-		t.Fatal(p.Owners)
+	snapshot.Events = mergeEvents([]Event{{ID: "legacy", Kind: "ownership", Subject: "aquarium", At: now}}, now)
+	raw, err := json.Marshal(panelSnapshot(snapshot, members, now))
+	if err != nil || len(raw) > panelMaxBytes || bytes.Contains(raw, []byte("aquarium")) || len(snapshot.Events) != 0 {
+		t.Fatalf("invalid panel projection: %v %s", err, raw)
 	}
-	raw, _ := json.Marshal(p)
-	if len(raw) > panelMaxBytes {
-		t.Fatal(len(raw))
+}
+
+type aquariumTransport func(*http.Request) (*http.Response, error)
+
+func (transport aquariumTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return transport(req)
+}
+
+func TestAquariumEndpointReadsLocalThenFallsBack(t *testing.T) {
+	_, members := panelFixture(time.Now())
+	for i := range members {
+		members[i].Private = fmt.Sprintf("10.1.0.%d", i+1)
 	}
-	snapshot.Nodes[1].VIP["aquarium"] = &yes
-	if panelSnapshot(snapshot, members, now).Owners["aquarium"].State != "conflict" {
-		t.Fatal("split VIP accepted")
+	for _, tc := range []struct {
+		name   string
+		status int
+		calls  []string
+	}{
+		{"local", http.StatusOK, []string{"10.1.0.2"}},
+		{"fallback", http.StatusOK, []string{"10.1.0.2", "10.1.0.1", "10.1.0.3"}},
+		{"unavailable", http.StatusServiceUnavailable, []string{"10.1.0.2", "10.1.0.1", "10.1.0.3"}},
+		{"peer schedules", http.StatusOK, []string{"10.1.0.2", "10.1.0.3"}},
+		{"changed lease", http.StatusOK, []string{"10.1.0.2", "10.1.0.3"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls []string
+			d := Dashboard{config: Config{Members: members}, member: members[1]}
+			d.client = &http.Client{Transport: aquariumTransport(func(req *http.Request) (*http.Response, error) {
+				deadline, ok := req.Context().Deadline()
+				if !ok || time.Until(deadline) > aquariumProbeTimeout || req.URL.Port() != "20227" ||
+					req.URL.Path != "/status" || req.Method != http.MethodGet {
+					t.Fatalf("unexpected probe: %s %s with deadline %v", req.Method, req.URL, deadline)
+				}
+				host := req.URL.Hostname()
+				calls = append(calls, host)
+				if len(calls) > len(tc.calls) {
+					t.Fatalf("unexpected probe %s after %v", host, tc.calls)
+				}
+				if tc.name == "unavailable" || tc.name == "fallback" && host == members[1].Private {
+					return nil, context.DeadlineExceeded
+				}
+				payload := `{"devices":[]}`
+				if tc.name != "fallback" || host == members[2].Private {
+					owner := members[1].ID
+					if tc.name != "local" {
+						owner = members[2].ID
+					}
+					generation := "private-lease"
+					metadata := `,"metadata":{"power":{"schedule_status":"local_fields","timers":[{"enabled":true,"at":"21:00","action":"off"}]}}`
+					if host == members[1].Private && owner != members[1].ID {
+						metadata = ""
+					} else if tc.name == "changed lease" {
+						generation = "replacement-lease"
+					}
+					payload = fmt.Sprintf(`{"devices":[{"device":"bar_light","area":"aquarium","owner":%q,"generation":%q,"state":"available","available":true,"observed_at":%d,"observed":{"light":{"on":true}}%s}]}`,
+						owner, generation, time.Now().Unix(), metadata)
+				}
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(payload))}, nil
+			})}
+			req := httptest.NewRequest("GET", "/api/cluster/aquarium", nil)
+			req.RemoteAddr = "127.0.0.1:1234"
+			response := httptest.NewRecorder()
+			d.handle(response, req)
+			if response.Code != tc.status || strings.Join(calls, ",") != strings.Join(tc.calls, ",") ||
+				response.Header().Get("Cache-Control") != "no-store" {
+				t.Fatalf("status=%d calls=%v headers=%v", response.Code, calls, response.Header())
+			}
+			var snapshot AquariumSnapshot
+			raw := response.Body.Bytes()
+			if err := json.Unmarshal(raw, &snapshot); err != nil || len(snapshot.Devices) != 5 ||
+				bytes.Contains(raw, []byte("private-lease")) || bytes.Contains(raw, []byte("owner")) {
+				t.Fatalf("invalid public snapshot %v: %s", err, raw)
+			}
+			device := snapshot.Devices[0]
+			if tc.status == http.StatusOK && device.State != "On" ||
+				tc.status == http.StatusServiceUnavailable && device.State != "Unavailable" {
+				t.Fatalf("unexpected observation %+v", device)
+			}
+			wantTimers := 1
+			if tc.status == http.StatusServiceUnavailable || tc.name == "changed lease" {
+				wantTimers = 0
+			}
+			if len(device.Timers) != wantTimers {
+				t.Fatalf("unexpected schedule %+v", device)
+			}
+		})
+	}
+}
+
+func TestAquariumProjectionFreshnessAndScheduleAllowlist(t *testing.T) {
+	const now = 1800.0
+	var payload map[string]any
+	err := json.Unmarshal([]byte(`{"devices":[
+		{"device":"bar_light","area":"aquarium","owner":"private","observed_at":1785.01,"available":true,"state":"available","observed":{"light":{"on":false,"color":"#112233"}},"metadata":{"light":{"schedule_status":"local_fields","timers":[{"enabled":false,"at":"08:00","color":"#112233","brightness":0,"deviceid":"secret"},{"enabled":true,"color":"red","brightness":101},{"enabled":1}]}}},
+		{"device":"biotope_leds","area":"aquarium","observed_at":1785,"available":true,"state":"available","observed":{"power":true}},
+		{"device":"aquarium_uv","area":"aquarium","observed_at":1799,"available":true,"state":"available","observed":{"power":true},"metadata":{"power":{"schedule_status":"cloud","schedule_updated_at":1169,"timers":[{"enabled":true}]}}},
+		{"device":"dosing","area":"aquarium","observed_at":1799,"available":true,"state":"available","observed":{"channel_1":false,"channel_2":true},"metadata":{"channel_1":{"schedule_status":"local_fields","timers":[{"enabled":true}]},"channel_2":{"schedule_status":"cloud","schedule_updated_at":1170,"timers":[{"enabled":true,"channel":"channel_2","at":"30 20 * * *","repeat":"cron","timezone":"UTC","action":"on"}]}}},
+		{"device":"co2_reactor","area":"workshop","observed_at":1799,"available":true,"state":"available","observed":{"power":true}},
+		{"device":"printer_3d","area":"aquarium","observed_at":1799,"available":true,"state":"available","observed":{"power":true}}
+	]}`), &payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	devices := projectAquarium(aquariumRows(payload), now).Devices
+	for i, want := range []string{"Off", "Stale", "On", "On", "Unavailable"} {
+		if devices[i].State != want {
+			t.Errorf("%s state = %s, want %s", devices[i].ID, devices[i].State, want)
+		}
+	}
+	light := devices[0].Timers
+	if len(light) != 2 || light[0].Enabled || light[0].Brightness == nil || *light[0].Brightness != 0 ||
+		light[0].Color != "#112233" || light[1].Color != "" || light[1].Brightness != nil {
+		t.Fatalf("invalid light schedule: %+v", light)
+	}
+	if len(devices[2].Timers) != 0 || len(devices[3].Timers) != 1 || devices[3].Timers[0].Channel != "channel_2" {
+		t.Fatal("wrong cloud schedule freshness or selection", devices)
+	}
+	raw, _ := json.Marshal(devices)
+	for _, key := range []string{"owner", "deviceid", "secret", "private", "printer_3d"} {
+		if bytes.Contains(raw, []byte(key)) {
+			t.Errorf("%q escaped the allowlist: %s", key, raw)
+		}
 	}
 }

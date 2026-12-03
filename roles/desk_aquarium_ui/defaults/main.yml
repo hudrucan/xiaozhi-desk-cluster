@@ -1,2 +1,0 @@
----
-desk_aquarium_ui_devices: "{{ desk_smart_devices_devices | default((lookup('file', role_path + '/../desk_smart_devices/config.example.json') | from_json).devices) }}"

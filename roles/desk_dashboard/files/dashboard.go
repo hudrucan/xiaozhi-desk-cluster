@@ -772,7 +772,6 @@ func (d *Dashboard) collect(ctx context.Context) {
 	}
 	addresses := localAddresses()
 	n.VIP["xiaozhi"] = vipOwner("/etc/xiaozhi-ingress.json", addresses)
-	n.VIP["aquarium"] = vipOwner("/etc/xiaozhi-ingress.json", addresses)
 	n.VIP["dns"] = vipOwner("/etc/desk-dns/vip.json", addresses)
 	n.VIP["vpn"] = vipOwner("/etc/desk-vpn/public.json", addresses)
 	n.VPNReady = vpnReadiness(readJSON("/run/desk-vpn-vip/status.json", 4096), n.Boot, n.ID, time.Now())
@@ -1079,7 +1078,7 @@ func (d *Dashboard) observeAt(previous, current Node, now time.Time) {
 	} else {
 		d.resetCandidate("dns_routing")
 	}
-	for _, key := range []string{"xiaozhi", "dns", "vpn", "aquarium"} {
+	for _, key := range []string{"xiaozhi", "dns", "vpn"} {
 		a, b := previous.VIP[key], current.VIP[key]
 		if a != nil && b != nil && *a != *b {
 			label := "Xiaozhi VIP"
@@ -1087,8 +1086,6 @@ func (d *Dashboard) observeAt(previous, current Node, now time.Time) {
 				label = "DNS VIP"
 			} else if key == "vpn" {
 				label = "VPN VIP"
-			} else if key == "aquarium" {
-				label = "Aquarium VIP"
 			}
 			verb, from, to := "released", "Owner", "Standby"
 			if *b {
@@ -1253,6 +1250,7 @@ func (d *Dashboard) aggregate(ctx context.Context) {
 					_ = json.Unmarshal(encoded, &n)
 				}
 			}
+			delete(n.VIP, "aquarium") // Discard legacy telemetry during a rolling upgrade.
 			if !validateNode(n, m, time.Now()) {
 				n = unknown(m)
 				for _, old := range previous.Nodes {
@@ -1309,7 +1307,7 @@ func mergeEvents(events []Event, now time.Time) []Event {
 	seen := map[string]bool{}
 	result := []Event{}
 	for _, event := range events {
-		if seen[event.ID] || now.Sub(event.At) > 6*time.Hour || event.At.Sub(now) > 5*time.Second {
+		if event.Kind == "ownership" && event.Subject == "aquarium" || seen[event.ID] || now.Sub(event.At) > 6*time.Hour || event.At.Sub(now) > 5*time.Second {
 			continue
 		}
 		seen[event.ID] = true
@@ -1484,19 +1482,7 @@ func panelSnapshot(snapshot Snapshot, members []Member, now time.Time) Panel {
 			p.State = "ready"
 		}
 	}
-	for _, key := range []string{"xiaozhi", "dns", "vpn", "aquarium"} {
-		if key == "aquarium" {
-			present := false
-			for _, n := range fresh {
-				if n.VIP[key] != nil {
-					present = true
-				}
-			}
-			if !present {
-				continue
-			}
-			p.Owners[key] = PanelOwner{State: "unknown"}
-		}
+	for _, key := range []string{"xiaozhi", "dns", "vpn"} {
 		owners := []string{}
 		for _, m := range members {
 			if n, ok := fresh[m.ID]; ok && n.VIP[key] != nil && *n.VIP[key] {
@@ -1613,7 +1599,7 @@ func panelSnapshot(snapshot Snapshot, members []Member, now time.Time) Panel {
 			n.Network = panelNetwork(value.Network, now)
 			n.HomeAssistant = panelHomeAssistant(value.HomeAssistant, now)
 			n.Components["vpn"] = value.Components["vpn"]
-			for _, key := range []string{"xiaozhi", "dns", "vpn", "aquarium"} {
+			for _, key := range []string{"xiaozhi", "dns", "vpn"} {
 				n.VIP[key] = value.VIP[key]
 			}
 			for _, key := range []string{"worker", "core", "mqtt"} {
@@ -1710,6 +1696,213 @@ func serveUIAsset(w http.ResponseWriter, r *http.Request, directory string) bool
 	return true
 }
 
+const aquariumProbeTimeout = 350 * time.Millisecond
+
+var aquariumDevices = []struct{ id, name string }{
+	{"bar_light", "Bar light"},
+	{"biotope_leds", "Biotope LEDs"},
+	{"aquarium_uv", "Aquarium UV"},
+	{"dosing", "Dosing"},
+	{"co2_reactor", "CO2 reactor"},
+}
+
+type AquariumTimer struct {
+	Type       string `json:"type,omitempty"`
+	At         string `json:"at,omitempty"`
+	Repeat     string `json:"repeat,omitempty"`
+	Action     string `json:"action,omitempty"`
+	Channel    string `json:"channel,omitempty"`
+	Timezone   string `json:"timezone,omitempty"`
+	Color      string `json:"color,omitempty"`
+	Brightness *int   `json:"brightness,omitempty"`
+	Enabled    bool   `json:"enabled"`
+}
+
+type AquariumDevice struct {
+	ID                string          `json:"id"`
+	Name              string          `json:"name"`
+	State             string          `json:"state"`
+	Timers            []AquariumTimer `json:"timers"`
+	ScheduleStatus    string          `json:"schedule_status,omitempty"`
+	ScheduleState     string          `json:"schedule_state,omitempty"`
+	ScheduleUpdatedAt *float64        `json:"schedule_updated_at"`
+}
+
+type AquariumSnapshot struct {
+	Version    int              `json:"version"`
+	ObservedAt float64          `json:"observed_at"`
+	Devices    []AquariumDevice `json:"devices"`
+}
+
+func aquariumRows(payload map[string]any) map[string]map[string]any {
+	rows, _ := payload["devices"].([]any)
+	result := make(map[string]map[string]any, len(aquariumDevices))
+	for _, raw := range rows {
+		row, _ := raw.(map[string]any)
+		if row["area"] != "aquarium" {
+			continue
+		}
+		for _, device := range aquariumDevices {
+			if row["device"] == device.id {
+				result[device.id] = row
+				break
+			}
+		}
+	}
+	return result
+}
+
+func aquariumFresh(row map[string]any, now float64) bool {
+	stamp, ok := row["observed_at"].(float64)
+	return ok && stamp <= now && now-stamp < 15
+}
+
+func (d *Dashboard) aquarium(ctx context.Context) (AquariumSnapshot, bool) {
+	members := []Member{d.member}
+	for _, m := range d.config.Members {
+		if m.ID != d.member.ID {
+			members = append(members, m)
+		}
+	}
+	var rows map[string]map[string]any
+	for _, m := range members {
+		if ctx.Err() != nil {
+			break
+		}
+		// Each node reports fleet state, but publishes schedules only for its
+		// own leases. Read a peer only for fallback or missing schedule metadata.
+		var missing []string
+		now := float64(time.Now().UnixNano()) / 1e9
+		for id, row := range rows {
+			if row["metadata"] == nil && row["owner"] == m.ID && row["available"] == true && aquariumFresh(row, now) {
+				missing = append(missing, id)
+			}
+		}
+		if len(rows) != 0 && len(missing) == 0 {
+			continue
+		}
+		probe, cancel := context.WithTimeout(ctx, aquariumProbeTimeout)
+		candidate := aquariumRows(d.get(probe, "http://"+net.JoinHostPort(m.Private, "20227")+"/status"))
+		cancel()
+		if len(rows) == 0 {
+			rows = candidate
+			continue
+		}
+		now = float64(time.Now().UnixNano()) / 1e9
+		for _, id := range missing {
+			row := candidate[id]
+			generation, _ := rows[id]["generation"].(string)
+			if generation != "" && row["generation"] == generation && row["owner"] == m.ID &&
+				row["available"] == true && row["state"] == "available" && aquariumFresh(row, now) {
+				rows[id]["metadata"] = row["metadata"]
+			}
+		}
+	}
+	now := float64(time.Now().UnixNano()) / 1e9
+	return projectAquarium(rows, now), len(rows) != 0
+}
+
+func projectAquarium(rows map[string]map[string]any, now float64) AquariumSnapshot {
+	out := AquariumSnapshot{Version: 1, ObservedAt: now, Devices: make([]AquariumDevice, 0, len(aquariumDevices))}
+	for _, definition := range aquariumDevices {
+		row := rows[definition.id]
+		device := AquariumDevice{ID: definition.id, Name: definition.name, State: "Unavailable", Timers: []AquariumTimer{}}
+		switch {
+		case row == nil:
+		case !aquariumFresh(row, now) && (row["observed_at"] != nil || row["available"] == true):
+			device.State = "Stale"
+		default:
+			device.State = "Unknown"
+			if row["available"] == true && row["state"] == "available" {
+				observed, _ := row["observed"].(map[string]any)
+				for _, value := range observed {
+					if light, ok := value.(map[string]any); ok {
+						value = light["on"]
+					}
+					if power, ok := value.(bool); ok {
+						device.State = "Off"
+						if power {
+							device.State = "On"
+							break
+						}
+					}
+				}
+				device.setSchedule(row, now)
+			}
+		}
+		out.Devices = append(out.Devices, device)
+	}
+	return out
+}
+
+func (device *AquariumDevice) setSchedule(row map[string]any, now float64) {
+	metadata, _ := row["metadata"].(map[string]any)
+	// Device-wide schedules can be repeated on several capabilities. Prefer
+	// the cloud record when present, then one local record with timers.
+	keys := make([]string, 0, len(metadata))
+	for key := range metadata {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	var selected map[string]any
+	for _, key := range keys {
+		value, _ := metadata[key].(map[string]any)
+		status, _ := value["schedule_status"].(string)
+		if strings.HasPrefix(status, "cloud") {
+			selected = value
+			break
+		}
+		if selected == nil || selected["timers"] == nil && value["timers"] != nil {
+			selected = value
+		}
+	}
+	status, _ := selected["schedule_status"].(string)
+	switch status {
+	case "cloud", "local_fields", "cloud_auth_expired", "cloud_stale", "cloud_error", "cloud_not_supported":
+		device.ScheduleStatus = status
+	default:
+		device.ScheduleStatus = "unknown"
+	}
+	updated, hasUpdate := selected["schedule_updated_at"].(float64)
+	if hasUpdate {
+		device.ScheduleUpdatedAt = &updated
+	}
+	if status == "cloud_auth_expired" {
+		device.ScheduleState = "Cloud auth expired"
+	}
+	if status != "local_fields" && !(status == "cloud" && hasUpdate && updated <= now && now-updated <= 630) {
+		return
+	}
+	timers, _ := selected["timers"].([]any)
+	for _, raw := range timers[:min(len(timers), 16)] {
+		timer, _ := raw.(map[string]any)
+		enabled, ok := timer["enabled"].(bool)
+		if !ok {
+			continue
+		}
+		field := func(key string) string {
+			value, _ := timer[key].(string)
+			if len(value) > 80 || strings.IndexFunc(value, func(r rune) bool { return r < 32 }) >= 0 {
+				return ""
+			}
+			return value
+		}
+		out := AquariumTimer{
+			Type: field("type"), At: field("at"), Repeat: field("repeat"), Action: field("action"),
+			Channel: field("channel"), Timezone: field("timezone"), Enabled: enabled,
+		}
+		if color := field("color"); len(color) == 7 && color[0] == '#' &&
+			strings.IndexFunc(color[1:], func(r rune) bool { return !strings.ContainsRune("0123456789abcdefABCDEF", r) }) < 0 {
+			out.Color = color
+		}
+		if brightness, ok := timer["brightness"].(float64); ok && brightness >= 0 && brightness <= 100 && math.Trunc(brightness) == brightness {
+			value := int(brightness)
+			out.Brightness = &value
+		}
+		device.Timers = append(device.Timers, out)
+	}
+}
+
 func (d *Dashboard) handle(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -1729,9 +1922,6 @@ func (d *Dashboard) handle(w http.ResponseWriter, r *http.Request) {
 	if serveUIAsset(w, r, "/etc/desk-ui") {
 		return
 	}
-	d.mu.RLock()
-	defer d.mu.RUnlock()
-	var value any
 	switch r.URL.Path {
 	case "/aquarium-view.js":
 		w.Header().Set("Content-Type", "application/javascript")
@@ -1742,26 +1932,23 @@ func (d *Dashboard) handle(w http.ResponseWriter, r *http.Request) {
 		http.ServeFile(w, r, "/etc/desk-ui/aquarium.html")
 		return
 	case "/api/cluster/aquarium":
-		p := panelSnapshot(d.snapshot, d.config.Members, time.Now())
-		owner := p.Owners["aquarium"]
-		value = map[string]any{"state": owner.State, "owner": owner.Node, "devices": []any{}}
-		if owner.State == "known" && owner.Node != nil {
-			for _, m := range d.config.Members {
-				if m.ID == *owner.Node {
-					ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-					v := d.get(ctx, "http://"+m.Private+":20228/status")
-					cancel()
-					if v != nil && v["owner"] == m.ID {
-						value = v
-					}
-				}
-			}
+		w.Header().Set("Content-Type", "application/json")
+		snapshot, ok := d.aquarium(r.Context())
+		if !ok {
+			w.WriteHeader(http.StatusServiceUnavailable)
 		}
+		_ = json.NewEncoder(w).Encode(snapshot)
+		return
 	case "/":
 		// A normal backend response avoids HAProxy's small inline-return buffer.
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		http.ServeFile(w, r, "/etc/desk-ui/index.html")
 		return
+	}
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	var value any
+	switch r.URL.Path {
 	case "/health":
 		// Stay available when peers fail, but never admit a collector that rejects its own snapshot.
 		ready := len(d.snapshot.Nodes) == len(d.config.Members) && time.Since(d.snapshot.At) < staleAfter && validateNode(d.local, d.member, time.Now())

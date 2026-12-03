@@ -82,11 +82,12 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(guard.base(wanted),current)
 
     def test_metadata_and_page_have_no_mock_values_or_secret_input(self):
-        env = jinja2.Environment(undefined=jinja2.StrictUndefined)
+        env = jinja2.Environment(loader=jinja2.FileSystemLoader(ROOT / 'roles/desk_ui/templates'),
+                                 undefined=jinja2.StrictUndefined)
         import json
         env.filters['to_json'] = json.dumps
         env.filters['bool'] = boolean
-        template = env.from_string(ROOT.joinpath('roles/desk_ui/templates/index.html.j2').read_text())
+        template = env.get_template('index.html.j2')
         members = [{'id':f'deskb{i}x', 'private':f'10.10.10.{i+10}', 'management':f'192.168.1.{i+100}'} for i in (1,2,3)]
         page = template.render(desk_dashboard_enabled=True, dashboard_members=members)
         self.assertIn('Cluster timeline', page)

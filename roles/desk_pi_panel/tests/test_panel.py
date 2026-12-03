@@ -364,10 +364,3 @@ class PanelTests(unittest.TestCase):
         with self.assertRaises(ValueError):panel.validate_framebuffer(tuple(v),1920)
 
 if __name__=='__main__':unittest.main()
-
-class AquariumOwnerCompatibility(unittest.TestCase):
- def test_optional_owner_shape_and_legacy(self):
-  value=fixture();panel.validate(value)
-  value['owners']['aquarium']={'state':'known','node':'deskb2x'};panel.validate(value)
-  value['owners']['aquarium']={'state':'known','node':'not-a-node'}
-  with self.assertRaises(ValueError):panel.validate(value)

@@ -112,8 +112,3 @@ do not count an older bundle as synced to the new revision. No auth material,
 backup content, private peer endpoint or additional probes are exposed. The v1
 protocol and 8192-byte budget remain unchanged. `playbooks/dashboard/panel-homeassistant.yml` updates
 only the cached collectors serially with rollback and process-identity guards.
-
-Optional `owners.aquarium` uses the existing `{state,node}` owner shape. Older
-payloads omit it. It reports the shared ingress VIP (.186) holder, not individual
-smart-device leases or Aquarium readiness. Conflict/unknown never becomes an
-arbitrary node choice. The 8192-byte panel cap remains unchanged.
