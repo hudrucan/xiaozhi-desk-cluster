@@ -590,3 +590,7 @@ class Adapter(unittest.IsolatedAsyncioTestCase):
         timer=[dict(at='21:00',repeat='daily',action='on',enabled=True,channel='channel_2')]
         self.assertEqual(MODEL.next_schedule(timer,now,device=dict(labels={'channel_2':'Water change'})),'21:00 on Water change')
         self.assertEqual(MODEL.next_schedule(timer,now,device=dict(labels={})),'21:00 on Channel 2')
+        light=[dict(type='color',at='21:00',repeat='daily',action='on',enabled=True,color='#FFFFFF',brightness=60),
+               dict(type='off',at='22:00',repeat='daily',action='off',enabled=True)]
+        self.assertEqual(MODEL.next_schedule(light,now),'21:00 on 60%')
+        self.assertEqual(MODEL.next_schedule(light[1:],now),'22:00 off')

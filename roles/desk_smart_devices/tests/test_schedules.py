@@ -9,13 +9,21 @@ import magic_home_driver as m
 from toggle_contract import schedules
 
 
-def frame(slots=()):
-    raw=b'\x0f\x22'+b''.join(slots)+b'\0'*14*(6-len(slots))+b'\x0f'
+REAL=bytes.fromhex(  # 2026-12-03 .8 E0 06 reply; matches the six Surplife app schedules.
+    'b0b1b2b3000101010080e00601f0130000fe0ee00100a10f16460000015f90000002f0080000fe0ee00100a16c103c0000057e40'
+    '000003f0091e00fe0ee00100a10000640000' '02bf20000004f0150000fe0ee001002400000000' '00057e40000005f00d0000fe0ee00100a169290f'
+    '000002bf20000006f0100000fe0ee00100a11e094b000002bf200000e2')
+
+
+def frame(records=()):
+    inner=b'\xe0\x06'+b''.join(records)
+    raw=bytes([0xb0,0xb1,0xb2,0xb3,0,1,1,1,len(inner)>>8,len(inner)&255])+inner
     return raw+bytes([sum(raw)&255])
 
 
-def slot(active=0xf0,year=0,month=0,day=0,hour=7,minute=30,repeat=0xfe,mode=0x61,on=0xf0):
-    return bytes([active,year,month,day,hour,minute,0,repeat,mode,100,50,25,0,on])
+def slot(n=1,active=0xf0,hour=7,minute=30,repeat=0xfe,action=0xa1,params=(0x5a,100,40)):
+    if active==0:return bytes([n,0,0,0,0,0,0])
+    return bytes([n,active,hour,minute,0,repeat,0x0e,0xe0,1,0,action,*params])+bytes(10-len(params))
 
 
 class Wire:
@@ -25,38 +33,41 @@ class Wire:
     def connect(self,address):assert address==('127.0.0.1',5577)
     def settimeout(self,value):assert 0<value<=.8;self.timeouts.append(value)
     def sendall(self,raw):
-        assert raw in (bytes.fromhex('818a8b96'),bytes.fromhex('222a2b0f86')), 'Schedule path must never write'
+        assert raw in (bytes.fromhex('818a8b96'),m.TIMER_QUERY), 'Schedule path must never write'
         self.sent.append(raw)
     def recv(self,n):
         part=self.parts.pop(0) if self.parts else b''
         if isinstance(part,Exception):raise part
-        assert len(part)<=n
+        if len(part)>n:self.parts.insert(0,part[n:]);part=part[:n]
         return part
 
 
 class Schedules(unittest.TestCase):
     def driver(self):return m.MagicHome({'model':'AK001-ZJ21413','ip':'127.0.0.1'},{})
-    def test_six_slots_dates_weekdays_modes_and_disabled(self):
-        rows=m.decode_timers(frame([slot(),slot(on=0x0f,hour=22),slot(repeat=0x3e,mode=0xa1),slot(repeat=0xc0,mode=0xa2),slot(repeat=0x82,active=0x0f),slot(repeat=0,year=26,month=12,day=3)]))
-        self.assertEqual(len(rows),6)
-        self.assertEqual(rows[0],dict(type='on',at='07:30',repeat='daily',enabled=True))
-        self.assertEqual(rows[1]['type'],'off');self.assertEqual(rows[2]['type'],'on_sunrise');self.assertEqual(rows[3]['repeat'],'weekend')
-        self.assertEqual(rows[4]['repeat'],'Mon,Sun');self.assertFalse(rows[4]['enabled'])
-        self.assertEqual(rows[5]['at'],'2026-12-03 07:30');self.assertEqual(rows[5]['repeat'],'none')
+    def test_query_is_framed_e006_read_never_e005_write(self):
+        self.assertEqual(m.TIMER_QUERY.hex(),'b0b1b2b30001010100' '02e006b1')
+    def test_real_reply_decodes_all_six_app_schedules(self):
+        rows=m.decode_timers(REAL)
+        self.assertEqual([(r['at'],r['type'],r.get('brightness')) for r in rows],[
+            ('08:00','color',60),('09:30','color',100),('13:00','color',15),
+            ('16:00','color',75),('19:00','color',70),('21:00','off',None)])
+        self.assertTrue(all(r['enabled'] and r['repeat']=='daily' for r in rows))
+        self.assertEqual(rows[1]['color'],'#FFFFFF');self.assertEqual(rows[5]['action'],'off')
+        self.assertEqual(rows[0]['action'],'on')
+        out=schedules({'timers':rows});self.assertEqual(out['schedule_status'],'local_fields')
+        self.assertEqual((out['timers'][1]['color'],out['timers'][1]['brightness']),('#FFFFFF',100))
+        self.assertNotIn('slot',out['timers'][0])
+    def test_empty_disabled_weekdays_and_scene_slots(self):
+        rows=m.decode_timers(frame([slot(1,active=0),slot(2,active=0x0f,repeat=0x82,action=0x23,params=()),
+                                    slot(3,repeat=0x3e,action=0x29,params=()),slot(4,repeat=0,action=0x24,params=())]))
+        self.assertEqual([(r['slot'],r['type'],r['repeat'],r['enabled']) for r in rows],[
+            (2,'on','Mon,Sun',False),(3,'scene','weekdays',True),(4,'off','once',True)])
         self.assertEqual(m.decode_timers(frame()),[])
-        out=schedules({'timers':rows});self.assertEqual(out['schedule_status'],'local_fields');self.assertEqual(out['timers_scope'],'device')
-        if len(out['timers'])<6:self.assertTrue(out['timers_truncated'])
-    def test_real_readonly_reply_preserves_disabled_slots_and_omits_unused(self):
-        # 2026-12-03 .8 query: two disabled schedules and four 0f/zero slots.
-        raw=bytes.fromhex('0f220f000000100000fe0000000000f00f000000150000fe00000000000f0f000000000000000000000000000f000000000000000000000000000f000000000000000000000000000f0000000000000000000000000000ab')
-        self.assertEqual(m.decode_timers(raw),[
-            dict(type='on_default',at='16:00',repeat='daily',enabled=False),
-            dict(type='off',at='21:00',repeat='daily',enabled=False)])
     def test_integrity_bounds_and_malformed_slot(self):
         good=frame([slot()])
-        for raw in (good[:-1],good+b'X',good[:-1]+bytes([good[-1]^1]),bytes([0x81])+good[1:]):
+        for raw in (good[:-1],good+b'X',good[:-1]+bytes([good[-1]^1]),bytes([0x81])+good[1:],b'X'*88):
             with self.assertRaises(ValueError):m.decode_timers(raw)
-        for bad in (slot(hour=24),slot(minute=60),slot(repeat=1),slot(on=0),slot(active=3),slot(repeat=0,month=13,day=1)):
+        for bad in (slot(hour=24),slot(minute=60),slot(repeat=1),slot(n=7),slot(params=(181,0,0)),slot(params=(0,101,0)),slot()+slot()):
             with self.assertRaises(ValueError):m.decode_timers(frame([bad]))
     def test_cache_queries_once_per_five_minutes_and_expires_on_error(self):
         d=self.driver();clock=[100.];wire=Wire([frame([slot()])]);failed=Wire([socket.timeout()])
@@ -70,7 +81,7 @@ class Schedules(unittest.TestCase):
             clock[0]=699.;d.refresh_schedules(lambda:3);self.assertEqual(factory.call_count,2)
     def test_optional_timeout_truncation_and_corruption_keep_power_available(self):
         reply=bytes.fromhex('810623611301a895830004005a3d')
-        for optional in ([socket.timeout()],[b''],[b'X'*88]):
+        for optional in ([socket.timeout()],[b''],[b'X'*88],[REAL[:50]]):
             with self.subTest(optional=optional):
                 d=self.driver();state=Wire([reply]);timers=Wire(optional)
                 with patch.object(m.socket,'socket',side_effect=[state,timers]):value=d.read('power',lambda:3)

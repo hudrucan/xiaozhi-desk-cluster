@@ -35,6 +35,8 @@ def schedules(metadata):
             value=row.get(key)
             if isinstance(value,str) and re.fullmatch(r'[a-zA-Z0-9 :*/.,+_\-]{1,96}',value):clean[key]=value
         if type(row.get('enabled')) in (bool,int) and row['enabled'] in (0,1):clean['enabled']=bool(row['enabled'])
+        if isinstance(row.get('color'),str) and re.fullmatch(r'#[0-9A-F]{6}',row['color']):clean['color']=row['color']
+        if type(row.get('brightness')) is int and 0<=row['brightness']<=100:clean['brightness']=row['brightness']
         if clean:
             if len(json.dumps(dict(out,timers=timers+[clean])))>3200:break
             timers.append(clean)

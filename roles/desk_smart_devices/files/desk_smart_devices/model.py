@@ -128,6 +128,8 @@ def select(devices, responses, now=None):
                     item={k:v for k,v in timer.items() if k in ('type','at','repeat','action','channel','timezone') and isinstance(v,str)
                           and re.fullmatch(r'[a-zA-Z0-9 :*/.,+_\-]{1,96}',v)}
                     if type(timer.get('enabled')) is bool:item['enabled']=timer['enabled']
+                    if isinstance(timer.get('color'),str) and re.fullmatch(r'#[0-9A-F]{6}',timer['color']):item['color']=timer['color']
+                    if type(timer.get('brightness')) is int and 0<=timer['brightness']<=100:item['brightness']=timer['brightness']
                     if item:clean.append(item)
                 metadata['timers']=clean
                 if raw_metadata.get('timers_scope')=='device':metadata['timers_scope']='device'
@@ -198,10 +200,11 @@ def next_schedule(timers, now=None, device=None):
                         or repeat=='weekend' and t.weekday()>=5 or day in repeat.split(','))
                     if allowed and t>now:target=t;break
                 if target is None:continue
-            choices.append((target.astimezone(timezone.utc),action,timer.get('channel')))
+            choices.append((target.astimezone(timezone.utc),action,timer.get('channel'),timer.get('brightness')))
         except (ValueError,TypeError,KeyError):continue
     if not choices:return None
-    stamp,action,channel=min(choices,key=lambda item:item[0])
+    stamp,action,channel,brightness=min(choices,key=lambda item:item[0])
     value=stamp.astimezone(vietnam).strftime('%H:%M')+' '+action
+    if action=='on' and type(brightness) is int:value+=f' {brightness}%'
     if not isinstance(channel,str):return value
     return value+' '+(entity_name(device,channel) if device else channel)
