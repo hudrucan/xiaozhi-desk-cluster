@@ -402,7 +402,7 @@ function mount(root, ...args) {
 window.DeskAquarium = {
   render, mount, points, escape, dayMinutes, vietnamOffset, schedule, timeLabel, changeLabel,
   percent, timelineSegments, timerList, scheduledDays, dayLabel, switchDetails, actionFor,
-  lightPreset, timerFallback, dosingNames, dosingLabel,
+  lightPreset, timerFallback, timerDetails, dosingNames, dosingLabel,
 };
 })();
 
@@ -476,7 +476,7 @@ window.DeskAquariumPage = {tabFor, createPolling, parseFeedTime};
 if (typeof document === 'undefined' || !document.getElementById('feed-form')) return;
 
 const {escape, schedule, timeLabel, changeLabel, percent, timelineSegments, timerList, points,
-  scheduledDays, dayLabel, switchDetails, actionFor, lightPreset, timerFallback, dosingNames,
+  scheduledDays, dayLabel, switchDetails, actionFor, lightPreset, timerFallback, timerDetails, dosingNames,
   dosingLabel, vietnamOffset} = aq;
 const byId = id => document.getElementById(id);
 const equipment = new Map([
@@ -586,11 +586,13 @@ function paintToday(data) {
     const segments = timelineSegments(row, row.events).map(({start, end, event, preset}) => {
       const title = (row.id === 'dosing' ? dosingLabel(event.timer) : row.name) + ' · ' +
         timeLabel(start) + ' · ' + changeLabel(event);
-      const fill = end === null ? '' : 'width:' + percent(end - start) + ';background:' + (preset ? event.timer.color : color);
+      const level = preset ? ';top:auto;height:' + Math.max(22, event.timer.brightness) + '%' : '';
+      const fill = end === null ? '' : 'width:' + percent(end - start) + ';background:' + (preset ? event.timer.color : color) + level;
       return '<i class="' + (end === null ? 'tick' : 'band') + '" title="' + escape(title) +
         '" style="left:' + percent(start) + ';' + fill + '"></i>';
     }).join('');
-    return '<span>' + escape(row.name) + '</span><div class="lane">' + segments + now + '</div>';
+    const note = !segments && row.schedule_state ? '<em class="lane-note">' + escape(row.schedule_state) + '</em>' : '';
+    return '<span>' + escape(row.name) + '</span><div class="lane">' + segments + note + now + '</div>';
   }).join('');
   const ticks = feeds.map(feed => '<i class="feed" title="' + escape(feed.time + ' · ' + count(feed.portions, 'portion')) +
     '" style="left:' + percent(parseFeedTime(feed.time)) + '"></i>').join('');
@@ -643,7 +645,8 @@ function restorePowerFocus(id) {
 
 function paintSchedules(data) {
   const {rows} = deviceRows(data);
-  const line = (name, value) => '<div class="sched"><span>' + escape(name) + '</span><span>' + escape(value) + '</span></div>';
+  const line = (name, value, html = false) => '<div class="sched"><span>' + escape(name) + '</span><span>' +
+    (html ? value : escape(value)) + '</span></div>';
   const timerText = (row, timer) => {
     const at = points(timer);
     const days = at === null ? [] : scheduledDays(timer, at);
@@ -666,8 +669,12 @@ function paintSchedules(data) {
   const gear = [...equipment.keys()].slice(1).map(id => {
     const row = rows.get(id);
     const fallback = row.timers.filter(timer => !timerText(row, timer).recurrence).map(timerFallback);
-    return line(row.name, [...new Set([...switchDetails(row), ...fallback])].join(' / ') || 'No schedule reported');
+    return line(row.name, [...new Set([...switchDetails(row), ...fallback])].join(' / ') ||
+      row.schedule_state || 'No schedule reported');
   });
+  const presets = light.timers.filter(timer => timer.enabled === true)
+    .sort((a, b) => (points(a) ?? dayMinutes) - (points(b) ?? dayMinutes))
+    .map(timer => '<div class="preset">' + timerDetails(light, timer) + '</div>');
   const pump = rows.get('dosing');
   const unscheduled = [];
   const dose = [...dosingNames, ['', 'Dosing']].map(([id, name]) => {
@@ -676,7 +683,8 @@ function paintSchedules(data) {
     if (id) unscheduled.push(name);
     return '';
   });
-  setMarkup('schedule-rows', line(light.name, timerGroup(light, light.timers) || 'No schedule reported') +
+  setMarkup('schedule-rows', (presets.length ? line(light.name, presets.join(''), true)
+    : line(light.name, light.schedule_state || 'No schedule reported')) +
     gear.join('') + dose.join('') + (unscheduled.length ? line(unscheduled.join(' · '), 'No enabled schedule') : ''));
   const feeds = activeFeeds(data?.feeder);
   byId('schedule-feeds').textContent = feeds.length ? 'Daily · ' +

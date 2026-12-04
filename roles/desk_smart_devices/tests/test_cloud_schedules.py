@@ -54,7 +54,7 @@ class Cloud(unittest.TestCase):
             calls.append((method,host,path));budget()
             if host=='account.xiaomi.com':
                 self.assertNotIn('password',headers['Cookie'])
-                return b'&&&START&&&'+json.dumps(dict(ssecurity=security,location='https://api.io.mi.com/sts?x=1')).encode(),[]
+                return b'&&&START&&&'+json.dumps(dict(ssecurity=security,location='https://sts.api.io.mi.com/sts?x=1')).encode(),[]
             if path.startswith('/sts'):
                 return b'', [('Set-Cookie','serviceToken=new; Secure; HttpOnly')]
             self.assertEqual((method,path),('POST','/app/scene/list'))

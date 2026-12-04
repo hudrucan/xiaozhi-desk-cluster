@@ -2140,6 +2140,9 @@ func filterAquariumView(snapshot AquariumSnapshot, view string) map[string]any {
 		if view == "devices" && device.Channels != nil {
 			row["channels"] = device.Channels
 		}
+		if view == "today" && device.ScheduleState != "" {
+			row["schedule_state"] = device.ScheduleState
+		}
 		if view == "schedules" {
 			row["schedule_status"] = device.ScheduleStatus
 			row["schedule_state"] = device.ScheduleState

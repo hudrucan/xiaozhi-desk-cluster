@@ -17,7 +17,9 @@ from config_journal import atomic, encoded
 INTERVAL = 600
 EW = {r:f'{r}-apia.coolkit.cc' for r in ('as','eu','us','cn')}
 MI = {r:('' if r=='cn' else r+'.')+'api.io.mi.com' for r in ('cn','de','us','ru','tw','sg','in','i2')}
-HOSTS = set(EW.values()) | set(MI.values()) | {'account.xiaomi.com'}
+MI_UA = 'Android-7.1.1-1.0.0-ONEPLUS A3010-136-ABCDEF APP/xiaomi.smarthome APPV/62830'  # serviceLogin answers 70016 without a User-Agent.
+MI_STS = 'sts.api.io.mi.com'  # Xiaomi serviceLogin redirects here, not to the regional API host.
+HOSTS = set(EW.values()) | set(MI.values()) | {MI_STS, 'account.xiaomi.com'}
 
 
 class AuthExpired(Exception): pass
@@ -31,6 +33,7 @@ class HTTPS:
         route=urlsplit(path).path
         allowed=(host in EW.values() and (method,route) in (('GET','/v2/device/thing/status'),('POST','/v2/user/refresh'))
             or host in MI.values() and ((method,route)==('POST','/app/scene/list') or method=='GET' and route.startswith('/sts'))
+            or host==MI_STS and method=='GET' and route.startswith('/sts')
             or host=='account.xiaomi.com' and (method,route)==('GET','/pass/serviceLogin'))
         if not allowed:raise ValueError('Cloud operation denied')
         conn=http.client.HTTPSConnection(host,timeout=min(3,budget()))
@@ -160,12 +163,12 @@ class Client:
         if s.get('expires_at',0)<=time.time()+60:
             cookies='userId='+s['user_id']+'; passToken='+s['pass_token']
             raw,_=self.request('GET','account.xiaomi.com','/pass/serviceLogin?sid=xiaomiio&_json=true',
-                {'Cookie':cookies},None,budget)
+                {'Cookie':cookies,'User-Agent':MI_UA},None,budget)
             result=obj(raw.replace(b'&&&START&&&',b''))
             if not result.get('ssecurity') or not result.get('location'):raise AuthExpired()
             url=urlsplit(result['location'])
-            if url.scheme!='https' or url.hostname not in MI.values() or url.port not in (None,443):raise AuthExpired()
-            _,headers=self.request('GET',url.hostname,url.path+('?' +url.query if url.query else ''),{},None,budget)
+            if url.scheme!='https' or url.hostname not in {*MI.values(),MI_STS} or url.port not in (None,443):raise AuthExpired()
+            _,headers=self.request('GET',url.hostname,url.path+('?' +url.query if url.query else ''),{'User-Agent':MI_UA},None,budget)
             from http.cookies import SimpleCookie
             jar=SimpleCookie()
             for name,value in headers:
@@ -183,7 +186,7 @@ class Client:
         fields['rc4_hash__']=signature(fields)
         fields={k:base64.b64encode(rc4(key,v.encode())).decode() for k,v in fields.items()}
         fields.update(signature=signature(fields),ssecurity=s['ssecurity'],_nonce=nonce)
-        headers={'Cookie':'userId='+s['user_id']+'; serviceToken='+s['service_token']+'; yetAnotherServiceToken='+s['service_token'],
+        headers={'User-Agent':MI_UA,'Cookie':'userId='+s['user_id']+'; serviceToken='+s['service_token']+'; yetAnotherServiceToken='+s['service_token'],
             'Content-Type':'application/x-www-form-urlencoded','MIOT-ENCRYPT-ALGORITHM':'ENCRYPT-RC4',
             'x-xiaomi-protocal-flag-cli':'PROTOCAL-HTTP2'}
         raw,_=self.request('POST',MI[s['region']],path,headers,urlencode(fields).encode(),budget)
