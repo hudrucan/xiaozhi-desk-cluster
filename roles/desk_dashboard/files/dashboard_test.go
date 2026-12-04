@@ -1180,10 +1180,14 @@ func TestAquariumEndpointReadsLocalThenFallsBack(t *testing.T) {
 		{"fallback", http.StatusOK, []string{"10.1.0.2", "10.1.0.1", "10.1.0.3"}},
 		{"unavailable", http.StatusServiceUnavailable, []string{"10.1.0.2", "10.1.0.1", "10.1.0.3"}},
 		{"peer schedules", http.StatusOK, []string{"10.1.0.2", "10.1.0.3"}},
+		{"fresh owner power", http.StatusOK, []string{"10.1.0.2", "10.1.0.3"}},
+		{"owner recovers unknown", http.StatusOK, []string{"10.1.0.2", "10.1.0.3"}},
+		{"older owner power", http.StatusOK, []string{"10.1.0.2", "10.1.0.3"}},
 		{"changed lease", http.StatusOK, []string{"10.1.0.2", "10.1.0.3"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var calls []string
+			sampleTime := time.Now().Unix()
 			d := Dashboard{config: Config{Members: members}, member: members[1]}
 			d.client = &http.Client{Transport: aquariumTransport(func(req *http.Request) (*http.Response, error) {
 				deadline, ok := req.Context().Deadline()
@@ -1212,8 +1216,18 @@ func TestAquariumEndpointReadsLocalThenFallsBack(t *testing.T) {
 					} else if tc.name == "changed lease" {
 						generation = "replacement-lease"
 					}
-					payload = fmt.Sprintf(`{"devices":[{"device":"bar_light","area":"aquarium","owner":%q,"generation":%q,"state":"available","available":true,"observed_at":%d,"observed":{"light":{"on":true}}%s}]}`,
-						owner, generation, time.Now().Unix(), metadata)
+					stamp, on := sampleTime, true
+					if host == members[2].Private && (tc.name == "fresh owner power" || tc.name == "older owner power") {
+						on = false
+						if tc.name == "older owner power" {
+							stamp -= 5
+						}
+					}
+					payload = fmt.Sprintf(`{"devices":[{"device":"bar_light","area":"aquarium","owner":%q,"generation":%q,"state":"available","available":true,"observed_at":%d,"observed":{"light":{"on":%t}}%s}]}`,
+						owner, generation, stamp, on, metadata)
+					if tc.name == "owner recovers unknown" && host == members[1].Private {
+						payload = fmt.Sprintf(`{"devices":[{"device":"bar_light","area":"aquarium","owner":%q,"generation":%q,"state":"unknown","available":false}]}`, owner, generation)
+					}
 				}
 				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(payload))}, nil
 			})}
@@ -1232,8 +1246,13 @@ func TestAquariumEndpointReadsLocalThenFallsBack(t *testing.T) {
 				t.Fatalf("invalid public snapshot %v: %s", err, raw)
 			}
 			device := snapshot.Devices[0]
-			if tc.status == http.StatusOK && device.State != "On" ||
-				tc.status == http.StatusServiceUnavailable && device.State != "Unavailable" {
+			wantState := "On"
+			if tc.status == http.StatusServiceUnavailable {
+				wantState = "Unavailable"
+			} else if tc.name == "fresh owner power" {
+				wantState = "Off"
+			}
+			if device.State != wantState {
 				t.Fatalf("unexpected observation %+v", device)
 			}
 			wantTimers := 1
@@ -1401,7 +1420,8 @@ func TestAquariumToggleUsesOneLocalSubmissionAndRequiresMatchingReadBack(t *test
 		if tc.status == 200 && (result.On == nil || *result.On) || tc.status != 200 && (result.On != nil || result.Error == "") {
 			t.Fatalf("unexpected read-back result %+v", result)
 		}
-		if tc.status == 200 && d.aquariumRead != nil || tc.status != 200 && d.aquariumRead != cache {
+		invalidated := tc.wantState == "confirmed" || tc.wantState == "unknown" || tc.wantState == "mismatch"
+		if invalidated && d.aquariumRead != nil || !invalidated && d.aquariumRead != cache {
 			t.Fatalf("unexpected cache state after toggle returned %d", tc.status)
 		}
 	}

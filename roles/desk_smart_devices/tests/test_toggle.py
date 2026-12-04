@@ -54,11 +54,64 @@ class Boundary(unittest.TestCase):
     def test_power_only_readback_and_last_value_is_not_optimistic(self):
         self.assertEqual(self.execute()['state'],'confirmed');self.assertEqual(self.worker.status()['observed'],{'power':True})
         self.driver.fail=True
+        read = self.driver.read
+        self.driver.read = lambda cap, budget: (_ for _ in ()).throw(TimeoutError('Read unavailable'))
         self.assertEqual(self.execute(value=False)['state'],'unknown')
         self.assertEqual(self.driver.sent,[('power',True),('power',False)])
-        self.assertNotIn('power',self.worker.status()['observed'])
+        self.assertEqual(self.worker.status()['observed'], {'power': True})
+        self.driver.read = read
         self.worker.execute(dict(action='get',capability='power',generation=GEN),clock()+2)
         self.assertEqual(self.worker.status()['observed'],{'power':False});self.assertEqual(len(self.driver.sent),2)
+
+    def test_dosing_retry_after_read_failure_and_old_sample(self):
+        self.driver.capabilities = {'channel_3': Capability('switch', 'boolean', True)}
+        get = dict(action='get', capability='channel_3', generation=GEN)
+        self.worker.execute(get, clock()+2)
+        samples = iter([TimeoutError('Transient read failure'), False, True])
+        resets = []
+        self.driver.begin_poll = lambda: resets.append(self.worker.status()['observed']['channel_3'])
+
+        def read(cap, budget):
+            budget()
+            self.assertEqual(cap, 'channel_3')
+            value = next(samples)
+            if isinstance(value, Exception):
+                raise value
+            return value
+
+        self.driver.read = read
+        self.assertEqual(self.execute(capability='channel_3'),
+                         dict(state='confirmed', observed={'channel_3': True}))
+        self.assertEqual(self.driver.sent, [('channel_3', True)])
+        self.assertEqual(resets, [False, False, False])
+        self.assertEqual(self.worker.status()['observed'], {'channel_3': True})
+
+    def test_lost_ack_can_be_confirmed_by_a_fresh_read(self):
+        self.driver.fail = True
+        self.assertEqual(self.execute(), dict(state='confirmed', observed={'power': True}))
+        self.assertEqual(self.driver.sent, [('power', True)])
+
+    def test_readback_retry_stops_before_deadline_and_old_state_expires(self):
+        now = [100.]
+        self.a.until = 130.
+        self.worker.clock = lambda: now[0]
+        get = dict(action='get', capability='power', generation=GEN)
+        self.worker.execute(get, 102)
+
+        def read(cap, budget):
+            budget()
+            self.driver.reads += 1
+            now[0] = 100.95
+            raise TimeoutError()
+
+        self.driver.read = read
+        result = self.worker.execute(dict(request(), action='set'), 101)
+        self.assertEqual(result['state'], 'unknown')
+        self.assertEqual(self.driver.reads, 2)  # The initial get and one read-back.
+        self.assertEqual(self.driver.sent, [('power', True)])
+        self.assertEqual(self.worker.status()['observed'], {'power': False})
+        now[0] = 115.
+        self.assertEqual(self.worker.status()['observed'], {})
     def test_all_other_capabilities_values_and_disabled_flags_fail_before_io(self):
         for cap in ('schedule','timer','pulse','startup','countdown','config','power_w','channel_0','channel_5'):
             self.assertEqual(self.execute(capability=cap)['state'],'rejected')

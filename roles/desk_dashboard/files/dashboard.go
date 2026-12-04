@@ -1916,12 +1916,12 @@ func (d *Dashboard) aquarium(ctx context.Context) (AquariumSnapshot, bool) {
 		if ctx.Err() != nil {
 			break
 		}
-		// Each node reports fleet state, but publishes schedules only for its
-		// own leases. Read a peer only for fallback or missing schedule metadata.
+		// Prefer the local fleet snapshot. When we already need the owner's
+		// snapshot for schedules, use its newer power samples too.
 		var missing []string
-		now := float64(time.Now().UnixNano()) / 1e9
 		for id, row := range rows {
-			if row["metadata"] == nil && row["owner"] == m.ID && row["available"] == true && aquariumFresh(row, now) {
+			generation, _ := row["generation"].(string)
+			if row["metadata"] == nil && row["owner"] == m.ID && generation != "" {
 				missing = append(missing, id)
 			}
 		}
@@ -1939,13 +1939,20 @@ func (d *Dashboard) aquarium(ctx context.Context) (AquariumSnapshot, bool) {
 			rows = candidate
 			continue
 		}
-		now = float64(time.Now().UnixNano()) / 1e9
+		now := float64(time.Now().UnixNano()) / 1e9
 		for _, id := range missing {
 			row := candidate[id]
 			generation, _ := rows[id]["generation"].(string)
 			if generation != "" && row["generation"] == generation && row["owner"] == m.ID &&
 				row["available"] == true && row["state"] == "available" && aquariumFresh(row, now) {
-				rows[id]["metadata"] = row["metadata"]
+				old := rows[id]
+				oldStamp, _ := old["observed_at"].(float64)
+				ownerStamp, _ := row["observed_at"].(float64)
+				if old["available"] != true || !aquariumFresh(old, now) || ownerStamp >= oldStamp {
+					rows[id] = row
+				} else {
+					old["metadata"] = row["metadata"]
+				}
 			}
 		}
 	}
@@ -2173,8 +2180,12 @@ func (d *Dashboard) handleAquariumToggle(w http.ResponseWriter, r *http.Request)
 		d.invalidateAquariumPeers(r.Context())
 		status = http.StatusOK
 	case "busy", "mismatch", "rejected":
+		if result.State == "mismatch" {
+			d.invalidateAquariumPeers(r.Context())
+		}
 		status = http.StatusConflict
 	case "unknown":
+		d.invalidateAquariumPeers(r.Context())
 		status = http.StatusGatewayTimeout
 	}
 	respond(status, result)

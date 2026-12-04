@@ -153,6 +153,7 @@ async function testClusterPower() {
     return elements.get(id);
   };
   const now = at('14:30');
+  let elapsed = 0;
   const snapshot = {write_enabled: true, devices: devices.map(device => device.id === 'dosing'
     ? {...device, channels: {channel_1: 'Off', channel_2: 'On', channel_3: 'Off', channel_4: 'Off'}} : device)};
   const requests = [];
@@ -163,7 +164,7 @@ async function testClusterPower() {
   const window = {scrollTo() {}, addEventListener: (event, fn) => handlers.set(event, fn)};
   vm.runInNewContext(fs.readFileSync('roles/desk_ui/files/aquarium-view.js', 'utf8'), {
     document, window, location, HTMLElement: Element, AbortController, AbortSignal,
-    Date: class extends Date { static now() { return now.getTime(); } },
+    Date: class extends Date { static now() { return now.getTime() + elapsed; } },
     fetch: (url, options) => new Promise(resolve => requests.push({url, options,
       reply: (body, ok = true) => resolve({ok, json: async () => body})})),
     setTimeout: (run, delay) => (pending = {run, delay}),
@@ -178,6 +179,8 @@ async function testClusterPower() {
     handlers.get('view:change')({target: input});
     return input;
   };
+  const withChannel = state => ({...snapshot, devices: snapshot.devices.map(device =>
+    device.id === 'dosing' ? {...device, channels: {...device.channels, channel_2: state}} : device)});
 
   assert.equal(requests.at(-1).url, '/api/cluster/aquarium?view=today');
   requests.at(-1).reply({...snapshot, feeder: {feeds: [{time: '15:00', portions: 2, enabled: true}]}});
@@ -207,10 +210,47 @@ async function testClusterPower() {
   assert.match(row('aquarium_uv'), /disabled/);
   post.reply({state: 'confirmed', on: false});
   await settle();
-  assert.doesNotMatch(row('channel_2'), /checked|disabled/);
+  assert.doesNotMatch(row('channel_2'), /checked/);
+  assert.match(row('channel_2'), /Waiting for confirmation.*disabled/);
   stale.reply(snapshot);
   await settle();
   assert.doesNotMatch(row('channel_2'), /checked/);
+  requests.at(-1).reply(withChannel('Unknown'));
+  await settle();
+  assert.doesNotMatch(row('channel_2'), /checked|Not confirmed/);
+  assert.equal(pending.delay, 1000);
+  pending.run();
+  const off = withChannel('Off');
+  requests.at(-1).reply(off);
+  await settle();
+  assert.doesNotMatch(row('channel_2'), /checked|disabled|Waiting for confirmation/);
+  assert.equal(pending.delay, 15000);
+
+  toggle('channel_2');
+  const uncertain = requests.at(-1);
+  assert.deepEqual(JSON.parse(uncertain.options.body), {device: 'dosing', on: true, channel: 'channel_2'});
+  uncertain.reply({state: 'unknown', error: 'Aquarium did not confirm the switch state.'}, false);
+  await settle();
+  assert.match(row('channel_2'), /Waiting for confirmation/);
+  assert.doesNotMatch(row('channel_2'), /checked|Not confirmed/);
+  requests.at(-1).reply(off);
+  await settle();
+  assert.equal(pending.delay, 1000);
+  pending.run();
+  requests.at(-1).reply(snapshot);
+  await settle();
+  assert.match(row('channel_2'), /On.*checked/);
+  assert.doesNotMatch(row('channel_2'), /disabled|Waiting for confirmation/);
+  assert.equal(requests.filter(r => r.options.method === 'POST').length, 2);
+
+  toggle('channel_2');
+  requests.at(-1).reply({state: 'unknown'}, false);
+  await settle();
+  elapsed += 8000;
+  requests.at(-1).reply(snapshot);
+  await settle();
+  assert.match(row('channel_2'), /State not confirmed.*checked/);
+  assert.equal(pending.delay, 15000);
 
   toggle('aquarium_uv');
   requests.at(-1).reply({state: 'mismatch', error: 'Read-back did not match.'}, false);

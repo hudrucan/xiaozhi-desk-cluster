@@ -5,6 +5,7 @@ Lease/protocol are imported unchanged from desk_homeassistant, on PYTHONPATH.
 """
 import asyncio
 import copy
+from http.client import HTTPException
 import math
 import re
 import threading
@@ -17,6 +18,10 @@ PREFIX = 'desk.ha.smart_devices'
 
 class NotOwner(Exception):
     pass
+
+
+READBACK_ATTEMPTS = 3
+READBACK_DELAY = .15
 
 
 class Worker:
@@ -72,23 +77,47 @@ class Worker:
                 return self.budget(generation, deadline)
             budget()
             cap = request['capability'];descriptor = self.driver.capabilities[cap]
-            if action=='get' and request.get('refresh'):
-                begin=getattr(self.driver,'begin_poll',None)
-                if begin:begin()
-            if action=='set':
-                with self.state_lock:self.observations.pop(cap,None)
-                # Exactly one write invocation; any exception stays unknown. No reconciliation write.
-                self.driver.write(cap,request['value'],budget,request['request_id'])
+            begin = getattr(self.driver, 'begin_poll', None)
+
+            def observe(refresh):
                 budget()
-                begin=getattr(self.driver,'begin_poll',None)
-                if begin:begin()
-            value = descriptor.validate(self.driver.read(cap, budget))
+                if refresh and begin:
+                    begin()
+                value = descriptor.validate(self.driver.read(cap, budget))
+                budget()
+                with self.state_lock:
+                    self.observations[cap] = dict(generation=generation, at=self.clock(),
+                                                  observed_at=self.wall(), value=value)
+                return value
+
+            if action == 'get':
+                return dict(state='confirmed', observed={cap: observe(request.get('refresh'))})
+
+            # A lost ACK can follow a successful write. Only the read-back is retried.
+            acknowledged = True
+            try:
+                self.driver.write(cap, request['value'], budget, request['request_id'])
+            except (OSError, HTTPException, ValueError):
+                acknowledged = False
+
+            last = None
+            for attempt in range(READBACK_ATTEMPTS):
+                if attempt:
+                    if budget() <= READBACK_DELAY:
+                        break
+                    time.sleep(READBACK_DELAY)
+                try:
+                    last = observe(True)
+                except (OSError, HTTPException, ValueError):
+                    continue
+                actual = last['on'] if descriptor.kind == 'light' else last
+                if actual is request['value']:
+                    return dict(state='confirmed', observed={cap: last})
+
             budget()
-            with self.state_lock:
-                self.observations[cap] = dict(generation=generation, at=self.clock(), observed_at=self.wall(), value=value)
-            actual=value.get('on') if descriptor.kind=='light' else value
-            state='mismatch' if action=='set' and actual!=request['value'] else 'confirmed'
-            return dict(state=state,observed={cap:value})
+            if acknowledged and last is not None:
+                return dict(state='mismatch', observed={cap: last})
+            return dict(state='unknown', observed=None)
         except Exception:
             # Keep the last confirmed value; status() expires it after 15 s, so a
             # single transient LAN miss does not flap Home Assistant availability.

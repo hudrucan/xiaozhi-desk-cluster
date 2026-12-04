@@ -425,7 +425,8 @@ function tabFor(hash) {
   return Object.hasOwn(tabs, name) ? name : 'today';
 }
 
-function createPolling({read, render, fail, setTimer = setTimeout, clearTimer = clearTimeout}) {
+function createPolling({read, render, fail, interval = name => tabs[name].interval,
+  setTimer = setTimeout, clearTimer = clearTimeout}) {
   let tab = 'today';
   let visible = false;
   let timer;
@@ -450,8 +451,9 @@ function createPolling({read, render, fail, setTimer = setTimeout, clearTimer = 
     } catch (error) {
       if (!active.signal.aborted) fail(name, error);
     } finally {
-      if (!active.signal.aborted && tabs[name].interval) {
-        timer = setTimer(refresh, tabs[name].interval);
+      if (!active.signal.aborted) {
+        const delay = interval(name);
+        if (delay) timer = setTimer(refresh, delay);
       }
     }
   }
@@ -504,6 +506,7 @@ let waterEdit = null;
 let deviceSnapshot = null;
 let controls = [];
 let pendingPower = null;
+const powerConfirmWindow = 8000;
 let failedPower = null;
 const writing = new Set();
 
@@ -621,16 +624,18 @@ function paintDevices() {
   ];
   const focused = document.activeElement?.dataset?.power;
   const html = controls.map(control => {
-    const on = control.state === 'On';
-    const known = on || control.state === 'Off';
+    const pending = pendingPower?.id === control.id ? pendingPower : null;
+    const known = control.state === 'On' || control.state === 'Off';
+    // Only a confirmed POST may update the checkbox before GET catches up.
+    const on = pending?.confirmed ? pending.on : control.state === 'On';
     control.disabled = !known || !deviceSnapshot?.write_enabled || pendingPower !== null;
-    const failed = failedPower === control.id;
+    const failure = failedPower?.id === control.id ? failedPower : null;
     let status = control.state;
     if (on && control.id === 'bar_light' && brightness) status += ' · ' + brightness;
     if (control.channel && known) status += ' · ' + (control.next ? 'next ' + timeLabel(control.next.at, weekday) : 'no enabled schedule');
-    if (pendingPower === control.id) status = 'Waiting for confirmation…';
-    else if (failed) status = 'Not confirmed · try again';
-    return '<div class="dev"><div>' + escape(control.name) + '<small' + (failed ? ' class="error" role="alert"' : '') +
+    if (pending) status = 'Waiting for confirmation…';
+    else if (failure) status = failure.message;
+    return '<div class="dev"><div>' + escape(control.name) + '<small' + (failure ? ' class="error" role="alert"' : '') +
       '>' + escape(status) + '</small></div>' +
       toggle(control.name, 'data-power="' + control.id + '"', on, control.disabled) + '</div>';
   });
@@ -812,12 +817,38 @@ function endpoint(name) {
 async function jsonRequest(path, options) {
   const response = await fetch(path, {cache: 'no-store', ...options});
   const result = await response.json();
-  if (!response.ok) throw new Error(result.error || 'Aquarium is unavailable.');
+  if (!response.ok) {
+    const error = new Error(result?.error || 'Aquarium is unavailable.');
+    error.state = result?.state;
+    throw error;
+  }
   return result;
 }
 
+function finishPowerConfirmation(data) {
+  if (!pendingPower?.until) return;
+  const {id, device, channel, on, until} = pendingPower;
+  const target = data?.devices?.find(row => row.id === device);
+  const state = channel ? target?.channels?.[channel] : target?.state;
+  const fresh = target && !['Stale', 'Unavailable', 'Unknown'].includes(target.state);
+  if (fresh && state === (on ? 'On' : 'Off')) {
+    pendingPower = null;
+  } else if (Date.now() >= until) {
+    failedPower = {id, message: pendingPower.confirmed ? 'Status refresh timed out' : 'State not confirmed'};
+    pendingPower = null;
+  }
+}
+
 const polling = createPolling({
-  read: (name, signal) => jsonRequest(endpoint(name), {signal}),
+  read(name, signal) {
+    if (name === 'devices' && pendingPower?.until) {
+      const remaining = Math.max(1, pendingPower.until - Date.now());
+      signal = AbortSignal.any([signal, AbortSignal.timeout(Math.min(1500, remaining))]);
+    }
+    return jsonRequest(endpoint(name), {signal});
+  },
+  interval: name => name === 'devices' && pendingPower?.until
+    ? Math.max(1, Math.min(1000, pendingPower.until - Date.now())) : tabs[name].interval,
   render(name, data) {
     const local = localDate();
     byId('clock').textContent = 'Now ' + timeLabel(local.getUTCHours() * 60 + local.getUTCMinutes());
@@ -825,6 +856,7 @@ const polling = createPolling({
     if (name === 'today') paintToday(data);
     if (name === 'devices') {
       deviceSnapshot = data;
+      finishPowerConfirmation(data);
       paintDevices();
     }
     if (name === 'feeding') {
@@ -844,6 +876,7 @@ const polling = createPolling({
     if (name === 'schedules') paintSchedules(null);
     if (name === 'devices') {
       deviceSnapshot = null;
+      finishPowerConfirmation(null);
       paintDevices();
     }
     if (name === 'feeding') {
@@ -966,25 +999,27 @@ portal.addEventListener('click', event => {
 
 async function changePower(input, control) {
   input.checked = control.state === 'On';
-  if (control.disabled) return;
+  if (control.disabled || pendingPower) return;
   const on = control.state === 'Off';
   const body = {device: control.device, on};
   if (control.channel) body.channel = control.channel;
   const focused = document.activeElement === input;
-  pendingPower = control.id;
+  const pending = {id: control.id, ...body, confirmed: false};
+  pendingPower = pending;
   failedPower = null;
   polling.stop();
   paintDevices();
   try {
     const result = await jsonRequest(api + '/toggle', request('POST', body));
-    if (result.state !== 'confirmed' || result.on !== on) throw new Error();
-    const target = deviceSnapshot?.devices.find(device => device.id === control.device);
-    if (target && control.channel) target.channels[control.channel] = on ? 'On' : 'Off';
-    else if (target) target.state = on ? 'On' : 'Off';
-  } catch {
-    failedPower = control.id;
+    pending.confirmed = result.state === 'confirmed' && result.on === on;
+  } catch (error) {
+    // A lost response or an unknown receipt can follow an applied command.
+    if (error.state && error.state !== 'unknown') {
+      failedPower = {id: control.id, message: 'Not confirmed · try again'};
+      pendingPower = null;
+    }
   } finally {
-    pendingPower = null;
+    if (pendingPower === pending) pending.until = Date.now() + powerConfirmWindow;
     if (tab === 'devices') {
       paintDevices();
       if (focused && document.activeElement === document.body) restorePowerFocus(control.id);
