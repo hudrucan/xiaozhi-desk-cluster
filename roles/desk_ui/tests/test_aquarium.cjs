@@ -138,6 +138,7 @@ async function testClusterPower() {
     assert.match(page, new RegExp('id="' + name + '"'));
   }
   assert.match(page, /Lights &amp; equipment[\s\S]*Dosing pump/);
+  assert.match(page, /Lights &amp; UV<\/span>/);
   assert.doesNotMatch(page, /type="time"/);
 
   const handlers = new Map();
@@ -183,12 +184,39 @@ async function testClusterPower() {
     device.id === 'dosing' ? {...device, channels: {...device.channels, channel_2: state}} : device)});
 
   assert.equal(requests.at(-1).url, '/api/cluster/aquarium?view=today');
-  requests.at(-1).reply({...snapshot, feeder: {feeds: [{time: '15:00', portions: 2, enabled: true}]}});
+  requests.at(-1).reply({...snapshot, devices: snapshot.devices.map(device =>
+    device.id === 'aquarium_uv' ? {...device, state: 'On'} : device),
+    feeder: {feeds: [{time: '15:00', portions: 2, enabled: true}]}});
   await settle();
   assert.equal((byId('timeline').innerHTML.match(/class="lane"/g) || []).length, 5);
   assert.equal((byId('timeline').innerHTML.match(/class="now"/g) || []).length, 5);
   assert.match(byId('timeline').innerHTML, /15:00 · 2 portions/);
   assert.equal(byId('feeder-summary').textContent, 'Next 15:00');
+  assert.equal(byId('lights-summary').textContent, '3 of 3 on');
+  assert.match(byId('lights-detail').textContent, /Bar light 15%.*Biotope LEDs.*Aquarium UV/);
+  pending.run();
+  requests.at(-1).reply({...snapshot, devices: snapshot.devices.map(device =>
+    device.id === 'biotope_leds' ? {...device, state: 'Off'} : device)});
+  await settle();
+  assert.equal(byId('lights-summary').textContent, '1 of 3 on');
+  assert.doesNotMatch(byId('lights-detail').textContent, /Biotope LEDs|Aquarium UV/);
+
+  location.hash = '#water';
+  handlers.get('hashchange')();
+  assert.match(requests.at(-1).url, /view=water|water\?days=90/);
+  requests.at(-1).reply([{id:'one', date:'2026-12-03', nh3:0, no2:0}]);
+  await settle();
+  assert.match(byId('water-trends').innerHTML, /NH3 · NO2.*Clear · 1 test/);
+  assert.doesNotMatch(byId('water-trends').innerHTML, /Clear for/);
+
+  location.hash = '#schedules';
+  handlers.get('hashchange')();
+  requests.at(-1).reply({...snapshot, devices: snapshot.devices.map(device =>
+    ['aquarium_uv', 'dosing'].includes(device.id)
+      ? {...device, schedule_status:'cloud_stale', schedule_state:'Schedule stale'} : device)});
+  await settle();
+  assert.match(byId('schedule-rows').innerHTML, /Aquarium UV.*Schedule stale.*06:00/);
+  assert.match(byId('schedule-rows').innerHTML, /Water change.*Schedule stale.*03:30/);
   location.hash = '#devices';
   handlers.get('hashchange')();
   assert.equal(requests.at(-1).url, '/api/cluster/aquarium?view=devices');

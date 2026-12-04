@@ -15,6 +15,9 @@ from urllib.parse import urlencode, urlsplit
 from config_journal import atomic, encoded
 
 INTERVAL = 600
+REFRESH_AHEAD = 3600
+REFRESH_BUDGET = 12
+FIRST_RETRY = 30
 EW = {r:f'{r}-apia.coolkit.cc' for r in ('as','eu','us','cn')}
 MI = {r:('' if r=='cn' else r+'.')+'api.io.mi.com' for r in ('cn','de','us','ru','tw','sg','in','i2')}
 MI_UA = 'Android-7.1.1-1.0.0-ONEPLUS A3010-136-ABCDEF APP/xiaomi.smarthome APPV/62830'  # serviceLogin answers 70016 without a User-Agent.
@@ -39,11 +42,12 @@ class HTTPS:
         conn=http.client.HTTPSConnection(host,timeout=min(3,budget()))
         try:
             budget();conn.request(method,path,body=body,headers=headers or {})
-            conn.sock.settimeout(min(3,budget()))
+            sock=conn.sock
+            sock.settimeout(min(3,budget()))
             response=conn.getresponse()
             raw=bytearray()
             while True:
-                conn.sock.settimeout(min(3,budget()))
+                sock.settimeout(min(3,budget()))
                 chunk=response.read1(min(16384,1048577-len(raw)))
                 if not chunk:break
                 raw.extend(chunk)
@@ -126,57 +130,69 @@ class Client:
         return obj(raw)
 
     def fetch(self,device,budget):
-        # Serializes refresh within one account without taking the device IO lane.
+        # Refresh replaces the session atomically. A read never waits for its I/O.
         with self.lock:
-            budget()
-            fetch={'ewelink':self.ewelink,'xiaomi':self.xiaomi}.get(self.provider)
-            if fetch is None:raise Unsupported()
-            was_fresh=self.session.get('expires_at',0)>time.time()+60
-            try:return fetch(device,budget)
-            except AuthExpired:
-                if not was_fresh:raise
-                # A server can revoke the access token before the locally estimated expiry.
-                # Refresh once, then repeat only the read. Never replay a device command.
-                self.session['expires_at']=0
-                budget()
-                return fetch(device,budget)
+            session=self.session
+        if session.get('expires_at',0)<=time.time():
+            raise AuthExpired()
+        try:
+            if self.provider=='ewelink':
+                return self.ewelink(device,session,budget)
+            payload={'st_id':8,'did':str(device['did']),'identify':''}
+            return mi_timers(self.xiaomi_api('/app/scene/list',payload,session,budget))
+        except AuthExpired:
+            with self.lock:
+                if self.session is session:
+                    self.session={**session,'expires_at':0}
+            raise
 
-    def ewelink(self,device,budget):
-        s=self.session;host=EW[s['region']]
-        headers={'Authorization':'Bearer '+s['at'],'X-CK-Appid':s['appid'],'Content-Type':'application/json'}
-        if s.get('expires_at',0)<=time.time()+60:
-            value=self.call('POST',host,'/v2/user/refresh',headers,json.dumps({'rt':s['rt']}).encode(),budget)
-            if value.get('error')!=0:raise AuthExpired()
-            data=value['data'];s.update(at=data['at'],rt=data['rt'],expires_at=time.time()+29*86400)
-            self.save(s);headers['Authorization']='Bearer '+s['at']
+    def refresh(self,budget):
+        with self.lock:
+            session=dict(self.session)
+        if self.provider=='ewelink':
+            self.refresh_ewelink(session,budget)
+        else:
+            self.refresh_xiaomi(session,budget)
+        budget()
+        self.save(session)
+        with self.lock:
+            self.session=session
+
+    def refresh_ewelink(self,session,budget):
+        host=EW[session['region']]
+        headers={'Authorization':'Bearer '+session['at'],'X-CK-Appid':session['appid'],
+                 'Content-Type':'application/json'}
+        value=self.call('POST',host,'/v2/user/refresh',headers,json.dumps({'rt':session['rt']}).encode(),budget)
+        if value.get('error')!=0:raise AuthExpired()
+        data=value['data']
+        session.update(at=data['at'],rt=data['rt'],expires_at=time.time()+29*86400)
+
+    def ewelink(self,device,session,budget):
+        headers={'Authorization':'Bearer '+session['at'],'X-CK-Appid':session['appid']}
         path='/v2/device/thing/status?'+urlencode({'type':1,'id':device['deviceid'],'params':'timers'})
-        value=self.call('GET',host,path,headers,None,budget)
+        value=self.call('GET',EW[session['region']],path,headers,None,budget)
         if value.get('error') in (401,402,10001):raise AuthExpired()
         if value.get('error')!=0:raise Unsupported()
         return ew_timers(value.get('data',{}).get('params'))
 
-    def xiaomi(self,device,budget):
-        return mi_timers(self.xiaomi_api('/app/scene/list',{'st_id':8,'did':str(device['did']),'identify':''},budget))
+    def refresh_xiaomi(self,s,budget):
+        cookies='userId='+s['user_id']+'; passToken='+s['pass_token']
+        raw,_=self.request('GET','account.xiaomi.com','/pass/serviceLogin?sid=xiaomiio&_json=true',
+            {'Cookie':cookies,'User-Agent':MI_UA},None,budget)
+        result=obj(raw.replace(b'&&&START&&&',b''))
+        if not result.get('ssecurity') or not result.get('location'):raise AuthExpired()
+        url=urlsplit(result['location'])
+        if url.scheme!='https' or url.hostname not in {*MI.values(),MI_STS} or url.port not in (None,443):raise AuthExpired()
+        _,headers=self.request('GET',url.hostname,url.path+('?' +url.query if url.query else ''),{'User-Agent':MI_UA},None,budget)
+        from http.cookies import SimpleCookie
+        jar=SimpleCookie()
+        for name,value in headers:
+            if name.lower()=='set-cookie':jar.load(value)
+        if 'serviceToken' not in jar:raise AuthExpired()
+        s.update(ssecurity=result['ssecurity'],service_token=jar['serviceToken'].value,
+            pass_token=result.get('passToken',s['pass_token']),expires_at=time.time()+86400)
 
-    def xiaomi_api(self,path,payload,budget):
-        s=self.session
-        if s.get('expires_at',0)<=time.time()+60:
-            cookies='userId='+s['user_id']+'; passToken='+s['pass_token']
-            raw,_=self.request('GET','account.xiaomi.com','/pass/serviceLogin?sid=xiaomiio&_json=true',
-                {'Cookie':cookies,'User-Agent':MI_UA},None,budget)
-            result=obj(raw.replace(b'&&&START&&&',b''))
-            if not result.get('ssecurity') or not result.get('location'):raise AuthExpired()
-            url=urlsplit(result['location'])
-            if url.scheme!='https' or url.hostname not in {*MI.values(),MI_STS} or url.port not in (None,443):raise AuthExpired()
-            _,headers=self.request('GET',url.hostname,url.path+('?' +url.query if url.query else ''),{'User-Agent':MI_UA},None,budget)
-            from http.cookies import SimpleCookie
-            jar=SimpleCookie()
-            for name,value in headers:
-                if name.lower()=='set-cookie':jar.load(value)
-            if 'serviceToken' not in jar:raise AuthExpired()
-            s.update(ssecurity=result['ssecurity'],service_token=jar['serviceToken'].value,
-                pass_token=result.get('passToken',s['pass_token']),expires_at=time.time()+86400)
-            self.save(s)
+    def xiaomi_api(self,path,payload,s,budget):
         nonce=base64.b64encode(os.urandom(8)+int(time.time()/60).to_bytes(4,'big')).decode()
         key=hashlib.sha256(base64.b64decode(s['ssecurity'])+base64.b64decode(nonce)).digest();signed=base64.b64encode(key).decode()
         fields={'data':json.dumps(payload,separators=(',',':'))}
@@ -202,7 +218,12 @@ class Client:
 
 class CloudSchedules:
     def __init__(self,controllers,credentials,root,request=None,monotonic=time.monotonic):
-        self.controllers=controllers;self.clock=monotonic;self.cache={};self.due={};self.lock=threading.Lock()
+        self.controllers=controllers
+        self.clock=monotonic
+        self.cache={}
+        self.fetch_retry={}
+        self.refresh_retry={}
+        self.refresh_failed=set()
         credentials=credentials if isinstance(credentials,dict) else {}
         self.clients={};self.devices=credentials.get('devices',{})
         if not isinstance(self.devices,dict):self.devices={}
@@ -223,41 +244,101 @@ class CloudSchedules:
             self.clients[provider]=Client(provider,session,request,save)
 
     def metadata(self,ident,generation):
-        with self.lock:item=self.cache.get(ident)
+        item=self.cache.get(ident)
         if not item or item[0]!=generation:return {}
-        value=copy.deepcopy(item[1])
-        if self.clock()-item[2]>INTERVAL+30:return {'schedule_status':'cloud_stale'}
+        _,value,stamp=item
+        value=copy.deepcopy(value)
+        declaration=self.devices.get(ident)
+        provider=declaration.get('provider') if isinstance(declaration,dict) else None
+        failed=isinstance(provider,str) and provider in self.refresh_failed
+        if 'schedule_updated_at' in value and (failed or self.clock()-stamp>INTERVAL+30):
+            value['schedule_status']='cloud_stale'
         return value
+
+    @staticmethod
+    def owns(controller,generation):
+        return controller.owned() and controller.generation==generation and controller.eligible()
+
+    def budget(self,controller,generation,seconds):
+        deadline=self.clock()+seconds
+        def remaining():
+            left=min(deadline-self.clock(),controller.until-controller.clock()-1)
+            if left<=0 or not self.owns(controller,generation):
+                raise TimeoutError('Cloud ownership/deadline lost')
+            return left
+        return remaining
+
+    async def refresh_once(self):
+        # One refresh per account on this node, even for several owned devices.
+        visited=set()
+        for ident,declaration in self.devices.items():
+            controller=self.controllers.get(ident)
+            if controller is None or not isinstance(declaration,dict):continue
+            generation=controller.generation
+            if not self.owns(controller,generation):continue
+            provider=declaration.get('provider')
+            if not isinstance(provider,str):continue
+            client=self.clients.get(provider)
+            if client is None or provider in visited:continue
+            visited.add(provider)
+            due,delay=self.refresh_retry.get(provider,(0,FIRST_RETRY))
+            if self.clock()<due:continue
+            try:
+                if client.session.get('expires_at',0)>time.time()+REFRESH_AHEAD:continue
+                budget=self.budget(controller,generation,REFRESH_BUDGET)
+                budget()
+                await asyncio.to_thread(client.refresh,budget)
+            except Exception:
+                if self.owns(controller,generation):
+                    self.refresh_failed.add(provider)
+                    self.refresh_retry[provider]=(self.clock()+delay,min(INTERVAL,delay*2))
+            else:
+                self.refresh_failed.discard(provider)
+                self.refresh_retry[provider]=(self.clock()+FIRST_RETRY,FIRST_RETRY)
 
     async def once(self):
         from toggle_contract import schedules
         for ident,declaration in self.devices.items():
             controller=self.controllers.get(ident)
-            if not controller or not controller.owned() or not controller.eligible():continue
-            generation=controller.generation;key=(ident,generation)
-            if self.clock()<self.due.get(key,0):continue
-            self.due={k:v for k,v in self.due.items() if k[0]!=ident}
-            self.due[key]=self.clock()+INTERVAL
-            deadline=self.clock()+4
-            def budget():
-                if (not controller.owned() or controller.generation!=generation
-                        or not controller.eligible() or self.clock()>=deadline
-                        or controller.until-controller.clock()<=1):raise TimeoutError('Cloud ownership/deadline lost')
-                return min(deadline-self.clock(),controller.until-controller.clock()-1)
+            if controller is None:continue
+            generation=controller.generation
+            if not self.owns(controller,generation):continue
+            previous_generation,due,delay=self.fetch_retry.get(ident,(None,0,FIRST_RETRY))
+            if previous_generation!=generation:
+                due,delay=0,FIRST_RETRY
+            if self.clock()<due:continue
+            budget=self.budget(controller,generation,4)
+            status='cloud'
             try:
+                budget()
                 if not isinstance(declaration,dict):raise Unsupported()
                 rows=await asyncio.to_thread(self.clients[declaration['provider']].fetch,declaration,budget)
                 budget()
                 for row in rows:row.setdefault('timezone',declaration.get('timezone','Asia/Ho_Chi_Minh'))
                 value=schedules(dict(timers=rows,schedule_status='cloud',schedule_updated_at=time.time()))
-            except AuthExpired:value={'schedule_status':'cloud_auth_expired'}
-            except Unsupported:value={'schedule_status':'cloud_not_supported'}
-            except Exception:value={'schedule_status':'cloud_error'}
-            if controller.owned() and controller.generation==generation and controller.eligible():
-                with self.lock:self.cache[ident]=(generation,value,self.clock())
+            except AuthExpired:status='cloud_auth_expired'
+            except Unsupported:status='cloud_not_supported'
+            except Exception:status='cloud_error'
+            if not self.owns(controller,generation):continue
+            now=self.clock()
+            if status=='cloud':
+                self.fetch_retry[ident]=(generation,now+INTERVAL,FIRST_RETRY)
+            else:
+                if status=='cloud_not_supported':
+                    delay=INTERVAL
+                self.fetch_retry[ident]=(generation,now+delay,min(INTERVAL,delay*2))
+                last=self.cache.get(ident)
+                if last and last[0]==generation and 'schedule_updated_at' in last[1]:
+                    _,value,now=last
+                    value=dict(value,schedule_status='cloud_stale')
+                else:
+                    value={'schedule_status':status}
+            self.cache[ident]=(generation,value,now)
 
     async def run(self,stop):
-        while not stop.is_set():
-            await self.once()
-            try:await asyncio.wait_for(stop.wait(),1)
-            except TimeoutError:pass
+        async def poll(action):
+            while not stop.is_set():
+                await action()
+                try:await asyncio.wait_for(stop.wait(),1)
+                except TimeoutError:pass
+        await asyncio.gather(poll(self.once),poll(self.refresh_once))

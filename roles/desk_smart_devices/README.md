@@ -656,12 +656,19 @@ certify actual firmware power control, broker ACL enforcement, or real HA SDK.
 
 Cloud schedules are display data. They do not execute, repair or synchronize
 schedules. Device/app schedules and all power toggle behavior remain separate.
-The current device owner fetches at most once per 600 seconds per ownership
-generation, on a separate thread lane. Other voters never fetch that device.
-Generation/eligibility/deadline checks bracket IO; results expire after 630
-seconds. Socket timeouts are at most three seconds, with a four-second fetch
-budget. System DNS and an in-flight thread cannot be forcibly cancelled; the
-local polling/event loop remains independent.
+The current device owner fetches every 600 seconds while reads succeed.
+Authentication and transport failures retry after 30 seconds, doubling to
+600 seconds. The last successful list and timestamp remain available as
+`cloud_stale` after a failure or after 630 seconds without a good read. The
+cache lasts for the current ownership generation and lives in memory.
+
+Xiaomi and eWeLink refresh sessions in a separate background lane when the
+estimated expiry is within one hour. A schedule read can use the existing
+session while refresh runs. Refresh and fetch have independent retry timers
+and budgets of up to 12 and four seconds respectively, limited by ownership.
+Socket timeouts are at most three seconds. Ownership checks bracket I/O.
+System DNS and an in-flight thread cannot be cancelled forcibly. Local polling
+continues independently.
 
 `cloud_schedules.py` permits only these operations over verified HTTPS, without
 proxies or redirects:

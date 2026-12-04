@@ -205,7 +205,8 @@ class Metadata:
                     if clock()-cache.at > METADATA_STALE:
                         value = json.loads(body)
                         for device in value['devices']:
-                            device.update(owner=None,generation=None,available=False,state='unknown',observed_at=None,observed={})
+                            device.update(owner=None,generation=None,available=False,state='unknown',observed_at=None,
+                                          observed_at_by_capability={},observed={})
                             device.pop('metadata',None)
                         body = json.dumps(value).encode()
                 self.send_response(200)
@@ -241,6 +242,7 @@ async def serve(c,secrets,root='/var/lib/desk-smart-devices',connect=None,cloud_
     cloud=CloudSchedules(controllers,cloud_credentials or {},root)
     notifications = Notifications(c['ntfy']) if c.get('ntfy') else None
     metadata = Metadata()
+    transport.refresh_status = lambda: metadata.update(controllers, cloud)
     server = http.server.HTTPServer((c['bind'],c['port']),metadata.handler())
     server.timeout = .5
     # Single bounded HTTP lane; socket timeout prevents stalled clients holding it forever.

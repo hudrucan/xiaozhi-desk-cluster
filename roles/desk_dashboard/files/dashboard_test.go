@@ -1156,6 +1156,12 @@ func TestAquariumCacheInvalidatesPeersWithInflightRead(t *testing.T) {
 	})}
 	inflight := peerDashboard.readAquarium()
 	<-started
+	peerDashboard.aquariumMu.Lock()
+	inflight.expires = time.Now().Add(-time.Millisecond)
+	peerDashboard.aquariumMu.Unlock()
+	if peerDashboard.readAquarium() != inflight {
+		t.Fatal("an expired in-flight cache entry spawned a duplicate owner probe")
+	}
 	writerDashboard.invalidateAquariumPeers(context.Background())
 	close(release)
 	<-inflight.ready
@@ -1295,13 +1301,38 @@ func TestAquariumProjectionFreshnessAndScheduleAllowlist(t *testing.T) {
 		light[0].Color != "#112233" || light[1].Color != "" || light[1].Brightness != nil {
 		t.Fatalf("invalid light schedule: %+v", light)
 	}
-	if len(devices[2].Timers) != 0 || len(devices[3].Timers) != 1 || devices[3].Timers[0].Channel != "channel_2" {
+	if len(devices[2].Timers) != 1 || devices[2].ScheduleStatus != "cloud_stale" ||
+		len(devices[3].Timers) != 1 || devices[3].Timers[0].Channel != "channel_2" {
 		t.Fatal("wrong cloud schedule freshness or selection", devices)
 	}
 	raw, _ := json.Marshal(devices)
 	for _, key := range []string{"owner", "deviceid", "secret", "private", "printer_3d"} {
 		if bytes.Contains(raw, []byte(key)) {
 			t.Errorf("%q escaped the allowlist: %s", key, raw)
+		}
+	}
+}
+
+func TestAquariumKeepsStaleTimersOnlyInSchedulesView(t *testing.T) {
+	for _, stamp := range []float64{1199, 0, 1201} {
+		device := AquariumDevice{ID: "aquarium_uv", State: "On"}
+		device.setSchedule(map[string]any{"metadata": map[string]any{"power": map[string]any{
+			"schedule_status": "cloud_stale", "schedule_updated_at": stamp,
+			"timers": []any{map[string]any{"at": "06:00", "action": "off", "enabled": true}},
+		}}}, 1200)
+		snapshot := AquariumSnapshot{Devices: []AquariumDevice{device}}
+		schedule := filterAquariumView(snapshot, "schedules")["devices"].([]map[string]any)[0]
+		timers := schedule["timers"].([]AquariumTimer)
+		if schedule["schedule_status"] != "cloud_stale" || schedule["schedule_state"] != "Schedule stale" ||
+			(stamp == 1199 && (len(timers) != 1 || timers[0].At != "06:00")) ||
+			(stamp != 1199 && len(timers) != 0) {
+			t.Fatalf("wrong stale schedule for stamp %v: %#v", stamp, schedule)
+		}
+		for _, view := range []string{"today", "devices"} {
+			row := filterAquariumView(snapshot, view)["devices"].([]map[string]any)[0]
+			if row["timers"] != nil || row["state"] != "On" {
+				t.Fatalf("%s used a stale timer or changed live power: %#v", view, row)
+			}
 		}
 	}
 }
@@ -1575,6 +1606,122 @@ func TestAquariumLogSocketValidationAndQuorum(t *testing.T) {
 		invalidated := tc.method != http.MethodGet && tc.status < 300
 		if invalidated && dashboard.aquariumRead != nil || !invalidated && dashboard.aquariumRead != cache {
 			t.Errorf("unexpected cache state after %s %s returned %d", tc.method, tc.suffix, w.Code)
+		}
+	}
+}
+
+func TestAquariumConfirmedReadUsesOwnerOrShortLivedOverlay(t *testing.T) {
+	writer := Member{ID: "deskb1x", Private: "10.1.0.1"}
+	owner := Member{ID: "deskb2x", Private: "10.1.0.2"}
+	for _, tc := range []struct {
+		name, want                        string
+		ownerOn, newer, timedOut, expired bool
+	}{
+		{name: "older owner sample", want: "On"},
+		{name: "probe timeout", want: "On", timedOut: true},
+		{name: "owner caught up", want: "On", ownerOn: true},
+		{name: "owner changed again", want: "Off", newer: true},
+		{name: "confirmation expired", want: "Off", expired: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := Dashboard{config: Config{Node: writer.ID, Members: []Member{writer, owner}}, member: writer}
+			confirmed := time.Now().Add(-time.Second)
+			if tc.expired {
+				confirmed = confirmed.Add(-aquariumConfirmWindow)
+			}
+			on, channel := true, "channel_3"
+			entry := aquariumExpectation{
+				aquariumToggle: aquariumToggle{Device: "dosing", Channel: &channel, On: &on},
+				ConfirmedAt:    confirmed, Until: confirmed.Add(aquariumConfirmWindow),
+			}
+			var ownerProbes int
+			d.client = &http.Client{Transport: aquariumTransport(func(req *http.Request) (*http.Response, error) {
+				power := false
+				stamp := aquariumTimestamp(confirmed.Add(-time.Second))
+				channelStamp := stamp
+				if req.URL.Hostname() == owner.Private {
+					ownerProbes++
+					if tc.timedOut {
+						return nil, context.DeadlineExceeded
+					}
+					power = tc.ownerOn
+					if tc.newer {
+						channelStamp = aquariumTimestamp(confirmed.Add(time.Millisecond))
+					}
+				}
+				// Regular reads would skip the direct probe because metadata is present.
+				raw := fmt.Sprintf(`{"write_enabled":true,"devices":[{"device":"dosing","area":"aquarium",
+					"owner":%q,"generation":"gen","available":true,"state":"available","observed_at":%f,
+					"observed_at_by_capability":{"channel_3":%f},"observed":{"channel_3":%t,"channel_4":false},"metadata":{}}]}`,
+					owner.ID, stamp, channelStamp, power)
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(raw))}, nil
+			})}
+			d.invalidateAquarium(&entry)
+			start := time.Now()
+			read := d.readAquarium()
+			<-read.ready
+			for _, dev := range read.snapshot.Devices {
+				if dev.ID == "dosing" {
+					if dev.Channels["channel_3"] != tc.want || dev.Channels["channel_4"] != "Off" {
+						t.Fatalf("wanted %s for channel_3 only: %+v", tc.want, dev.Channels)
+					}
+				}
+			}
+			if tc.expired {
+				if ownerProbes != 0 {
+					t.Fatal("expired confirmation forced a probe")
+				}
+			} else if ownerProbes != 1 || read.expires.After(start.Add(310*time.Millisecond)) {
+				t.Fatalf("owner probes=%d, cache duration=%v", ownerProbes, read.expires.Sub(start))
+			}
+			if tc.newer && d.hasAquariumExpectation(entry) {
+				t.Fatal("newer contrary sample did not retire the overlay")
+			}
+		})
+	}
+}
+
+func TestAquariumConfirmationReplicatesWithBoundedBudget(t *testing.T) {
+	writer := Member{ID: "deskb1x", Private: "10.1.0.1"}
+	peer := Member{ID: "deskb2x", Private: "10.1.0.2"}
+	members := []Member{writer, peer}
+	d := Dashboard{config: Config{Node: writer.ID, Members: members, Port: 8010}}
+	p := Dashboard{config: Config{Node: peer.ID, Members: members}, aquariumRead: &aquariumRead{}}
+	on := false
+	now := time.Now()
+	entry := aquariumExpectation{aquariumToggle: aquariumToggle{Device: "aquarium_uv", On: &on}, ConfirmedAt: now, Until: now.Add(aquariumConfirmWindow)}
+	d.client = &http.Client{Transport: aquariumTransport(func(req *http.Request) (*http.Response, error) {
+		deadline, ok := req.Context().Deadline()
+		if !ok || time.Until(deadline) > 150*time.Millisecond || req.URL.Path != aquariumInvalidatePath ||
+			req.Header.Get("Content-Type") != "application/json" {
+			t.Error("unexpected peer request or deadline")
+		}
+		req.RemoteAddr = writer.Private + ":4321"
+		w := httptest.NewRecorder()
+		p.handle(w, req)
+		if w.Code != http.StatusNoContent {
+			t.Errorf("peer replied %d: %s", w.Code, w.Body)
+		}
+		return w.Result(), nil
+	})}
+	d.invalidateAquariumPeers(context.Background(), &entry)
+	if !d.hasAquariumExpectation(entry) || !p.hasAquariumExpectation(entry) || p.aquariumRead != nil {
+		t.Fatal("confirmation was not installed and cached peer read removed")
+	}
+	raw, _ := json.Marshal(entry)
+	for _, bad := range []struct {
+		address, body string
+		code          int
+	}{
+		{"127.0.0.1:4321", string(raw), http.StatusForbidden},
+		{writer.Private + ":4321", string(raw) + " {}", http.StatusBadRequest},
+	} {
+		req := httptest.NewRequest(http.MethodPost, aquariumInvalidatePath, strings.NewReader(bad.body))
+		req.RemoteAddr = bad.address
+		w := httptest.NewRecorder()
+		p.handle(w, req)
+		if w.Code != bad.code {
+			t.Errorf("request from %s returned %d, want %d", bad.address, w.Code, bad.code)
 		}
 	}
 }

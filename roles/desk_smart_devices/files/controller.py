@@ -164,6 +164,7 @@ class Controller:
         return dict(device=self.device, area=self.area, owner=owner, generation=head.get('generation') if owner else None,
                     available=available, state='available' if available else 'unknown',
                     observed_at=observation.get('observed_at') if available else None,
+                    observed_at_by_capability=observation.get('observed_at_by_capability',{}) if available else {},
                     observed=observation.get('observed',{}) if available else {})
 
     async def run(self, stop):

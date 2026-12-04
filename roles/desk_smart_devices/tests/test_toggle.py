@@ -294,6 +294,7 @@ class AquariumRPC(unittest.IsolatedAsyncioTestCase):
         self.sent = []
         self.on_flush = lambda: None
         self.drop_reply = False
+        self.before_reply = lambda: None
         fixture = self
 
         class Bus:
@@ -311,6 +312,7 @@ class AquariumRPC(unittest.IsolatedAsyncioTestCase):
                     await fixture.server.received(msg, self)
                 elif not fixture.drop_reply:
                     fixture.assertEqual(subject, self.reply)
+                    fixture.before_reply()
                     await self.callback(msg)
 
             async def close(self):
@@ -321,6 +323,39 @@ class AquariumRPC(unittest.IsolatedAsyncioTestCase):
             return Bus()
 
         self.bridge = AquariumSubmit(self.config, self.controllers, connect)
+
+    async def test_status_publishes_fresh_observation_before_signed_confirmation(self):
+        import io
+        from service import Metadata
+
+        metadata = Metadata()
+        self.worker.observations['power'] = dict(generation=GEN, at=clock(),
+                                                observed_at=time.time()-1, value=False)
+        self.controller.node = 'deskb2x'
+        self.controller.public = lambda: dict(self.worker.status(), owner='deskb2x')
+        metadata.update(self.controllers)
+        self.server.refresh_status = lambda: metadata.update(self.controllers)
+
+        def status():
+            handler = types.SimpleNamespace(path='/status', wfile=io.BytesIO(),
+                send_response=lambda code: self.assertEqual(code, 200),
+                send_header=lambda *args: None, end_headers=lambda: None)
+            metadata.handler().do_GET(handler)
+            return json.loads(handler.wfile.getvalue())['devices'][0]
+
+        initial = status()
+        self.assertIs(initial['observed']['power'], False)
+
+        def check_status():
+            row = status()
+            self.assertIs(row['observed']['power'], True)
+            self.assertGreater(row['observed_at'], initial['observed_at'])
+            self.assertEqual(row['observed_at_by_capability']['power'], row['observed_at'])
+
+        self.before_reply = check_status
+        response = await self.bridge.submit(dict(device='aquarium_uv', on=True))
+        self.assertEqual(response, dict(state='confirmed', on=True))
+        self.assertEqual(len(self.driver.sent), 1)
 
     async def test_aquarium_submission_uses_signed_owner_rpc_and_device_read_back(self):
         for on in [True, False]:

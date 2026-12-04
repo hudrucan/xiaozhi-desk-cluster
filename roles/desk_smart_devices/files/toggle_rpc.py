@@ -11,8 +11,9 @@ from worker import PREFIX
 
 
 class ToggleRPC:
-    def __init__(self,config,controllers):
+    def __init__(self,config,controllers,refresh_status=None):
         self.c,self.controllers=config,controllers
+        self.refresh_status=refresh_status
         self.jobs={};self.nonces={};self.tasks=set()
 
     async def received(self,msg,bus):
@@ -74,6 +75,9 @@ class ToggleRPC:
 
     async def run(self,worker,job,deadline):
         result=await asyncio.to_thread(worker.execute,dict(job['request'],action='set'),deadline)
+        if result['state'] == 'confirmed' and self.refresh_status is not None:
+            # The HTTP thread serves cached bytes. Publish the new snapshot before the signed reply.
+            self.refresh_status()
         job.update(done=True,at=clock(),result=result)
         return copy.deepcopy(result)
 

@@ -19,6 +19,7 @@ class SharedRPC:
         self.connect = connect
         self.bus = None
         self.aquarium = None
+        self.refresh_status = None
         self.pending, self.nonces = {},{}
 
     async def start(self):
@@ -34,7 +35,7 @@ class SharedRPC:
                                  pending_msgs_limit=64,pending_bytes_limit=3 * MAX_DOCUMENT)
         if self.c.get('write_enabled'):
             from toggle_rpc import ToggleRPC
-            self.toggles=ToggleRPC(self.c,self.controllers)
+            self.toggles=ToggleRPC(self.c,self.controllers,self.refresh_status)
             async def toggle(msg):await self.toggles.received(msg,self.bus)
             await self.bus.subscribe(PREFIX+'.set.'+self.node,cb=toggle,
                                      pending_msgs_limit=8,pending_bytes_limit=16384)

@@ -53,6 +53,7 @@ class Worker:
                     owned=owned, available=bool(fresh), draining=self.draining,
                     capabilities={k:v.public() for k,v in self.driver.capabilities.items()},
                     availability={k:k in fresh for k in self.driver.capabilities}, observed=fresh,
+                    observed_at_by_capability={cap: observations[cap]['observed_at'] for cap in fresh},
                     fresh_for=min((15-(self.clock()-obs['at']) for cap,obs in observations.items() if cap in fresh), default=0),
                     observed_at=min((obs['observed_at'] for cap,obs in observations.items() if cap in fresh), default=None))
 

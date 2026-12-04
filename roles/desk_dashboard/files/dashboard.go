@@ -451,6 +451,9 @@ type Dashboard struct {
 	aquariumMu       sync.Mutex
 	aquariumMeta     map[string]aquariumMetaEntry
 	aquariumRead     *aquariumRead
+	aquariumExpected map[string]aquariumExpectation
+	aquariumDebug    bool
+	aquariumDebugAt  time.Time
 	uiScripts        uiScripts
 	cameras          cameraService
 }
@@ -1803,6 +1806,8 @@ const aquariumProbeTimeout = 350 * time.Millisecond
 const aquariumTogglePath = "/api/cluster/aquarium/toggle"
 const aquariumSubmitTimeout = 4400 * time.Millisecond
 const aquariumReadTTL = 2 * time.Second
+const aquariumConfirmWindow = 5 * time.Second
+const aquariumConfirmReadTTL = 300 * time.Millisecond
 const aquariumInvalidatePath = "/internal/aquarium/invalidate"
 
 var aquariumDosingChannels = [...]string{"channel_1", "channel_2", "channel_3", "channel_4"}
@@ -1903,15 +1908,39 @@ func (d *Dashboard) reuseAquariumMetadata(rows map[string]map[string]any, now ti
 	}
 }
 
-func (d *Dashboard) aquarium(ctx context.Context) (AquariumSnapshot, bool) {
+func (d *Dashboard) aquarium(ctx context.Context, expected []aquariumExpectation) (AquariumSnapshot, bool) {
 	members := []Member{d.member}
 	for _, m := range d.config.Members {
 		if m.ID != d.member.ID {
 			members = append(members, m)
 		}
 	}
-	var rows map[string]map[string]any
+	rows := make(map[string]map[string]any)
 	var writeEnabled bool
+	probes := make(map[string]map[string]map[string]any, len(members))
+	probe := func(m Member) map[string]map[string]any {
+		if result, ok := probes[m.ID]; ok {
+			return result
+		}
+		request, cancel := context.WithTimeout(ctx, aquariumProbeTimeout)
+		payload := d.get(request, "http://"+net.JoinHostPort(m.Private, "20227")+"/status")
+		timedOut := request.Err() == context.DeadlineExceeded
+		cancel()
+		if m.ID == d.member.ID {
+			writeEnabled = payload["write_enabled"] == true
+		}
+		if payload == nil && m.ID != d.member.ID {
+			for _, row := range rows {
+				if row["owner"] == m.ID {
+					d.aquariumProbeFallback(m.ID, timedOut)
+					break
+				}
+			}
+		}
+		result := aquariumRows(payload)
+		probes[m.ID] = result
+		return result
+	}
 	for _, m := range members {
 		if ctx.Err() != nil {
 			break
@@ -1928,15 +1957,11 @@ func (d *Dashboard) aquarium(ctx context.Context) (AquariumSnapshot, bool) {
 		if len(rows) != 0 && len(missing) == 0 {
 			continue
 		}
-		probe, cancel := context.WithTimeout(ctx, aquariumProbeTimeout)
-		payload := d.get(probe, "http://"+net.JoinHostPort(m.Private, "20227")+"/status")
-		cancel()
-		if m.ID == d.member.ID {
-			writeEnabled = payload["write_enabled"] == true
-		}
-		candidate := aquariumRows(payload)
+		candidate := probe(m)
 		if len(rows) == 0 {
-			rows = candidate
+			if candidate != nil {
+				rows = candidate
+			}
 			continue
 		}
 		now := float64(time.Now().UnixNano()) / 1e9
@@ -1956,11 +1981,57 @@ func (d *Dashboard) aquarium(ctx context.Context) (AquariumSnapshot, bool) {
 			}
 		}
 	}
+	// A recent successful write can race a replica snapshot. Compare the
+	// owner directly even when schedule metadata was already available.
+	var overlays []aquariumExpectation
+	for _, entry := range expected {
+		if !time.Now().Before(entry.Until) {
+			continue
+		}
+		old := rows[entry.Device]
+		now := aquariumTimestamp(time.Now())
+		state, stamp := entry.sample(old, now)
+		confirmedAt := aquariumTimestamp(entry.ConfirmedAt)
+		if state != entry.state() {
+			for _, member := range members {
+				if owner, _ := old["owner"].(string); owner != "" && owner != member.ID {
+					continue
+				}
+				row := probe(member)[entry.Device]
+				if row["owner"] != member.ID {
+					continue
+				}
+				ownerState, ownerStamp := entry.sample(row, aquariumTimestamp(time.Now()))
+				if ownerState == "Unknown" || ownerStamp < stamp {
+					continue
+				}
+				if ownerState == entry.state() || ownerStamp > confirmedAt {
+					rows[entry.Device] = row
+					break
+				}
+			}
+		}
+		state, stamp = entry.sample(rows[entry.Device], aquariumTimestamp(time.Now()))
+		if state != entry.state() && time.Now().Before(entry.Until) {
+			if state != "Unknown" && stamp > confirmedAt {
+				d.retireAquariumExpectation(entry)
+			} else {
+				overlays = append(overlays, entry)
+			}
+		}
+	}
 	d.reuseAquariumMetadata(rows, time.Now())
 	now := float64(time.Now().UnixNano()) / 1e9
 	snapshot := projectAquarium(rows, now)
 	snapshot.WriteEnabled = writeEnabled
-	return snapshot, len(rows) != 0
+	ok := len(rows) != 0
+	for _, entry := range overlays {
+		if time.Now().Before(entry.Until) && d.hasAquariumExpectation(entry) {
+			entry.overlay(&snapshot)
+			ok = true
+		}
+	}
+	return snapshot, ok
 }
 
 func projectAquarium(rows map[string]map[string]any, now float64) AquariumSnapshot {
@@ -2019,6 +2090,112 @@ type aquariumToggle struct {
 	Device  string  `json:"device"`
 	Channel *string `json:"channel,omitempty"`
 	On      *bool   `json:"on"`
+}
+
+// A confirmation covers only one power capability and stays private to the mesh.
+type aquariumExpectation struct {
+	aquariumToggle
+	ConfirmedAt time.Time `json:"confirmed_at"`
+	Until       time.Time `json:"until"`
+	retired     bool
+}
+
+func (e aquariumExpectation) key() string {
+	if e.Channel != nil {
+		return e.Device + "/" + *e.Channel
+	}
+	return e.Device
+}
+
+func (e aquariumExpectation) state() string { return aquariumPowerState(*e.On) }
+
+func aquariumTimestamp(t time.Time) float64 { return float64(t.UnixNano()) / 1e9 }
+
+func (e aquariumExpectation) sample(row map[string]any, now float64) (string, float64) {
+	if row["available"] != true || row["state"] != "available" || !aquariumFresh(row, now) {
+		return "Unknown", 0
+	}
+	capability := "power"
+	if e.Channel != nil {
+		capability = *e.Channel
+	}
+	observed, _ := row["observed"].(map[string]any)
+	value := observed[capability]
+	if e.Device == "bar_light" {
+		if value == nil {
+			capability = "light"
+			value = observed[capability]
+		}
+		if light, ok := value.(map[string]any); ok {
+			value = light["on"]
+		}
+	}
+	stamp, _ := row["observed_at"].(float64)
+	if stamps, ok := row["observed_at_by_capability"].(map[string]any); ok {
+		if at, ok := stamps[capability].(float64); ok && at >= stamp && at <= now {
+			stamp = at
+		}
+	}
+	return aquariumPowerState(value), stamp
+}
+
+func (e aquariumExpectation) overlay(snapshot *AquariumSnapshot) {
+	for i := range snapshot.Devices {
+		device := &snapshot.Devices[i]
+		if device.ID != e.Device {
+			continue
+		}
+		if e.Channel == nil {
+			device.State = e.state()
+			return
+		}
+		if device.Channels == nil {
+			device.Channels = make(map[string]string, len(aquariumDosingChannels))
+		}
+		device.Channels[*e.Channel] = e.state()
+		device.State = "Unknown"
+		for _, value := range device.Channels {
+			if value == "On" || value == "Off" && device.State == "Unknown" {
+				device.State = value
+			}
+		}
+		return
+	}
+}
+
+func (d *Dashboard) hasAquariumExpectation(e aquariumExpectation) bool {
+	d.aquariumMu.Lock()
+	defer d.aquariumMu.Unlock()
+	current := d.aquariumExpected[e.key()]
+	return !current.retired && current.ConfirmedAt.Equal(e.ConfirmedAt)
+}
+
+func (d *Dashboard) retireAquariumExpectation(e aquariumExpectation) {
+	d.aquariumMu.Lock()
+	defer d.aquariumMu.Unlock()
+	if current := d.aquariumExpected[e.key()]; current.ConfirmedAt.Equal(e.ConfirmedAt) {
+		current.retired = true
+		d.aquariumExpected[e.key()] = current
+	}
+}
+
+func (d *Dashboard) aquariumProbeFallback(node string, timedOut bool) {
+	if !d.aquariumDebug {
+		return
+	}
+	d.aquariumMu.Lock()
+	now := time.Now()
+	if now.Sub(d.aquariumDebugAt) < time.Minute {
+		d.aquariumMu.Unlock()
+		return
+	}
+	d.aquariumDebugAt = now
+	d.aquariumMu.Unlock()
+	reason := "status unavailable"
+	if timedOut {
+		reason = "probe timeout"
+	}
+	fmt.Fprintf(os.Stderr, "DEBUG Aquarium using local fleet snapshot: owner %s %s\n", node, reason)
 }
 
 func decodeAquariumToggle(body io.Reader) (aquariumToggle, error) {
@@ -2177,7 +2354,10 @@ func (d *Dashboard) handleAquariumToggle(w http.ResponseWriter, r *http.Request)
 	status := http.StatusServiceUnavailable
 	switch result.State {
 	case "confirmed":
-		d.invalidateAquariumPeers(r.Context())
+		confirmed := time.Now()
+		d.invalidateAquariumPeers(r.Context(), &aquariumExpectation{
+			aquariumToggle: toggle, ConfirmedAt: confirmed, Until: confirmed.Add(aquariumConfirmWindow),
+		})
 		status = http.StatusOK
 	case "busy", "mismatch", "rejected":
 		if result.State == "mismatch" {
@@ -2243,6 +2423,9 @@ func filterAquariumView(snapshot AquariumSnapshot, view string) map[string]any {
 			continue
 		}
 		row := map[string]any{"id": device.ID, "name": device.Name, "timers": device.Timers}
+		if view != "schedules" && device.ScheduleStatus == "cloud_stale" {
+			row["timers"] = nil
+		}
 		if view != "schedules" {
 			row["state"] = device.State
 		}
@@ -2276,12 +2459,37 @@ type aquariumRead struct {
 func (d *Dashboard) readAquarium() *aquariumRead {
 	d.aquariumMu.Lock()
 	defer d.aquariumMu.Unlock()
-	if cached := d.aquariumRead; cached != nil && time.Now().Before(cached.expires) {
-		return cached
+	now := time.Now()
+	if cached := d.aquariumRead; cached != nil {
+		select {
+		case <-cached.ready:
+			if now.Before(cached.expires) {
+				return cached
+			}
+		default:
+			// A short TTL can elapse during an owner probe. Share the in-flight
+			// read instead of starting another probe for each browser request.
+			return cached
+		}
+	}
+	expires := now.Add(aquariumReadTTL)
+	var expected []aquariumExpectation
+	for key, entry := range d.aquariumExpected {
+		if !now.Before(entry.Until) {
+			delete(d.aquariumExpected, key)
+		} else if !entry.retired {
+			expected = append(expected, entry)
+			if short := now.Add(aquariumConfirmReadTTL); short.Before(expires) {
+				expires = short
+			}
+			if entry.Until.Before(expires) {
+				expires = entry.Until
+			}
+		}
 	}
 	read := &aquariumRead{
 		ready:   make(chan struct{}),
-		expires: time.Now().Add(aquariumReadTTL),
+		expires: expires,
 		views:   make(map[string]func() []byte, 4),
 	}
 	loadLog := func(command string) json.RawMessage {
@@ -2326,21 +2534,35 @@ func (d *Dashboard) readAquarium() *aquariumRead {
 	d.aquariumRead = read
 	go func() {
 		// Shared reads have bounded probes and survive the first client's disconnect.
-		read.snapshot, read.ok = d.aquarium(context.Background())
+		read.snapshot, read.ok = d.aquarium(context.Background(), expected)
 		close(read.ready)
 	}()
 	return read
 }
 
-func (d *Dashboard) invalidateAquarium() {
+func (d *Dashboard) invalidateAquarium(expected *aquariumExpectation) {
 	d.aquariumMu.Lock()
+	if expected != nil && time.Now().Before(expected.Until) {
+		if d.aquariumExpected == nil {
+			d.aquariumExpected = make(map[string]aquariumExpectation)
+		}
+		if old := d.aquariumExpected[expected.key()]; expected.ConfirmedAt.After(old.ConfirmedAt) {
+			d.aquariumExpected[expected.key()] = *expected
+		}
+	}
 	// Detach in-flight reads so they cannot repopulate the cache after a write.
 	d.aquariumRead = nil
 	d.aquariumMu.Unlock()
 }
 
-func (d *Dashboard) invalidateAquariumPeers(ctx context.Context) {
-	d.invalidateAquarium()
+func (d *Dashboard) invalidateAquariumPeers(ctx context.Context, entries ...*aquariumExpectation) {
+	var expected *aquariumExpectation
+	var body []byte
+	if len(entries) != 0 {
+		expected = entries[0]
+		body, _ = json.Marshal(expected)
+	}
+	d.invalidateAquarium(expected)
 	// The VIP can send the immediate read-back to any healthy dashboard.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 150*time.Millisecond)
 	defer cancel()
@@ -2353,9 +2575,12 @@ func (d *Dashboard) invalidateAquariumPeers(ctx context.Context) {
 		go func() {
 			defer peers.Done()
 			url := "http://" + net.JoinHostPort(member.Private, strconv.Itoa(d.config.Port)) + aquariumInvalidatePath
-			req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, nil)
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 			if err != nil {
 				return
+			}
+			if expected != nil {
+				req.Header.Set("Content-Type", "application/json")
 			}
 			if res, err := d.client.Do(req); err == nil {
 				res.Body.Close()
@@ -2363,6 +2588,44 @@ func (d *Dashboard) invalidateAquariumPeers(ctx context.Context) {
 		}()
 	}
 	peers.Wait()
+}
+
+func (d *Dashboard) receiveAquariumInvalidation(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		http.Error(w, "Method not supported.", http.StatusMethodNotAllowed)
+		return
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 512))
+	decoder.DisallowUnknownFields()
+	var entry aquariumExpectation
+	err := decoder.Decode(&entry)
+	if err == io.EOF {
+		d.invalidateAquarium(nil)
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	host, _, _ := net.SplitHostPort(r.RemoteAddr)
+	meshPeer := false
+	for _, member := range d.config.Members {
+		meshPeer = meshPeer || host == member.Private
+	}
+	if !meshPeer {
+		http.Error(w, "Peer confirmation requires a mesh address.", http.StatusForbidden)
+		return
+	}
+	var extra any
+	toggle, _ := json.Marshal(entry.aquariumToggle)
+	_, invalidToggle := decodeAquariumToggle(bytes.NewReader(toggle))
+	now := time.Now()
+	if err != nil || decoder.Decode(&extra) != io.EOF || invalidToggle != nil ||
+		entry.ConfirmedAt.After(now.Add(time.Second)) ||
+		!entry.Until.Equal(entry.ConfirmedAt.Add(aquariumConfirmWindow)) {
+		http.Error(w, "Invalid peer confirmation.", http.StatusBadRequest)
+		return
+	}
+	d.invalidateAquarium(&entry)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (d *Dashboard) handleAquariumView(w http.ResponseWriter, r *http.Request) {
@@ -2539,7 +2802,12 @@ func (device *AquariumDevice) setSchedule(row map[string]any, now float64) {
 	if status == "cloud_auth_expired" {
 		device.ScheduleState = "Cloud auth expired"
 	}
-	if status != "local_fields" && !(status == "cloud" && hasUpdate && updated <= now && now-updated <= 630) {
+	validStamp := hasUpdate && updated > 0 && updated <= now
+	if status == "cloud_stale" || (status == "cloud" && validStamp && now-updated > 630) {
+		device.ScheduleStatus = "cloud_stale"
+		device.ScheduleState = "Schedule stale"
+	}
+	if status != "local_fields" && !((status == "cloud" || status == "cloud_stale") && validStamp) {
 		return
 	}
 	timers, _ := selected["timers"].([]any)
@@ -3008,13 +3276,7 @@ func (d *Dashboard) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Path == aquariumInvalidatePath {
-		if r.Method != http.MethodPost {
-			w.Header().Set("Allow", http.MethodPost)
-			http.Error(w, "Method not supported.", http.StatusMethodNotAllowed)
-			return
-		}
-		d.invalidateAquarium()
-		w.WriteHeader(http.StatusNoContent)
+		d.receiveAquariumInvalidation(w, r)
 		return
 	}
 	if r.URL.Path == aquariumTogglePath {
@@ -3162,6 +3424,7 @@ func main() {
 		}
 	}
 	d.aquariumSocket = "/run/desk-smart-devices/aquarium.sock"
+	d.aquariumDebug = os.Getenv("DESK_DASHBOARD_AQUARIUM_DEBUG") == "1"
 	d.cameras.configPath = "/etc/desk-camera/config.json"
 	d.cameras.relay = "127.0.0.1:1986"
 	d.local = unknown(d.member)

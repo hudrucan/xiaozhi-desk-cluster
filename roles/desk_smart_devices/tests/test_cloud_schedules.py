@@ -34,6 +34,7 @@ class Cloud(unittest.TestCase):
                     do=dict(switches=[dict(outlet=0,switch='on'),dict(outlet=3,switch='off')]),secret='hidden')])))
             return json.dumps(value).encode(),[]
         client=c.Client('ewelink',dict(region='as',at='old',rt='refresh',appid='app',expires_at=0),request,saved.append)
+        client.refresh(lambda:3)
         rows=client.fetch(dict(deviceid='100'),lambda:3)
         self.assertEqual([r['channel'] for r in rows],['channel_1','channel_4'])
         self.assertEqual(rows[0]['timezone'],'UTC');self.assertEqual(rows[1]['action'],'off')
@@ -67,6 +68,7 @@ class Cloud(unittest.TestCase):
                 enable_timer_off=0,off_time='0 21 * * *',off_filter='holiday'))})
             return base64.b64encode(c.rc4(key,json.dumps(response).encode())),[]
         client=c.Client('xiaomi',dict(region='cn',user_id='user',pass_token='pass',expires_at=0),request,saved.append)
+        client.refresh(lambda:3)
         rows=client.fetch(dict(did='460526654'),lambda:3)
         self.assertTrue(rows[0]['enabled']);self.assertFalse(rows[1]['enabled'])
         self.assertEqual(rows[1]['repeat'],'unsupported_calendar');self.assertEqual(len(calls),3)
@@ -92,9 +94,9 @@ class Cloud(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'too large'):c.HTTPS()('POST',c.MI['cn'],'/app/scene/list')
         client=c.Client('xiaomi',dict(region='cn',user_id='u',pass_token='p'),
             lambda *a:(b'{"ssecurity":"x","location":"https://evil.example/sts"}',[]))
-        with self.assertRaises(c.AuthExpired):client.fetch(dict(did='1'),lambda:3)
+        with self.assertRaises(c.AuthExpired):client.refresh(lambda:3)
 
-    def test_server_expiry_refreshes_once_and_corrupt_optional_cache_keeps_local_start(self):
+    def test_server_expiry_hands_off_to_refresh_and_corrupt_cache_keeps_local_start(self):
         calls=[]
         def request(method,host,path,headers,body,budget):
             calls.append(path)
@@ -103,6 +105,10 @@ class Cloud(unittest.TestCase):
             else:value=dict(error=0,data=dict(params=dict(timers=[])))
             return json.dumps(value).encode(),[]
         client=c.Client('ewelink',dict(region='as',at='old',rt='r',appid='a',expires_at=time.time()+1000),request)
+        with self.assertRaises(c.AuthExpired):client.fetch(dict(deviceid='a'),lambda:3)
+        with self.assertRaises(c.AuthExpired):client.fetch(dict(deviceid='a'),lambda:3)
+        self.assertEqual(len(calls),1)
+        client.refresh(lambda:3)
         self.assertEqual(client.fetch(dict(deviceid='a'),lambda:3),[])
         self.assertEqual(len(calls),3);self.assertEqual(calls[1],'/v2/user/refresh')
         with tempfile.TemporaryDirectory() as tmp:
@@ -182,3 +188,117 @@ class Owners(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(started.is_set());self.assertFalse(task.done())
             # Event-loop heartbeat/local polling continues while the HTTPS thread is blocked.
             await asyncio.sleep(.001);finish.set();await task
+
+    async def test_proactive_xiaomi_refresh_uses_separate_budget_and_old_session_still_reads(self):
+        import threading
+
+        class FakeTime:
+            now=100.
+            @staticmethod
+            def time():return FakeTime.now+10000
+
+        ctl=types.SimpleNamespace(generation='g',until=110,clock=lambda:FakeTime.now,
+                                  owned=lambda:True,eligible=lambda:True)
+        security=base64.b64encode(b'0123456789abcdef').decode()
+        creds=dict(accounts={'xiaomi':dict(region='cn',user_id='u',pass_token='p',
+            service_token='old',ssecurity=security,expires_at=FakeTime.time()+3601)},
+            devices={'plug':dict(provider='xiaomi',did=1)})
+        started=threading.Event()
+        release=threading.Event()
+        calls=[]
+        def request(method,host,path,headers,body,budget):
+            calls.append((method,host))
+            budget()
+            if host=='account.xiaomi.com':
+                self.assertGreater(budget(),4)
+                started.set()
+                if not release.wait(2):raise AssertionError('Read must finish during refresh')
+                FakeTime.now+=5
+                return json.dumps(dict(ssecurity=security,location='https://sts.api.io.mi.com/sts')).encode(),[]
+            if host==c.MI_STS:
+                return b'', [('Set-Cookie','serviceToken=new; Secure')]
+            self.assertIn('serviceToken=old',headers['Cookie'])
+            fields=parse_qs(body.decode())
+            key=hashlib.sha256(base64.b64decode(security)+base64.b64decode(fields['_nonce'][0])).digest()
+            return base64.b64encode(c.rc4(key,b'{"code":0,"result":[]}')),[]
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(c,'time',FakeTime):
+            cloud=c.CloudSchedules({'plug':ctl},creds,tmp,request,lambda:FakeTime.now)
+            await cloud.refresh_once()
+            self.assertEqual(calls,[])
+            FakeTime.now+=2
+            task=asyncio.create_task(cloud.refresh_once())
+            try:
+                for _ in range(100):
+                    if started.is_set():break
+                    await asyncio.sleep(.001)
+                self.assertTrue(started.is_set())
+                await asyncio.wait_for(cloud.once(),1)
+                self.assertEqual(cloud.metadata('plug','g')['schedule_status'],'cloud')
+            finally:
+                release.set()
+                await task
+            self.assertEqual([host for _,host in calls],['account.xiaomi.com',c.MI['cn'],c.MI_STS])
+            self.assertEqual(cloud.clients['xiaomi'].session['service_token'],'new')
+            self.assertEqual(cloud.metadata('plug','g')['schedule_status'],'cloud')
+
+    async def test_refresh_and_read_errors_keep_timers_and_retry_with_backoff(self):
+        from unittest.mock import Mock
+
+        now=[100.]
+        ctl=types.SimpleNamespace(generation='g',until=10000,clock=lambda:now[0],
+                                  owned=lambda:True,eligible=lambda:True)
+        credentials=dict(accounts={'ewelink':dict(region='as',at='a',rt='r',appid='app',expires_at=time.time()+900)},
+            devices={'plug':dict(provider='ewelink',deviceid='x')})
+        timer=dict(type='repeat',enabled=1,at='0 2 * * *',do=dict(switch='on'))
+        def request(method,*args):
+            if method=='POST':raise TimeoutError()
+            return json.dumps(dict(error=0,data=dict(params=dict(timers=[timer])))).encode(),[]
+        request_mock=Mock(side_effect=request)
+        with tempfile.TemporaryDirectory() as tmp:
+            cloud=c.CloudSchedules({'plug':ctl},credentials,tmp,request_mock,lambda:now[0])
+            await cloud.once()
+            fresh=cloud.metadata('plug','g')
+            self.assertEqual(fresh['schedule_status'],'cloud')
+            await cloud.refresh_once()
+            stale=dict(fresh,schedule_status='cloud_stale')
+            self.assertEqual(cloud.metadata('plug','g'),stale)
+            now[0]=129
+            await cloud.refresh_once()
+            self.assertEqual(request_mock.call_count,2)
+            now[0]=130
+            await cloud.refresh_once()
+            self.assertEqual(request_mock.call_count,3)
+            now[0]=189
+            await cloud.refresh_once()
+            self.assertEqual(request_mock.call_count,3)
+            now[0]=190
+            await cloud.refresh_once()
+            self.assertEqual(request_mock.call_count,4)
+
+            client=cloud.clients['ewelink']
+            client.fetch=Mock(side_effect=c.AuthExpired)
+            now[0]=700
+            await cloud.once()
+            self.assertEqual(cloud.metadata('plug','g'),stale)
+            for delay in (30,60,120,240,480,600,600):
+                before=client.fetch.call_count
+                now[0]+=delay-1
+                await cloud.once()
+                self.assertEqual(client.fetch.call_count,before)
+                now[0]+=1
+                await cloud.once()
+                self.assertEqual(client.fetch.call_count,before+1)
+                self.assertEqual(cloud.metadata('plug','g'),stale)
+            ctl.generation='new'
+            self.assertEqual(cloud.metadata('plug','new'),{})
+            await cloud.once()
+            self.assertEqual(cloud.metadata('plug','new'),{'schedule_status':'cloud_auth_expired'})
+            request_mock.side_effect=lambda method,*a:(b'{"error":0,"data":{"at":"new","rt":"next"}}',[])
+            await cloud.refresh_once()
+            self.assertEqual(client.session['at'],'new','eWeLink renewal should recover after backoff')
+            client.fetch=Mock(return_value=[])
+            now[0]+=30
+            await cloud.once()
+            self.assertEqual(cloud.metadata('plug','new')['timers'],[])
+            self.assertEqual(cloud.metadata('plug','new')['schedule_status'],'cloud')

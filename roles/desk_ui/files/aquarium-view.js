@@ -566,16 +566,17 @@ function waterSummary(recent) {
 function paintToday(data) {
   const {rows, minute, weekday, brightness} = deviceRows(data);
   const light = rows.get('bar_light');
-  const lights = [light, rows.get('biotope_leds')];
+  const lights = [...equipment.keys()].map(id => rows.get(id));
+  const on = lights.filter(row => row.state === 'On');
   const nextPreset = light.events.find(event => event.at > minute);
   const nextDose = rows.get('dosing').events.find(event => event.at > minute && event.action === 'on');
   const feeds = activeFeeds(data?.feeder);
   const nextFeed = feeds.find(feed => parseFeedTime(feed.time) > minute) || feeds[0];
   const feedTime = nextFeed && (parseFeedTime(nextFeed.time) <= minute ? 'Tomorrow ' : '') + nextFeed.time;
   summary('lights', lights.every(row => ['On', 'Off'].includes(row.state))
-    ? lights.filter(row => row.state === 'On').length + ' of 2 on' : 'State unavailable',
-    light.name + ' ' + (brightness || light.state.toLowerCase()) +
-      (brightness && nextPreset ? ' until ' + timeLabel(nextPreset.at, weekday) : ''));
+    ? on.length + ' of ' + lights.length + ' on' : 'State unavailable',
+    on.map(row => row.name + (row === light && brightness ? ' ' + brightness +
+      (nextPreset ? ' until ' + timeLabel(nextPreset.at, weekday) : '') : '')).join(' · '));
   summary('feeder', nextFeed ? 'Next ' + feedTime : '—', nextFeed
     ? count(nextFeed.portions, 'portion') + ' · ' + count(feeds.length, 'feed') + ' today'
     : data?.feeder ? 'No feeds scheduled' : 'Schedule unavailable');
@@ -652,6 +653,8 @@ function paintSchedules(data) {
   const {rows} = deviceRows(data);
   const line = (name, value, html = false) => '<div class="sched"><span>' + escape(name) + '</span><span>' +
     (html ? value : escape(value)) + '</span></div>';
+  const stale = row => row.schedule_status === 'cloud_stale'
+    ? row.schedule_state || 'Schedule stale' : '';
   const timerText = (row, timer) => {
     const at = points(timer);
     const days = at === null ? [] : scheduledDays(timer, at);
@@ -674,7 +677,7 @@ function paintSchedules(data) {
   const gear = [...equipment.keys()].slice(1).map(id => {
     const row = rows.get(id);
     const fallback = row.timers.filter(timer => !timerText(row, timer).recurrence).map(timerFallback);
-    return line(row.name, [...new Set([...switchDetails(row), ...fallback])].join(' / ') ||
+    return line(row.name, [...new Set([stale(row), ...switchDetails(row), ...fallback].filter(Boolean))].join(' / ') ||
       row.schedule_state || 'No schedule reported');
   });
   const presets = light.timers.filter(timer => timer.enabled === true)
@@ -684,13 +687,14 @@ function paintSchedules(data) {
   const unscheduled = [];
   const dose = [...dosingNames, ['', 'Dosing']].map(([id, name]) => {
     const timers = pump.timers.filter(timer => (dosingNames.has(timer.channel) ? timer.channel : '') === id);
-    if (timers.length) return line(name, timerGroup(pump, timers));
+    if (timers.length) return line(name, [stale(pump), timerGroup(pump, timers)].filter(Boolean).join(' / '));
     if (id) unscheduled.push(name);
     return '';
   });
   setMarkup('schedule-rows', (presets.length ? line(light.name, presets.join(''), true)
     : line(light.name, light.schedule_state || 'No schedule reported')) +
-    gear.join('') + dose.join('') + (unscheduled.length ? line(unscheduled.join(' · '), 'No enabled schedule') : ''));
+    gear.join('') + dose.join('') +
+    (unscheduled.length ? line(unscheduled.join(' · '), stale(pump) || 'No enabled schedule') : ''));
   const feeds = activeFeeds(data?.feeder);
   byId('schedule-feeds').textContent = feeds.length ? 'Daily · ' +
     feeds.map(feed => feed.time + ' ×' + feed.portions).join(' · ') : data?.feeder ? 'No enabled feeds' : 'Schedule unavailable';
@@ -770,8 +774,8 @@ function trend(fields, label, unit) {
   let detail = 'No measurements';
   let tone = hazard ? 'up' : '';
   if (all.length && fields.length === 2) {
-    detail = low === 0 && high === 0 ? 'Clear for ' + count(days, 'day') : 'Recorded in ' +
-      count(tests.filter(test => fields.some(key => test[key] != null)).length, 'test');
+    const measured = tests.filter(test => fields.some(key => test[key] != null)).length;
+    detail = (low === 0 && high === 0 ? 'Clear · ' : 'Recorded in ') + count(measured, 'test');
     if (!high) tone = 'ok';
   } else if (all.length > 1) {
     const first = values[0];
