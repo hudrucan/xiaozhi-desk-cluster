@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -65,6 +68,76 @@ func TestPublicUIAssets(t *testing.T) {
 		if serveUIAsset(httptest.NewRecorder(), httptest.NewRequest("GET", path, nil), directory) {
 			t.Fatal("unexpected public file path", path)
 		}
+	}
+}
+
+func TestUIScriptsRevalidateGzipAndRefreshAfterDeploy(t *testing.T) {
+	const original = "console.log('original');\n"
+	const replacement = "console.log('modified');\n"
+	directory := t.TempDir()
+	scripts := uiScripts{}
+	for _, name := range []string{"aquarium-view.js", "cameras-view.js"} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(directory, name)
+			stamp := time.Now().Add(-time.Minute).Truncate(time.Second)
+			write := func(path, data string) {
+				t.Helper()
+				if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chtimes(path, stamp, stamp); err != nil {
+					t.Fatal(err)
+				}
+			}
+			render := func(encoding, validator, value string) *httptest.ResponseRecorder {
+				t.Helper()
+				r := httptest.NewRequest(http.MethodGet, "/"+name, nil)
+				r.Header.Set("Accept-Encoding", encoding)
+				if validator != "" {
+					r.Header.Set(validator, value)
+				}
+				w := httptest.NewRecorder()
+				scripts.serve(w, r, path)
+				return w
+			}
+			write(path, original)
+			plain := render("br, gzip;q=0, *;q=1", "", "")
+			if plain.Code != 200 || plain.Header().Get("Content-Encoding") != "" || plain.Body.String() != original {
+				t.Fatal(plain.Code, plain.Header(), plain.Body.String())
+			}
+			compressed := render("br, gzip;q=0.8", "", "")
+			etag := compressed.Header().Get("ETag")
+			modified := compressed.Header().Get("Last-Modified")
+			if compressed.Code != 200 || etag == "" || etag == plain.Header().Get("ETag") || modified != stamp.UTC().Format(http.TimeFormat) ||
+				compressed.Header().Get("Cache-Control") != "no-cache" || compressed.Header().Get("Vary") != "Accept-Encoding" ||
+				compressed.Header().Get("Content-Encoding") != "gzip" || compressed.Header().Get("Content-Type") != "application/javascript" {
+				t.Fatal(compressed.Code, compressed.Header())
+			}
+			reader, err := gzip.NewReader(compressed.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, err := io.ReadAll(reader)
+			reader.Close()
+			if err != nil || string(data) != original {
+				t.Fatalf("gzip body %q: %v", data, err)
+			}
+			for header, value := range map[string]string{"If-None-Match": etag, "If-Modified-Since": modified} {
+				notModified := render("gzip", header, value)
+				if notModified.Code != 304 || notModified.Body.Len() != 0 || notModified.Header().Get("Cache-Control") != "no-cache" ||
+					notModified.Header().Get("Vary") != "Accept-Encoding" {
+					t.Fatal(header, notModified.Code, notModified.Header())
+				}
+			}
+			write(path+".new", replacement)
+			if err := os.Rename(path+".new", path); err != nil {
+				t.Fatal(err)
+			}
+			updated := render("", "If-None-Match", plain.Header().Get("ETag"))
+			if updated.Code != 200 || updated.Body.String() != replacement {
+				t.Fatal(updated.Code, updated.Body.String())
+			}
+		})
 	}
 }
 
@@ -994,6 +1067,105 @@ func (transport aquariumTransport) RoundTrip(req *http.Request) (*http.Response,
 	return transport(req)
 }
 
+func TestAquariumCacheSharesConcurrentViewsAndExpires(t *testing.T) {
+	var calls atomic.Int32
+	started, release := make(chan struct{}), make(chan struct{})
+	d := Dashboard{member: Member{ID: "deskb1x", Private: "10.1.0.1"}}
+	d.client = &http.Client{Transport: aquariumTransport(func(req *http.Request) (*http.Response, error) {
+		if calls.Add(1) == 1 {
+			close(started)
+			<-release
+		}
+		raw := fmt.Sprintf(`{"devices":[{"device":"bar_light","area":"aquarium","available":true,"state":"available","observed_at":%d,"observed":{"light":{"on":true}}}]}`, time.Now().Unix())
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(raw))}, nil
+	})}
+	read := func(view string) float64 {
+		path := aquariumPath
+		if view != "" {
+			path += "?view=" + view
+		}
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.RemoteAddr = "127.0.0.1:1234"
+		w := httptest.NewRecorder()
+		d.handle(w, req)
+		var data struct {
+			ObservedAt float64 `json:"observed_at"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &data); err != nil || w.Code != http.StatusOK ||
+			w.Header().Get("Cache-Control") != "no-store" || data.ObservedAt == 0 {
+			t.Errorf("view %q: status %d, headers %v, JSON error %v", view, w.Code, w.Header(), err)
+		}
+		return data.ObservedAt
+	}
+	observations := make(chan float64, 1)
+	go func() { observations <- read("devices") }()
+	<-started
+	var peers sync.WaitGroup
+	other := make(chan float64, 9)
+	for _, view := range []string{"today", "devices", "schedules", "", "today", "schedules", "devices", "", "today"} {
+		peers.Add(1)
+		go func() {
+			defer peers.Done()
+			other <- read(view)
+		}()
+	}
+	close(release)
+	first := <-observations
+	peers.Wait()
+	close(other)
+	for got := range other {
+		if got != first {
+			t.Fatalf("mixed observations within one cache entry: %v and %v", first, got)
+		}
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("concurrent views performed %d probes", calls.Load())
+	}
+	time.Sleep(2 * time.Second)
+	if next := read("devices"); next <= first || calls.Load() != 2 {
+		t.Fatalf("stale observation after 2 seconds: %v after %v (%d calls)", next, first, calls.Load())
+	}
+}
+
+func TestAquariumCacheInvalidatesPeersWithInflightRead(t *testing.T) {
+	writer := Member{ID: "deskb1x", Private: "10.1.0.1"}
+	peer := Member{ID: "deskb2x", Private: "10.1.0.2"}
+	members := []Member{writer, peer}
+	started, release := make(chan struct{}), make(chan struct{})
+	peerDashboard := Dashboard{config: Config{Node: peer.ID, Members: members}, member: peer}
+	var calls atomic.Int32
+	peerDashboard.client = &http.Client{Transport: aquariumTransport(func(req *http.Request) (*http.Response, error) {
+		if calls.Add(1) == 1 {
+			close(started)
+			<-release
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"devices":[{"device":"bar_light","area":"aquarium"}]}`))}, nil
+	})}
+	writerDashboard := Dashboard{config: Config{Node: writer.ID, Members: members, Port: 8010}, aquariumRead: &aquariumRead{}}
+	writerDashboard.client = &http.Client{Transport: aquariumTransport(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Host != "10.1.0.2:8010" || req.URL.Path != aquariumInvalidatePath || req.Method != http.MethodPost {
+			t.Errorf("unexpected peer request %s %s", req.Method, req.URL)
+		}
+		req.RemoteAddr = writer.Private + ":1234"
+		w := httptest.NewRecorder()
+		peerDashboard.handle(w, req)
+		if w.Code != http.StatusNoContent {
+			t.Errorf("peer invalidation failed: %d", w.Code)
+		}
+		return w.Result(), nil
+	})}
+	inflight := peerDashboard.readAquarium()
+	<-started
+	writerDashboard.invalidateAquariumPeers(context.Background())
+	close(release)
+	<-inflight.ready
+	newRead := peerDashboard.readAquarium()
+	<-newRead.ready
+	if writerDashboard.aquariumRead != nil || inflight == newRead || calls.Load() != 2 {
+		t.Fatal("invalidation reused an old observation")
+	}
+}
+
 func TestAquariumEndpointReadsLocalThenFallsBack(t *testing.T) {
 	_, members := panelFixture(time.Now())
 	for i := range members {
@@ -1215,6 +1387,8 @@ func TestAquariumToggleUsesOneLocalSubmissionAndRequiresMatchingReadBack(t *test
 		r.Header.Set("X-Forwarded-Proto", "https")
 		r.Header.Set("Sec-Fetch-Site", "same-origin")
 		response := httptest.NewRecorder()
+		cache := &aquariumRead{}
+		d.aquariumRead = cache
 		d.handle(response, r)
 		if got := <-posted; got != body {
 			t.Fatalf("unexpected local submission: %s", got)
@@ -1226,6 +1400,9 @@ func TestAquariumToggleUsesOneLocalSubmissionAndRequiresMatchingReadBack(t *test
 		}
 		if tc.status == 200 && (result.On == nil || *result.On) || tc.status != 200 && (result.On != nil || result.Error == "") {
 			t.Fatalf("unexpected read-back result %+v", result)
+		}
+		if tc.status == 200 && d.aquariumRead != nil || tc.status != 200 && d.aquariumRead != cache {
+			t.Fatalf("unexpected cache state after toggle returned %d", tc.status)
 		}
 	}
 	_ = listener.SetDeadline(time.Now().Add(20 * time.Millisecond))
@@ -1338,8 +1515,11 @@ func TestAquariumLogSocketValidationAndQuorum(t *testing.T) {
 		{"PUT", "/feeder", `{"feeds":[{"time":"12:30"}]}`, "feeder put", `{"state":"rejected","status":400,"error":"Invalid feed."}`, 400},
 		{"PUT", "/feeder", `{"feeds":[]}`, "feeder put", `{"state":"ok","data":{"feeds":[]},"replicas":1}`, 503},
 		{"PUT", "/feeder", `{"feeds":[]}`, "feeder put", `{"state":"rejected","status":503,"error":"Aquarium needs two nodes to save."}`, 503},
+		{"PUT", "/feeder", `{"feeds":[]}`, "feeder put", `{"state":"ok","data":{"feeds":[]},"replicas":2}`, 200},
 		{"POST", "/water", `{"date":"2026-12-04","ph":11}`, "water add", `{"state":"rejected","status":400,"error":"Enter a valid ph measurement."}`, 400},
 		{"POST", "/water", `{"date":"2026-12-04","ph":null}`, "water add", `{"state":"ok","data":{"date":"2026-12-04"},"replicas":2}`, 201},
+		{"PUT", "/water/0123456789abcdef0123456789abcdef", `{"date":"2026-12-04","ph":null}`, "water update", `{"state":"ok","data":{},"replicas":2}`, 200},
+		{"DELETE", "/water/0123456789abcdef0123456789abcdef", "", "water delete", `{"state":"ok","data":{},"replicas":2}`, 200},
 		{"GET", "/water?days=7", "", "water list", `{"state":"ok","data":[]}`, 200},
 	} {
 		_ = listener.SetDeadline(time.Now().Add(2 * time.Second))
@@ -1364,11 +1544,17 @@ func TestAquariumLogSocketValidationAndQuorum(t *testing.T) {
 		r.Method = tc.method
 		r.URL, _ = r.URL.Parse(aquariumPath + tc.suffix)
 		w := httptest.NewRecorder()
+		cache := &aquariumRead{}
+		dashboard.aquariumRead = cache
 		dashboard.handle(w, r)
 		body := <-received
 		if w.Code != tc.status || !strings.Contains(body, `"command":"`+tc.command+`"`) ||
 			(tc.method == http.MethodGet && !strings.Contains(body, `"days":7`)) {
 			t.Errorf("%s %s: command %s, response %d %s", tc.method, tc.suffix, body, w.Code, w.Body)
+		}
+		invalidated := tc.method != http.MethodGet && tc.status < 300
+		if invalidated && dashboard.aquariumRead != nil || !invalidated && dashboard.aquariumRead != cache {
+			t.Errorf("unexpected cache state after %s %s returned %d", tc.method, tc.suffix, w.Code)
 		}
 	}
 }

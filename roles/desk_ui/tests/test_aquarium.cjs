@@ -104,7 +104,7 @@ async function testPolling() {
   requests[1].resolve('devices');
   await deviceLoad;
   assert.deepEqual(rendered, [['devices', 'devices']]);
-  assert.equal(pending.delay, 5000);
+  assert.equal(pending.delay, 15000);
   const waiting = pending.run();
   await polling.open('devices', false);
   assert.equal(requests[2].signal.aborted, true);
@@ -118,8 +118,8 @@ async function testPolling() {
   const reopened = polling.open('devices', true);
   requests.at(-1).resolve('resumed');
   await reopened;
-  assert.equal(pending.delay, 5000);
-  for (const [tab, interval] of [['schedules', 60000], ['feeding', 0], ['water', 0], ['today', 5000]]) {
+  assert.equal(pending.delay, 15000);
+  for (const [tab, interval] of [['schedules', 60000], ['feeding', 0], ['water', 0], ['today', 15000]]) {
     const loading = polling.open(tab, true);
     assert.equal(pending, undefined);
     assert.equal(requests.at(-1).tab, tab);

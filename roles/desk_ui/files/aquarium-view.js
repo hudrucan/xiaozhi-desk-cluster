@@ -413,8 +413,8 @@ window.DeskAquarium = {
 const aq = window.DeskAquarium;
 const api = '/api/cluster/aquarium';
 const tabs = {
-  today: {title: 'Today', path: api + '?view=today', interval: 5000},
-  devices: {title: 'Devices', path: api + '?view=devices', interval: 5000},
+  today: {title: 'Today', path: api + '?view=today', interval: 15000},
+  devices: {title: 'Devices', path: api + '?view=devices', interval: 15000},
   feeding: {title: 'Feeding', path: api + '/feeder', interval: 0},
   water: {title: 'Water', path: api + '/water', interval: 0},
   schedules: {title: 'Schedules', path: api + '?view=schedules', interval: 60000},

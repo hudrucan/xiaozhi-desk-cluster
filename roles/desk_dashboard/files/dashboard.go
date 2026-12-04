@@ -4,8 +4,10 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -448,6 +450,8 @@ type Dashboard struct {
 	aquariumSocket   string
 	aquariumMu       sync.Mutex
 	aquariumMeta     map[string]aquariumMetaEntry
+	aquariumRead     *aquariumRead
+	uiScripts        uiScripts
 	cameras          cameraService
 }
 
@@ -495,25 +499,29 @@ func readJSON(path string, limit int64) map[string]any {
 	}
 	return value
 }
-func (d *Dashboard) get(ctx context.Context, url string) map[string]any {
+func (d *Dashboard) getJSON(ctx context.Context, url string, value any) bool {
 	req, e := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if e != nil {
-		return nil
+		return false
 	}
 	res, e := d.client.Do(req)
 	if e != nil {
-		return nil
+		return false
 	}
 	defer res.Body.Close()
 	if res.StatusCode != 200 {
-		return nil
+		return false
 	}
 	raw, e := io.ReadAll(io.LimitReader(res.Body, 65537))
 	if e != nil || len(raw) > 65536 {
-		return nil
+		return false
 	}
+	return json.Unmarshal(raw, value) == nil
+}
+
+func (d *Dashboard) get(ctx context.Context, url string) map[string]any {
 	var value map[string]any
-	if json.Unmarshal(raw, &value) != nil {
+	if !d.getJSON(ctx, url, &value) {
 		return nil
 	}
 	return value
@@ -1249,17 +1257,14 @@ func (d *Dashboard) aggregate(ctx context.Context) {
 		go func(i int, m Member) {
 			defer wg.Done()
 			n := unknown(m)
+			ok := true
 			if m.ID == d.config.Node {
 				n = local
 			} else {
-				raw := d.get(ctx, "http://"+net.JoinHostPort(m.Private, strconv.Itoa(d.config.Port))+"/local")
-				encoded, e := json.Marshal(raw)
-				if e == nil {
-					_ = json.Unmarshal(encoded, &n)
-				}
+				ok = d.getJSON(ctx, "http://"+net.JoinHostPort(m.Private, strconv.Itoa(d.config.Port))+"/local", &n)
+				delete(n.VIP, "aquarium") // Discard legacy telemetry during a rolling upgrade.
 			}
-			delete(n.VIP, "aquarium") // Discard legacy telemetry during a rolling upgrade.
-			if !validateNode(n, m, time.Now()) {
+			if !ok || !validateNode(n, m, time.Now()) {
 				n = unknown(m)
 				for _, old := range previous.Nodes {
 					if old.ID == m.ID {
@@ -1704,9 +1709,101 @@ func serveUIAsset(w http.ResponseWriter, r *http.Request, directory string) bool
 	return true
 }
 
+type uiScript struct {
+	info              os.FileInfo
+	raw, gzip         []byte
+	rawETag, gzipETag string
+}
+
+type uiScripts struct {
+	mu    sync.Mutex
+	files map[string]uiScript
+}
+
+func (s *uiScripts) load(path string) (uiScript, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	file, err := os.Open(path)
+	if err != nil {
+		return uiScript{}, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return uiScript{}, err
+	}
+	if cached, ok := s.files[path]; ok && os.SameFile(cached.info, info) &&
+		cached.info.Size() == info.Size() && cached.info.ModTime().Equal(info.ModTime()) {
+		return cached, nil
+	}
+	raw, err := io.ReadAll(file)
+	if err != nil {
+		return uiScript{}, err
+	}
+	var compressed bytes.Buffer
+	writer := gzip.NewWriter(&compressed)
+	// Writes to bytes.Buffer cannot fail.
+	_, _ = writer.Write(raw)
+	_ = writer.Close()
+	asset := uiScript{
+		info: info, raw: raw, gzip: compressed.Bytes(),
+		rawETag: fmt.Sprintf("%x", sha256.Sum256(raw)), gzipETag: fmt.Sprintf("%x", sha256.Sum256(compressed.Bytes())),
+	}
+	if s.files == nil {
+		s.files = make(map[string]uiScript, 2)
+	}
+	s.files[path] = asset
+	return asset, nil
+}
+
+func acceptsGzip(header http.Header) bool {
+	var gzipOK, explicit, wildcard bool
+	for _, line := range header.Values("Accept-Encoding") {
+		for _, encoding := range strings.Split(line, ",") {
+			name, weight, _ := strings.Cut(encoding, ";")
+			name = strings.ToLower(strings.TrimSpace(name))
+			if name != "gzip" && name != "*" {
+				continue
+			}
+			allowed := true
+			if weight != "" {
+				key, value, found := strings.Cut(strings.TrimSpace(weight), "=")
+				q, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+				allowed = found && strings.EqualFold(strings.TrimSpace(key), "q") && err == nil && q > 0 && q <= 1
+			}
+			if name == "gzip" {
+				explicit, gzipOK = true, gzipOK || allowed
+			} else {
+				wildcard = wildcard || allowed
+			}
+		}
+	}
+	return gzipOK || !explicit && wildcard
+}
+
+func (s *uiScripts) serve(w http.ResponseWriter, r *http.Request, path string) {
+	asset, err := s.load(path)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "application/javascript")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Add("Vary", "Accept-Encoding")
+	data, etag := asset.raw, asset.rawETag
+	if acceptsGzip(r.Header) {
+		data, etag = asset.gzip, asset.gzipETag
+		w.Header().Set("Content-Encoding", "gzip")
+	}
+	w.Header().Set("ETag", strconv.Quote(etag))
+	http.ServeContent(w, r, filepath.Base(path), asset.info.ModTime(), bytes.NewReader(data))
+}
+
 const aquariumProbeTimeout = 350 * time.Millisecond
 const aquariumTogglePath = "/api/cluster/aquarium/toggle"
 const aquariumSubmitTimeout = 4400 * time.Millisecond
+const aquariumReadTTL = 2 * time.Second
+const aquariumInvalidatePath = "/internal/aquarium/invalidate"
 
 var aquariumDosingChannels = [...]string{"channel_1", "channel_2", "channel_3", "channel_4"}
 
@@ -2073,6 +2170,7 @@ func (d *Dashboard) handleAquariumToggle(w http.ResponseWriter, r *http.Request)
 	status := http.StatusServiceUnavailable
 	switch result.State {
 	case "confirmed":
+		d.invalidateAquariumPeers(r.Context())
 		status = http.StatusOK
 	case "busy", "mismatch", "rejected":
 		status = http.StatusConflict
@@ -2156,6 +2254,106 @@ func filterAquariumView(snapshot AquariumSnapshot, view string) map[string]any {
 	return data
 }
 
+type aquariumRead struct {
+	ready    chan struct{}
+	expires  time.Time
+	snapshot AquariumSnapshot
+	ok       bool
+	views    map[string]func() []byte
+}
+
+func (d *Dashboard) readAquarium() *aquariumRead {
+	d.aquariumMu.Lock()
+	defer d.aquariumMu.Unlock()
+	if cached := d.aquariumRead; cached != nil && time.Now().Before(cached.expires) {
+		return cached
+	}
+	read := &aquariumRead{
+		ready:   make(chan struct{}),
+		expires: time.Now().Add(aquariumReadTTL),
+		views:   make(map[string]func() []byte, 4),
+	}
+	loadLog := func(command string) json.RawMessage {
+		ctx, cancel := context.WithTimeout(context.Background(), 1600*time.Millisecond)
+		defer cancel()
+		reply, err := d.aquariumLog(ctx, map[string]any{"command": command})
+		if err != nil || reply.State != "ok" {
+			return nil
+		}
+		return reply.Data
+	}
+	feeder := sync.OnceValue(func() json.RawMessage { return loadLog("feeder get") })
+	water := sync.OnceValue(func() json.RawMessage { return loadLog("water list") })
+	for _, view := range []string{"", "today", "devices", "schedules"} {
+		read.views[view] = sync.OnceValue(func() []byte {
+			var feed, tests json.RawMessage
+			switch view {
+			case "today":
+				waterReady := make(chan json.RawMessage, 1)
+				go func() { waterReady <- water() }()
+				feed, tests = feeder(), <-waterReady
+			case "schedules":
+				feed = feeder()
+			}
+			<-read.ready
+			var data any = read.snapshot
+			if view != "" {
+				filtered := filterAquariumView(read.snapshot, view)
+				if view == "today" || view == "schedules" {
+					filtered["feeder"] = feed
+				}
+				if view == "today" {
+					filtered["water"] = tests
+				}
+				data = filtered
+			}
+			var encoded bytes.Buffer
+			_ = json.NewEncoder(&encoded).Encode(data)
+			return encoded.Bytes()
+		})
+	}
+	d.aquariumRead = read
+	go func() {
+		// Shared reads have bounded probes and survive the first client's disconnect.
+		read.snapshot, read.ok = d.aquarium(context.Background())
+		close(read.ready)
+	}()
+	return read
+}
+
+func (d *Dashboard) invalidateAquarium() {
+	d.aquariumMu.Lock()
+	// Detach in-flight reads so they cannot repopulate the cache after a write.
+	d.aquariumRead = nil
+	d.aquariumMu.Unlock()
+}
+
+func (d *Dashboard) invalidateAquariumPeers(ctx context.Context) {
+	d.invalidateAquarium()
+	// The VIP can send the immediate read-back to any healthy dashboard.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 150*time.Millisecond)
+	defer cancel()
+	var peers sync.WaitGroup
+	for _, member := range d.config.Members {
+		if member.ID == d.config.Node {
+			continue
+		}
+		peers.Add(1)
+		go func() {
+			defer peers.Done()
+			url := "http://" + net.JoinHostPort(member.Private, strconv.Itoa(d.config.Port)) + aquariumInvalidatePath
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, nil)
+			if err != nil {
+				return
+			}
+			if res, err := d.client.Do(req); err == nil {
+				res.Body.Close()
+			}
+		}()
+	}
+	peers.Wait()
+}
+
 func (d *Dashboard) handleAquariumView(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		w.Header().Set("Allow", http.MethodGet)
@@ -2168,43 +2366,12 @@ func (d *Dashboard) handleAquariumView(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	type viewDocument struct {
-		field string
-		value json.RawMessage
-	}
-	documents := make(chan viewDocument, 2)
-	load := func(field, command string) {
-		ctx, cancel := context.WithTimeout(r.Context(), 1600*time.Millisecond)
-		defer cancel()
-		reply, err := d.aquariumLog(ctx, map[string]any{"command": command})
-		if err != nil || reply.State != "ok" {
-			reply.Data = nil
-		}
-		documents <- viewDocument{field, reply.Data}
-	}
-	count := 0
-	if view == "schedules" || view == "today" {
-		go load("feeder", "feeder get")
-		count++
-	}
-	if view == "today" {
-		go load("water", "water list")
-		count++
-	}
-	snapshot, ok := d.aquarium(r.Context())
-	var data any = snapshot
-	if view != "" {
-		filtered := filterAquariumView(snapshot, view)
-		for range count {
-			doc := <-documents
-			filtered[doc.field] = doc.value
-		}
-		data = filtered
-	}
-	if !ok {
+	read := d.readAquarium()
+	data := read.views[view]()
+	if !read.ok {
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}
-	_ = json.NewEncoder(w).Encode(data)
+	_, _ = w.Write(data)
 }
 
 func (d *Dashboard) handleAquariumLog(w http.ResponseWriter, r *http.Request) {
@@ -2316,6 +2483,7 @@ func (d *Dashboard) handleAquariumLog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if write {
+		d.invalidateAquariumPeers(r.Context())
 		if r.Method == http.MethodPost {
 			w.WriteHeader(http.StatusCreated)
 		}
@@ -2828,6 +2996,16 @@ func (d *Dashboard) handle(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Forbidden", 403)
 		return
 	}
+	if r.URL.Path == aquariumInvalidatePath {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			http.Error(w, "Method not supported.", http.StatusMethodNotAllowed)
+			return
+		}
+		d.invalidateAquarium()
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	if r.URL.Path == aquariumTogglePath {
 		d.handleAquariumToggle(w, r)
 		return
@@ -2866,13 +3044,12 @@ func (d *Dashboard) handle(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		http.ServeFile(w, r, "/etc/desk-ui/cameras.html")
 		return
-	case "/cameras-view.js", "/cameras/vendor/video-rtc.js", "/cameras/vendor/video-stream.js":
+	case "/aquarium-view.js", "/cameras-view.js":
+		d.uiScripts.serve(w, r, filepath.Join("/etc/desk-ui", r.URL.Path))
+		return
+	case "/cameras/vendor/video-rtc.js", "/cameras/vendor/video-stream.js":
 		w.Header().Set("Content-Type", "application/javascript")
 		http.ServeFile(w, r, filepath.Join("/etc/desk-ui", r.URL.Path))
-		return
-	case "/aquarium-view.js":
-		w.Header().Set("Content-Type", "application/javascript")
-		http.ServeFile(w, r, "/etc/desk-ui/aquarium-view.js")
 		return
 	case "/aquarium":
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")

@@ -160,10 +160,10 @@ build or restart the collector, node controller, DNS or voice services.
 
 The dependency-free ARM64 binary is compiled on the controller, not the TV boxes.
 On Linux, pass `-e desk_build_root=/tmp/desk-build` (or another writable directory) when building the collector. Run the shared build-root checks with `python3 -m unittest discover -s tests -p test_build_root.py`.
-It uses a single Go processor, low CPU weight and a 3% service CPU ceiling, with
-48 MB maximum memory. These limits apply only to the dashboard; DNS and TTS have
-no new request limits. The service cannot write the root filesystem. Its only capability is
-CAP_DAC_READ_SEARCH, explicitly authorized to read worker-owned 0600 activity
+The dashboard uses a single Go processor, a 15% service CPU ceiling and 48 MB
+maximum memory. CPU weight 1 and nice 10 prioritize DNS and TTS when they
+compete with the dashboard for CPU. The service cannot write the root filesystem.
+Its only capability is CAP_DAC_READ_SEARCH, explicitly authorized to read worker-owned 0600 activity
 metadata without changing the existing writer or restarting it. Credentials/config
 bundle paths, /var/lib, /opt and home directories are inaccessible in its service
 mount namespace. It reads fixed safe metadata paths and cached APIs; no credential
