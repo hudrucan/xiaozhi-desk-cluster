@@ -16,6 +16,7 @@ from placement import Placement
 from rebalance import settings
 from driver import make_driver
 from lease import clock
+from notifications import Notifications, validate_ntfy
 from protocol import NODES
 from transport import SharedRPC
 from worker import Worker
@@ -24,6 +25,12 @@ from worker import Worker
 # quarter of the former 4 Hz CPU cost. Older than 3 s means the loop stalled.
 METADATA_PERIOD = 1.
 METADATA_STALE = 3.
+
+# These are the channel names shown by the Aquarium page.
+DOSING_CHANNEL_LABELS = {
+    'channel_1': 'Macros', 'channel_2': 'Water change',
+    'channel_3': 'Micros', 'channel_4': 'Fe',
+}
 
 
 def private_json(path):
@@ -40,6 +47,7 @@ def private_json(path):
 
 def validate(c):
     settings(c)
+    validate_ntfy(c.get('ntfy', {}))
     if type(c.get('write_enabled')) is not bool:raise ValueError('Invalid write flag')
     if c['write_enabled'] and (not isinstance(c.get('set_key'),str) or len(c['set_key'])<32 or c['set_key']==c.get('key')):
         raise ValueError('Separate HA toggle signing key required')
@@ -91,18 +99,55 @@ def poll_once(controller):
     worker = controller.worker
     deadline = clock()+3
     generation = controller.generation
+    capabilities = worker.driver.capabilities
+    confirmed = {}
     # Each capability keeps its own confirmed timestamp; a failed round keeps the
     # previous values, which worker.status() expires after 15 s.
-    for index,capability in enumerate(worker.driver.capabilities):
+    for index,capability in enumerate(capabilities):
         result = worker.execute(dict(action='get',capability=capability,generation=generation,refresh=index==0),deadline)
         if result['state']!='confirmed':
             break
+        kind = capabilities[capability].kind
+        if kind in ('boolean', 'light'):
+            value = result['observed'][capability]
+            if kind == 'light':
+                value = value['on']
+            confirmed[capability] = value, clock()
+    return confirmed
 
 
-async def poll(controller,stop):
+async def poll(controller, stop, notifications=None, declaration=None):
+    previous = {}
+    previous_generation = None
+    if notifications is not None:
+        name = declaration.get('name') or declaration['id']
+        labels = declaration.get('labels', {})
+        if declaration['id'] == 'dosing':
+            labels = {**labels, **DOSING_CHANNEL_LABELS}
+        multi_power = sum(cap.kind in ('boolean', 'light')
+                          for cap in controller.worker.driver.capabilities.values()) > 1
     while not stop.is_set():
         if controller.owned():
-            await asyncio.to_thread(poll_once,controller)
+            generation = controller.generation
+            if generation != previous_generation:
+                previous.clear()
+                previous_generation = generation
+            confirmed = await asyncio.to_thread(poll_once,controller)
+            if (notifications is not None and not stop.is_set()
+                    and controller.owned() and controller.generation == generation):
+                for capability, (power, stamp) in confirmed.items():
+                    if not 0 <= clock() - stamp < 15:
+                        continue
+                    if capability in previous and power != previous[capability]:
+                        message = 'On' if power else 'Off'
+                        if multi_power:
+                            label = labels.get(capability, '').strip() or capability.replace('_', ' ').title()
+                            message = f'{label}: {message}'
+                        notifications.enqueue(controller, generation, name, message, stamp + 15)
+                    previous[capability] = power
+        else:
+            previous.clear()
+            previous_generation = None
         try:
             await asyncio.wait_for(stop.wait(),5)
         except TimeoutError:
@@ -194,6 +239,7 @@ async def serve(c,secrets,root='/var/lib/desk-smart-devices',connect=None,cloud_
         controllers[d['id']] = controller
     from cloud_schedules import CloudSchedules
     cloud=CloudSchedules(controllers,cloud_credentials or {},root)
+    notifications = Notifications(c['ntfy']) if c.get('ntfy') else None
     metadata = Metadata()
     server = http.server.HTTPServer((c['bind'],c['port']),metadata.handler())
     server.timeout = .5
@@ -213,6 +259,7 @@ async def serve(c,secrets,root='/var/lib/desk-smart-devices',connect=None,cloud_
     server.handle_error = handle_error
     thread =threading.Thread(target=server.serve_forever,daemon=True)
     tasks = []
+    notification_task = None
     submit_server = None
     try:
         if aquarium_socket:
@@ -228,7 +275,10 @@ async def serve(c,secrets,root='/var/lib/desk-smart-devices',connect=None,cloud_
         tasks = [asyncio.create_task(placement.run(stop)),
                  asyncio.create_task(placement.rebalance.run(stop))]
         tasks += [asyncio.create_task(c.run(stop)) for c in controllers.values()]
-        tasks += [asyncio.create_task(poll(c,stop)) for c in controllers.values()]
+        tasks += [asyncio.create_task(poll(controllers[d['id']], stop, notifications, d))
+                  for d in c['devices']]
+        if notifications is not None:
+            notification_task = asyncio.create_task(notifications.run())
         tasks.append(asyncio.create_task(cloud.run(stop)))
         if transport.aquarium:
             tasks.append(asyncio.create_task(transport.aquarium.repair(stop)))
@@ -246,6 +296,9 @@ async def serve(c,secrets,root='/var/lib/desk-smart-devices',connect=None,cloud_
             submit_server.close()
             await submit_server.wait_closed()
         stop.set()
+        if notification_task is not None:
+            notification_task.cancel()
+            await asyncio.gather(notification_task, return_exceptions=True)
         await asyncio.gather(*(c.worker.drain() for c in controllers.values()))
         await asyncio.gather(*tasks,return_exceptions=True)
         await transport.close()

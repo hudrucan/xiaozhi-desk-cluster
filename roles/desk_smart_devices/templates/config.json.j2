@@ -5,6 +5,8 @@
     'rebalance_hold_seconds': desk_smart_devices_rebalance_hold_seconds,
     'rebalance_cooldown_seconds': desk_smart_devices_rebalance_cooldown_seconds,
     'write_enabled': desk_smart_devices_write_enabled, 'poll_seconds': 5,
+    'ntfy': {'base_url': desk_ntfy_base_url, 'token': smart_devices_ntfy_publishers.smart_devices}
+            if desk_smart_devices_ntfy_enabled | default(false) else {},
     'bind': desk_smart_devices_members[inventory_hostname], 'port': 20227,
     'servers': desk_smart_devices_members.values() | map('regex_replace', '^(.*)$', 'nats://\\1:4222') | list,
     'key': vault_desk_smart_devices_rpc_key,

@@ -1,6 +1,7 @@
 ---
-# Run after ntfy bootstrap and admin issuance of the two scoped publisher tokens.
+# Run after ntfy bootstrap and admin issuance of the scoped publisher tokens.
 - name: Verify existing services and scoped notification credentials
+  tags: ntfy_publishers
   hosts: deskboxes
   become: true
   gather_facts: false
@@ -17,10 +18,12 @@
       no_log: true
     - ansible.builtin.assert:
         that:
-          - "['beszel','homeassistant'] | difference(ntfy_publishers.keys()) | length == 0"
+          - "['beszel','homeassistant','smart_devices'] | difference(ntfy_publishers.keys()) | length == 0"
           - ntfy_publishers.beszel is match('^[A-Za-z0-9]{32}$')
           - ntfy_publishers.homeassistant is match('^[A-Za-z0-9]{32}$')
+          - ntfy_publishers.smart_devices is match('^[A-Za-z0-9]{32}$')
           - ntfy_publishers.beszel != ntfy_publishers.homeassistant
+          - ntfy_publishers.values() | select('equalto', ntfy_publishers.smart_devices) | list | length == 1
       no_log: true
     - name: Authenticate each scoped token without publishing a test alert
       ansible.builtin.uri:
@@ -28,15 +31,17 @@
         headers:
           Authorization: 'Bearer {{ ntfy_publishers[item] }}'
         use_proxy: false
+        follow_redirects: none
         return_content: true
         timeout: 5
-      loop: [beszel, homeassistant]
+      loop: [beszel, homeassistant, smart_devices]
       register: ntfy_publisher_accounts
       no_log: true
     - name: Require write-only service users on the shared Events topic
       ansible.builtin.assert:
         that:
           - item.json.role == 'user'
+          - item.item != 'smart_devices' or item.json.username == 'desk-smart-devices'
           - item.json.access | length == 1
           - item.json.access[0].topic == 'desk-events'
           - item.json.access[0].write | bool

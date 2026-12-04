@@ -1,6 +1,7 @@
 ---
 desk_smart_devices_phase: prepare
 desk_smart_devices_write_enabled: false
+desk_smart_devices_ntfy_enabled: true
 desk_smart_devices_eligible_nodes: [deskb1x, deskb2x, deskb3x]
 desk_smart_devices_wheelhouse: ''
 desk_smart_devices_requirements_lock: '{{ desk_repo_root }}/roles/desk_smart_devices/files/requirements.lock'

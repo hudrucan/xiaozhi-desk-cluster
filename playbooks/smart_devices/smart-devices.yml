@@ -7,4 +7,6 @@
   gather_facts: false
   serial: 1
   any_errors_fatal: true
+  vars_files:
+    - ../../roles/desk_ntfy/defaults/main.yml
   roles: [desk_smart_devices]

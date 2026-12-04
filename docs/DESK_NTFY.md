@@ -64,19 +64,31 @@ the VIP verifies only the selected backend, not every replica.
 
 ## Publishers and Events
 
-`desk-beszel` and `desk-homeassistant` have separate write-only publisher tokens
-for `desk-events`, stored in ignored `secret/ntfy/publishers.json`. Issue or revoke
-them through the administrative quorum API; do not modify SQLite directly.
+`desk-beszel`, `desk-homeassistant` and `desk-smart-devices` each use a separate
+write-only token for `desk-events`, stored in ignored
+`secret/ntfy/publishers.json` under `beszel`, `homeassistant` and `smart_devices`,
+respectively. Issue or revoke them through the administrative quorum API.
 
 ```sh
 ansible-playbook -i inventory.ini playbooks/notifications/ntfy-integrations.yml
 ```
+
+Use `--tags ntfy_publishers` with that playbook to verify the scoped tokens
+without applying the Beszel or HA integration.
 
 Beszel uses its native notification integration; only the management VIP owner
 sends automatic alerts to avoid delivery from all three hubs. The active HA Core
 forwards `persistent_notification` added/updated events. The integration playbook
 checkpoints HA only when its staged package or hook changes. Pi Events consumes
 notifications through the existing bounded, polling, read-only dashboard API.
+
+Set `desk_smart_devices_ntfy_enabled: true` for the smart devices prepare and
+start rollout to stage the dedicated token in its private config. Each device
+owner sends a message through the HTTP management VIP when a poll confirms a
+changed on/off value. The first confirmed value per capability and ownership
+generation establishes the baseline. For a multi-channel device the body
+includes the channel name, for example title `Dosing` and body `Micros: On`.
+Delivery is best effort and does not block device polling.
 
 ## Limits and rollback
 

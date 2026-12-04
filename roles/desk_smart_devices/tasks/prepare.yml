@@ -48,6 +48,7 @@
     mode: '0600'
     backup: true
   no_log: true
+  diff: false
 - name: Install only stable-ID smart devices device secrets
   ansible.builtin.copy:
     content: '{{ vault_desk_smart_devices_device_secrets | to_nice_json }}'
