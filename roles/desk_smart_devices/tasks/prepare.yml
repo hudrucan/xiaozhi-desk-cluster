@@ -38,7 +38,7 @@
     group: root
     mode: '0600'
     backup: true
-  loop: "{{ query('fileglob', role_path + '/files/*.py') + [desk_repo_root + '/roles/desk_homeassistant/files/lease.py', desk_repo_root + '/roles/desk_homeassistant/files/protocol.py', desk_repo_root + '/roles/desk_homeassistant/files/config_journal.py'] }}"
+  loop: "{{ query('fileglob', role_path + '/files/*.py') + [desk_repo_root + '/roles/desk_homeassistant/files/lease.py', desk_repo_root + '/roles/desk_homeassistant/files/protocol.py'] }}"
 - name: Render private smart devices config
   ansible.builtin.template:
     src: config.json.j2

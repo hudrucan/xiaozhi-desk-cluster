@@ -11,6 +11,8 @@
   color-scheme: dark;
   --bg: #0b0906;
   --surface-panel: linear-gradient(145deg, rgba(34, 27, 18, 0.88), rgba(20, 16, 11, 0.94));
+  --surface-raised: #211a12;
+  --accent-ink: #201407;
   --border: #3b3022;
   --border-bright: #5e4b31;
   --text: #f3ead8;
@@ -138,9 +140,6 @@ main { grid-column: 2; min-width: 0; }
 
 .content { width: 100%; padding: 0 clamp(24px, 4vw, 58px) 100px; }
 
-.section-heading { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; margin-bottom: 22px; }
-.section-heading h2 { margin: 2px 0 0; font-family: Georgia, "Times New Roman", serif; font-size: clamp(29px, 3vw, 40px); font-weight: 500; letter-spacing: -0.02em; }
-.section-copy { max-width: 640px; margin: 7px 0 0; color: var(--muted); font-size: 14px; }
 .eyebrow { margin: 0; color: var(--accent); font-size: 10px; font-weight: 700; letter-spacing: 0.17em; text-transform: uppercase; }
 
 .badge { display: inline-flex; align-items: center; gap: 8px; padding: 7px 11px; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); font-size: 11px; }
@@ -157,14 +156,6 @@ main { grid-column: 2; min-width: 0; }
 
 .panel-heading { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 19px; }
 .panel h3 { margin: 2px 0 0; font-size: 16px; font-weight: 600; }
-
-.detail-list { display: grid; gap: 2px; margin: 0; }
-.detail-list div { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 12px; padding: 11px 0; border-top: 1px solid rgba(94, 75, 49, 0.32); }
-.detail-list dt { color: var(--faint); font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; }
-.detail-list dd { margin: 0; overflow-wrap: anywhere; color: var(--muted); font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
-
-.toggle-row { width: 100%; display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; }
-.toggle-copy { min-width: 0; display: flex; flex-direction: column; gap: 8px; }
 
 .toggle { position: relative; width: 44px; height: 24px; flex: 0 0 auto; }
 .toggle input { position: absolute; opacity: 0; pointer-events: none; }
@@ -192,7 +183,6 @@ main { grid-column: 2; min-width: 0; }
   .navigation a span { font-size: 10px; }
   main { display: block; }
   .topbar { top: 58px; min-height: 80px; padding: 14px 18px; }
-  .save-state { display: none; }
   .content { padding: 24px 18px 70px; }
 }
 
@@ -203,66 +193,119 @@ main { grid-column: 2; min-width: 0; }
   .topbar-actions { gap: 7px; }
 }
 
-.aq-summary .detail-list{grid-template-columns:repeat(4,minmax(0,1fr));gap:18px;margin-top:14px}
-.aq-summary .detail-list div{grid-template-columns:1fr;gap:3px;padding:8px 0 0}
-.aq-summary p{margin:8px 0 0;color:var(--muted);font-size:14px}
-.aq-tl{display:grid;grid-template-columns:150px minmax(0,1fr);gap:8px 18px;align-items:center}
-.aq-tl>span{color:var(--muted);font-size:12px}
-.aq-lane{position:relative;height:14px;border-radius:5px;background:rgba(255,255,255,.035)}
-.aq-lane i{position:absolute;top:0;bottom:0;border-radius:4px}
-.aq-lane .tick{width:2px;background:#7da7e8;border-radius:1px}
-.aq-lane .none{inset:0;background:repeating-linear-gradient(135deg,transparent 0 6px,rgba(255,255,255,.04) 6px 9px)}
-.aq-lane .now{width:1px;top:-6px;bottom:-6px;background:var(--red);border-radius:0;z-index:2}
-.aq-axis{display:flex;justify-content:space-between;color:var(--faint);font:10px ui-monospace,monospace;grid-column:2}
-.aq-cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
-.aq-rows .toggle-row{align-items:center;padding:14px 0;border-top:1px solid rgba(94,75,49,.32)}
-.aq-rows .toggle-copy { gap: 3px; }
-.aq-rows strong{font-size:14px;font-weight:600}
-.aq-rows small{color:var(--muted);font-size:12px}
-.aq-rows small.on{color:var(--green)} .aq-rows small.err{color:var(--red)}
-.aq-rows .pending .toggle-track{opacity:.45}
-.aq-sched .detail-list div{grid-template-columns:150px minmax(0,1fr)}
-.aq-sched dd{font:13px/1.5 Inter,ui-sans-serif,sans-serif}
-.aq-sched dt{color:var(--text);text-transform:none;letter-spacing:0;font-size:13px;font-weight:600}
-.aq-presets .detail-list div { grid-template-columns: 90px 60px minmax(0, 1fr); align-items: center; }
-.aq-presets dt {
-  display: grid;
-  grid-template-columns: 18px minmax(0, 1fr);
-  gap: 12px;
-  align-items: center;
-  color: var(--muted);
-  font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
-  letter-spacing: 0;
-  text-transform: none;
+
+input:where(:not([type="checkbox"])) {
+  width: 100%; min-width: 0; min-height: 42px; padding: 0 12px;
+  border: 1px solid var(--border); border-radius: 10px; outline: none;
+  background: #100d09; color: var(--text); transition: 150ms ease;
 }
-.aq-presets .aq-preset-note { grid-column: 2 / -1; }
-.sw{width:10px;height:10px;border-radius:3px;display:inline-block}
-.content { padding-top: 32px; }
-.page-section { padding-top: 32px; scroll-margin-top: 96px; }
-.aq-summary + .section-heading { margin-top: 44px; }
-@media(max-width:780px){.aq-cols{grid-template-columns:1fr}.aq-summary .detail-list{grid-template-columns:1fr 1fr}.aq-tl{grid-template-columns:96px minmax(0,1fr)}}
-.aq-lane .band { top: 50%; bottom: auto; transform: translateY(-50%); height: 100%; }
-.aq-lane[data-device="biotope_leds"] .band { background: var(--green); }
-.aq-lane[data-device="aquarium_uv"] .band { background: #9c86f0; }
-.aq-lane[data-device="co2_reactor"] .band { background: var(--accent); }
+input:where(:not([type="checkbox"])):focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(213,168,94,.1); }
+input::placeholder { color: #5d5549; }
+.button { min-height: 40px; padding: 0 15px; border: 1px solid var(--border); border-radius: 10px; color: var(--text); background: var(--surface-raised); font-size: 12px; font-weight: 650; cursor: pointer; }
+.button:hover:not(:disabled) { border-color: var(--border-bright); }
+.button:disabled { cursor: not-allowed; opacity: .38; }
+.button.primary { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
+.button.secondary { background: transparent; }
 .status-row[data-state="Loading"] strong { color: var(--muted); }
 .status-row[data-state="Loading"] .status-dot { background: var(--faint); box-shadow: none; }
 .status-row[data-state="Unavailable"] strong { color: var(--red); }
 .status-row[data-state="Unavailable"] .status-dot { background: var(--red); box-shadow: none; }
 .toggle { cursor: pointer; }
-.toggle:has(input:disabled) { cursor: default; }
+.toggle:has(input:disabled) { cursor: default; opacity: .6; }
 .toggle input:focus-visible + .toggle-track, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-@media (max-width: 780px) {
-  .content { padding-top: 24px; }
-  .page-section { padding-top: 28px; scroll-margin-top: 138px; }
-  .aq-sched .detail-list div { grid-template-columns: minmax(96px, 35%) minmax(0, 1fr); }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+.tab{display:none}.tab.active{display:block}main .content{padding-top:24px}
+.poll{font:11px ui-monospace,Menlo,monospace;color:var(--faint)}
+.poll b{color:var(--green);font-weight:400}
+.sum{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.sum .panel{margin:0;padding:16px 18px}
+.sum span{color:var(--faint);font-size:10px;letter-spacing:.12em;text-transform:uppercase}
+.sum strong{display:block;margin-top:8px;font-size:17px;color:var(--text)}
+.sum em{display:block;margin-top:4px;font-style:normal;font-size:12px;color:var(--muted)}
+.sum em.up{color:var(--red)}
+.tl{display:grid;grid-template-columns:150px minmax(0,1fr);gap:10px 18px;align-items:center}
+.tl>span{color:var(--muted);font-size:12px}
+.lane{position:relative;height:14px;border-radius:5px;background:rgba(255,255,255,.035)}
+.lane i{position:absolute;top:0;bottom:0;border-radius:4px}
+.lane .tick{width:2px;background:#7da7e8}.lane .feed{width:3px;background:var(--accent)}
+.lane .now{width:1px;top:-6px;bottom:-6px;background:var(--red);z-index:2}
+.axis{display:flex;justify-content:space-between;color:var(--faint);font:10px ui-monospace,monospace;grid-column:2}
+.manual{color:var(--faint);font-size:11px;font-weight:400}
+.dev{display:flex;justify-content:space-between;align-items:center;padding:12px 0;border-top:1px solid rgba(94,75,49,.32)}
+.dev:first-child{border-top:0}.dev small{display:block;color:var(--faint);font-size:12px}
+.icon-btn{width:34px;height:34px;border:1px solid transparent;border-radius:9px;background:none;color:var(--faint);cursor:pointer}
+.icon-btn:hover{color:var(--red);border-color:var(--border)}
+.foot{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:14px;padding-top:14px;border-top:1px solid rgba(94,75,49,.32)}
+.foot .save-state{margin-right:auto;color:var(--faint);font-size:12px}
+.wq{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.wq .panel{margin:0;padding:16px 18px}
+.wq span{color:var(--faint);font-size:10px;letter-spacing:.12em;text-transform:uppercase}
+.wq strong{display:block;margin-top:8px;font:600 20px ui-monospace,Menlo,monospace;color:var(--text)}
+.wq strong small{font-size:11px;color:var(--faint);font-weight:400;margin-left:4px}
+.wq svg{display:block;width:100%;height:28px;margin-top:8px}
+.wq em{font-style:normal;font-size:11px;color:var(--muted)}.wq em.up{color:var(--red)}.wq em.ok{color:var(--green)}
+.form{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}
+.form label{display:block;color:var(--muted);font-size:11px;font-weight:600}
+.form label small{margin-left:4px;color:var(--faint);font-weight:400}
+.form label input{display:block;width:100%;margin-top:6px;min-height:40px}
+.form .wide{grid-column:span 5}
+.tw{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{color:var(--faint);font-size:10px;letter-spacing:.1em;text-transform:uppercase;font-weight:600;text-align:right;padding:0 10px 10px}
+td{padding:11px 10px;border-top:1px solid rgba(94,75,49,.32);text-align:right;font-family:ui-monospace,Menlo,monospace}
+th:first-child,td:first-child{text-align:left;padding-left:0}
+td.n,th.n{text-align:left;color:var(--faint)}td.hi{color:var(--red)}
+.seg{display:inline-flex;border:1px solid var(--border);border-radius:10px;overflow:hidden}
+.seg button{border:0;background:none;color:var(--muted);padding:6px 12px;font-size:12px;cursor:pointer}
+.seg button.on{background:var(--surface-raised);color:var(--text)}
+.sched{display:grid;grid-template-columns:190px 1fr;gap:18px;padding:9px 0;border-top:1px solid rgba(94,75,49,.32)}
+.sched:first-child{border-top:0}.sched span:last-child{color:var(--muted)}
+.feed-panel{max-width:760px}
+.feed-item{display:grid;grid-template-columns:72px minmax(0,1fr) auto 34px;gap:14px;align-items:center;padding:12px 0;border-top:1px solid rgba(94,75,49,.32)}
+.feed-item:first-of-type{border-top:0}
+.feed-item strong{font:600 17px ui-monospace,Menlo,monospace;color:var(--text)}
+.feed-item span{color:var(--muted);font-size:13px}
+.feed-item small{display:block;color:var(--faint);font-size:12px;margin-top:2px}
+.feed-item.off strong,.feed-item.off span{opacity:.5}
+.feed-item .icon-btn:hover{color:var(--accent)}
+.feed-add{display:flex;gap:10px;align-items:flex-end;margin-top:14px;padding-top:16px;border-top:1px solid rgba(94,75,49,.32)}
+.feed-add label{display:flex;flex-direction:column;gap:6px;color:var(--faint);font-size:11px;width:84px}
+.feed-add label.grow{flex:1;width:auto}
+.feed-add input{min-height:38px;height:38px;padding:0 10px;font-size:13px}
+.feed-add .button{min-height:38px;white-space:nowrap}
+.feed-saved{margin:12px 0 0;color:var(--faint);font-size:12px}
+@media(max-width:780px){.feed-add{flex-wrap:wrap}.feed-add label.grow{flex-basis:100%;order:3}.feed-add .button{order:4;width:100%}}
+.stack>*+*{margin-top:16px}
+.panel-heading a.button{text-decoration:none;display:inline-flex;align-items:center;min-height:32px;padding:0 14px;font-size:12px}
+@media(max-width:780px){.sum,.wq{grid-template-columns:1fr 1fr}.form{grid-template-columns:1fr 1fr}.form .wide{grid-column:span 2}
+ .tl{grid-template-columns:96px minmax(0,1fr)}
+ .sched{grid-template-columns:1fr;gap:2px}}
+@media(max-width:780px){
+ .topbar .badge{display:none}
+ main .content{padding:16px 12px 60px}
+ .panel{padding:16px;border-radius:14px}
+ .panel-heading{flex-direction:column;align-items:flex-start;gap:4px}
+ .sum,.wq{gap:8px}.sum .panel,.wq .panel{padding:12px 14px}
+ .feed-panel{max-width:none}
+ td,th{white-space:nowrap}td:first-child,th:first-child{position:sticky;left:0;background:#1a1510;z-index:1;padding-right:12px}
+ .feed-item{grid-template-columns:52px minmax(0,1fr) auto 28px;gap:10px;padding:10px 0}
+ .feed-item strong{font-size:15px}
+ .feed-item .toggle{transform:scale(.85);transform-origin:right center}
+ .feed-add{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+ .feed-add label{width:auto}
+ .feed-add label.grow{grid-column:1/-1}
+ .feed-add .button{grid-column:1/-1;width:100%}
 }
-@media (max-width: 520px) {
-  .aq-presets .detail-list div { grid-template-columns: 58px 32px minmax(0, 1fr); gap: 8px; }
-  .aq-presets dt { grid-template-columns: 10px minmax(0, 1fr); gap: 8px; }
-}
-@media (prefers-reduced-motion: reduce) {
-  html { scroll-behavior: auto; }
+input[type="text"].hhmm { font-family: ui-monospace, Menlo, monospace; }
+.feed-item span, .sched span, .save-state { overflow-wrap: anywhere; min-width: 0; }
+.feed-edit-actions:not([hidden]) { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.foot { flex-wrap: wrap; }
+.foot .button[hidden] { display: none; }
+.wq strong.hi, .save-state.error, .dev small.error { color: var(--red); }
+.range { display: flex; justify-content: flex-end; }
+@media (max-width:780px) {
+  .foot .save-state { flex-basis: 100%; }
+  .wq strong { font-size: 17px; }
 }
   </style>
 </head>
@@ -278,377 +321,115 @@ main { grid-column: 2; min-width: 0; }
       <nav class="navigation" aria-label="Aquarium sections">
         <a class="active" href="#today" aria-current="location"><span aria-hidden="true">01</span>Today</a>
         <a href="#devices"><span aria-hidden="true">02</span>Devices</a>
-        <a href="#schedules"><span aria-hidden="true">03</span>Schedules</a>
+        <a href="#feeding"><span aria-hidden="true">03</span>Feeding</a>
+        <a href="#water"><span aria-hidden="true">04</span>Water</a>
+        <a href="#schedules"><span aria-hidden="true">05</span>Schedules</a>
         <a href="/"><span aria-hidden="true">←</span>Cluster</a>
       </nav>
       <div class="sidebar-status">
         <div class="status-row" id="connection" data-state="Loading" role="status">
           <i class="status-dot" aria-hidden="true"></i><span>Smart devices</span><strong id="connection-state">Loading</strong>
         </div>
-        <p id="connection-details">Waiting for aquarium status…</p>
+        <p class="poll" id="connection-details">Waiting for aquarium status…</p>
       </div>
     </aside>
     <main>
       <header class="topbar">
-        <div><p class="eyebrow">Desk cluster · Services</p><h1>Aquarium</h1></div>
-        <div class="topbar-actions">
-          <span class="save-state">Vietnam time</span>
-          <span class="badge online"><i aria-hidden="true"></i><span id="clock">Now</span></span>
-        </div>
+        <div><p class="eyebrow">Desk cluster · Aquarium</p><h1 id="title">Today</h1></div>
+        <div class="topbar-actions"><span class="badge online"><i aria-hidden="true"></i><span id="clock">Now</span></span></div>
       </header>
       <div class="content" id="view">
-        <section class="page-section" id="today" aria-labelledby="today-heading">
-          <article class="panel aq-summary">
-            <h3 id="bar-summary">Bar light</h3>
-            <p id="next-change">Loading aquarium status…</p>
-            <dl class="detail-list" id="summary-details"></dl>
-          </article>
-          <div class="section-heading"><div><p class="eyebrow">24 hours</p><h2 id="today-heading">Today</h2></div></div>
+        <section class="tab stack active" id="today" aria-label="Today">
+          <div class="sum">
+            <article class="panel"><span>Lights</span><strong id="lights-summary">—</strong><em id="lights-detail"></em></article>
+            <article class="panel"><span>Feeder · manual</span><strong id="feeder-summary">—</strong><em id="feeder-detail"></em></article>
+            <article class="panel"><span>Water test</span><strong id="water-summary">—</strong><em id="water-detail"></em></article>
+            <article class="panel"><span>Dosing</span><strong id="dosing-summary">—</strong><em id="dosing-detail"></em></article>
+          </div>
           <article class="panel">
-            <div class="aq-tl" id="timeline" aria-label="24-hour aquarium schedule"></div>
+            <div class="panel-heading"><div><p class="eyebrow">24 hours</p><h3>Timeline</h3></div></div>
+            <div class="tl" id="timeline" aria-label="24-hour aquarium schedule"></div>
           </article>
         </section>
-        <section class="page-section" id="devices" aria-labelledby="devices-heading">
-          <div class="section-heading"><div>
-            <p class="eyebrow">Power</p><h2 id="devices-heading">Devices</h2>
-            <p class="section-copy">Each switch sends one command and turns on only after the device confirms it.</p>
-          </div></div>
-          <div class="aq-cols">
-            <article class="panel aq-rows">
-              <div class="panel-heading"><div><p class="eyebrow">Lights &amp; equipment</p><h3>4 devices</h3></div></div>
-              <div id="equipment-rows"></div>
-            </article>
-            <article class="panel aq-rows">
-              <div class="panel-heading"><div><p class="eyebrow">Dosing pump</p><h3>4 channels</h3></div></div>
-              <div id="dosing-rows"></div>
-            </article>
-          </div>
+
+        <section class="tab stack" id="devices" aria-label="Devices">
+          <article class="panel">
+            <div class="panel-heading"><div><p class="eyebrow">Power</p><h3>Lights &amp; equipment</h3></div></div>
+            <div id="equipment-rows"></div>
+          </article>
+          <article class="panel">
+            <div class="panel-heading"><div><p class="eyebrow">Dosing pump</p><h3>4 channels</h3></div></div>
+            <div id="dosing-rows"></div>
+          </article>
         </section>
-        <section class="page-section" id="schedules" aria-labelledby="schedules-heading">
-          <div class="section-heading"><div><p class="eyebrow">Read only · set in vendor apps</p><h2 id="schedules-heading">Schedules</h2></div></div>
-          <div class="aq-cols">
-            <article class="panel aq-sched">
-              <div class="panel-heading"><div><p class="eyebrow">Daily</p><h3>Devices</h3></div></div>
-              <dl class="detail-list" id="schedule-details"></dl>
-            </article>
-            <article class="panel aq-presets">
-              <div class="panel-heading"><div><p class="eyebrow">Bar light</p><h3>Presets</h3></div><span class="badge">HSV · W 0</span></div>
-              <dl class="detail-list" id="preset-details"></dl>
-            </article>
-          </div>
+
+        <section class="tab" id="feeding" aria-label="Feeding">
+          <article class="panel feed-panel">
+            <div class="panel-heading"><div><p class="eyebrow">Jecod feeder · manual</p><h3 id="feed-heading">Feeds</h3></div><span class="manual">Copy from the Jie Bao app</span></div>
+            <div id="feed-rows"></div>
+            <form class="feed-add" id="feed-form">
+              <label>Time<input class="hhmm" name="time" type="text" placeholder="15:00" maxlength="5" pattern="([01][0-9]|2[0-3]):[0-5][0-9]" title="Use 24-hour HH:MM" required></label>
+              <label>Portions<input name="portions" type="number" min="1" max="9" step="1" value="1" required></label>
+              <label class="grow">Note<input name="note" placeholder="Optional" maxlength="80"></label>
+              <button class="button primary" id="feed-save">Add feed</button>
+            </form>
+            <div class="feed-edit-actions" id="feed-edit-actions" hidden>
+              <button class="button secondary" type="button" id="feed-delete">Delete feed</button>
+              <button class="button secondary" type="button" id="feed-cancel">Cancel</button>
+            </div>
+            <p class="save-state feed-saved" id="feed-status" role="status"></p>
+          </article>
+        </section>
+
+        <section class="tab stack" id="water" aria-label="Water">
+          <div class="range"><div class="seg" role="group" aria-label="Water history range">
+            <button data-days="1">1 d</button><button data-days="7">7 d</button><button data-days="30">30 d</button><button data-days="90" class="on" aria-pressed="true">90 d</button><button data-days="365">1 y</button>
+          </div></div>
+          <div class="wq" id="water-trends"></div>
+          <form class="panel" id="water-form">
+            <div class="panel-heading"><div><p class="eyebrow" id="test-mode">New test</p><h3 id="test-heading">Log a water test</h3></div><span class="manual">Fill in only what you measured</span></div>
+            <div class="form">
+              <label>Date<input name="date" type="date" required></label>
+              <label>Temp<small>°C</small><input name="temp" type="number" step="any" min="10" max="40" placeholder="26.0"></label>
+              <label>pH<input name="ph" type="number" step="any" min="4" max="10" placeholder="6.8"></label>
+              <label>TDS<small>ppm</small><input name="tds" type="number" step="any" min="0" placeholder="180"></label>
+              <label>GH<small>°dH</small><input name="gh" type="number" step="any" min="0" placeholder="6"></label>
+              <label>KH<small>°dH</small><input name="kh" type="number" step="any" min="0" placeholder="3"></label>
+              <label>NH3/NH4<small>mg/L</small><input name="nh3" type="number" step="any" min="0" placeholder="0"></label>
+              <label>NO2<small>mg/L</small><input name="no2" type="number" step="any" min="0" placeholder="0"></label>
+              <label>NO3<small>mg/L</small><input name="no3" type="number" step="any" min="0" placeholder="10"></label>
+              <label>PO4<small>mg/L</small><input name="po4" type="number" step="any" min="0" placeholder="0.5"></label>
+              <label class="wide">Note<input name="note" maxlength="200" placeholder="Water change 30%, new plants, test kit…"></label>
+            </div>
+            <div class="foot">
+              <span class="save-state" id="water-status" role="status"></span>
+              <button class="button secondary" id="water-delete" type="button" hidden>Delete test</button>
+              <button class="button secondary" id="water-cancel" type="button" hidden>Cancel</button>
+              <button class="button primary" id="water-save">Save test</button>
+            </div>
+          </form>
+          <article class="panel">
+            <div class="panel-heading"><div><p class="eyebrow">History</p><h3 id="history-heading">Tests in 90 days</h3></div></div>
+            <div class="tw" tabindex="0" aria-label="Water test history"><table>
+              <thead><tr><th>Date</th><th>°C</th><th>pH</th><th>TDS</th><th>GH</th><th>KH</th><th>NH3</th><th>NO2</th><th>NO3</th><th>PO4</th><th class="n">Note</th><th></th></tr></thead>
+              <tbody id="water-rows"></tbody>
+            </table></div>
+          </article>
+        </section>
+
+        <section class="tab stack" id="schedules" aria-label="Schedules">
+          <article class="panel">
+            <div class="panel-heading"><div><p class="eyebrow">Read only · set in vendor apps</p><h3>Device schedules</h3></div></div>
+            <div id="schedule-rows"></div>
+          </article>
+          <article class="panel">
+            <div class="panel-heading"><div><p class="eyebrow">Manual · edit in Feeding</p><h3>Feeding</h3></div><a class="button secondary" href="#feeding">Edit</a></div>
+            <div class="sched"><span>Jecod feeder</span><span id="schedule-feeds">—</span></div>
+          </article>
         </section>
       </div>
     </main>
   </div>
   <script src="/aquarium-view.js"></script>
-  <script>
-    const {
-      escape, dayMinutes, vietnamOffset, schedule, timeLabel, changeLabel, percent, timelineSegments,
-      timerList, points, scheduledDays, dayLabel, switchDetails, actionFor, lightPreset, timerFallback,
-      dosingNames, dosingLabel,
-    } = DeskAquarium;
-    const byId = id => document.getElementById(id);
-    const view = byId('view');
-    const equipment = new Map([
-      ['bar_light', 'Bar light'], ['biotope_leds', 'Biotope LEDs'],
-      ['aquarium_uv', 'Aquarium UV'], ['co2_reactor', 'CO2 reactor'],
-    ]);
-    const names = new Map([...equipment, ['dosing', 'Dosing']]);
-    const errors = new Set();
-    let devices = [];
-    let controls = [];
-    let writeEnabled = false;
-    let connection = 'Loading';
-    let observedAt;
-    let pending = null;
-    let pollTimer;
-    let revision = 0;
-
-    function detail(name, value) {
-      return '<div><dt>' + escape(name) + '</dt><dd>' + escape(value) + '</dd></div>';
-    }
-
-    function activePreset(events, minute) {
-      const current = events.findLast(event => event.at <= minute);
-      return current?.action === 'on' && lightPreset(current.timer) ? changeLabel(current) : '';
-    }
-
-    function paintToday(rows, minute, weekday) {
-      const light = rows.get('bar_light');
-      const brightness = light.state === 'On' ? activePreset(light.events, minute) : '';
-      const nextPreset = light.events.find(event => event.at > minute);
-      const current = brightness || light.state;
-      const formatTime = event => timeLabel(event.at, weekday);
-      const presetLabel = nextPreset && (nextPreset.action === 'on' && lightPreset(nextPreset.timer)
-        ? formatTime(nextPreset) + ' at ' + changeLabel(nextPreset)
-        : formatTime(nextPreset) + ' ' + changeLabel(nextPreset).toLowerCase());
-      byId('bar-summary').textContent = 'Bar light · ' + current + (presetLabel ? ' · next ' + presetLabel : '');
-      const next = [...rows.values()].map(row => row.events.find(event => event.at > minute)).filter(Boolean)
-        .sort((a, b) => a.at - b.at)[0];
-      const nextLabel = next && (next.device.id === 'dosing' && next.action === 'on'
-        ? dosingLabel(next.timer) + ' dose' : next.device.name + ' · ' + changeLabel(next));
-      byId('next-change').textContent = next
-        ? 'Next change across the tank is at ' + formatTime(next) + ' — ' + nextLabel + '.'
-        : connection === 'Loading' ? 'Loading aquarium status…' : 'No upcoming change reported.';
-
-      const on = [light, rows.get('biotope_leds')];
-      const lights = on.every(row => ['On', 'Off'].includes(row.state))
-        ? on.filter(row => row.state === 'On').length + ' of 2 on' : 'State unavailable';
-      const runtime = id => {
-        const row = rows.get(id);
-        return row.state + ' · ' + (switchDetails(row, (start, end, action) =>
-          end ? start + '–' + end : start + ' ' + action).join(' / ') ||
-          (row.timers.length ? 'schedule unavailable' : 'no schedule'));
-      };
-      const nextDose = rows.get('dosing').events.find(event => event.at > minute && event.action === 'on');
-      byId('summary-details').innerHTML = detail('Lights', lights) +
-        detail('Aquarium UV', runtime('aquarium_uv')) + detail('CO2 reactor', runtime('co2_reactor')) +
-        detail('Dosing', nextDose ? 'Next ' + formatTime(nextDose) + ' · ' + dosingLabel(nextDose.timer) : 'No dose scheduled');
-
-      byId('timeline').innerHTML = [...rows.values()].map(row => {
-        const bands = timelineSegments(row, row.events).map(({start, end, event, preset}) => {
-          const tick = end === null && !preset;
-          const width = end === null ? (preset ? '2px' : '') : percent(end - start);
-          const fill = preset
-            ? 'background:' + event.timer.color + ';height:' + Math.max(4, Math.round(.14 * event.timer.brightness)) + 'px;'
-            : '';
-          const title = (row.id === 'dosing' ? dosingLabel(event.timer) : row.name) + ' · ' +
-            timeLabel(start) + ' · ' + changeLabel(event);
-          return '<i class="' + (tick ? 'tick' : 'band') + '" title="' + escape(title) + '" style="left:' +
-            percent(start) + ';' + (width ? 'width:' + width + ';' : '') + fill + '"></i>';
-        }).join('');
-        return '<span>' + escape(row.name) + '</span><div class="aq-lane" data-device="' + row.id + '">' +
-          (bands || (!row.events.length ? '<i class="none"></i>' : '')) +
-          '<i class="now" aria-hidden="true" style="left:' + percent(minute) + '"></i></div>';
-      }).join('') + '<div class="aq-axis"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>';
-      return brightness;
-    }
-
-    function paintSchedules(rows) {
-      function timerTime(timer) {
-        const minute = points(timer);
-        const days = minute === null ? [] : scheduledDays(timer, minute);
-        return days.length && ['on', 'off'].includes(actionFor(timer))
-          ? (days.length === 7 ? '' : dayLabel(days) + ' ') + timeLabel(minute) : '';
-      }
-
-      const light = rows.get('bar_light');
-      const presets = light.timers.filter(timer => timerTime(timer))
-        .sort((a, b) => points(a) - points(b));
-      const first = presets[0];
-      const last = presets.at(-1);
-      const lightDetail = first ? presets.length + (presets.length === 1 ? ' preset · ' : ' presets · ') +
-        (first === last ? timerTime(first) : timerTime(first) + ' → ' + timerTime(last)) +
-        (actionFor(last) === 'off' ? ' off' : '') : 'No schedule reported';
-      const gear = [...equipment.keys()].slice(1).map(id => {
-        const row = rows.get(id);
-        const lines = switchDetails(row, (start, end, action) =>
-          end ? 'On ' + start + ' · off ' + end : action + ' ' + start);
-        lines.push(...row.timers.filter(timer => !timerTime(timer)).map(timerFallback));
-        return detail(row.name, [...new Set(lines)].join(' / ') || 'No schedule reported');
-      });
-
-      const unscheduled = [];
-      const dosing = rows.get('dosing');
-      const doseLines = [...dosingNames, ['', 'Dosing']].map(([channel, name]) => {
-        const timers = dosing.timers.filter(timer => (dosingNames.has(timer.channel) ? timer.channel : '') === channel);
-        if (!timers.length) {
-          if (channel) unscheduled.push(name);
-          return '';
-        }
-        const times = timers.sort((a, b) => (points(a) ?? dayMinutes) - (points(b) ?? dayMinutes)).map(timer => {
-          const time = timerTime(timer);
-          return time ? time + (actionFor(timer) === 'off' ? ' off' : '') : timerFallback(timer);
-        });
-        return detail(name, [...new Set(times)].join(' · '));
-      }).join('');
-      byId('schedule-details').innerHTML = detail(light.name, lightDetail) + gear.join('') + doseLines +
-        (unscheduled.length ? detail(unscheduled.join(' · '), 'No enabled schedule') : '');
-
-      const otherPresets = light.timers.filter(timer => !timerTime(timer)).map(timer =>
-        '<div><dt></dt><dd class="aq-preset-note">' + escape(timerFallback(timer)) + '</dd></div>');
-      const presetRows = presets.map(timer => {
-        const off = actionFor(timer) === 'off';
-        const hasColor = !off && lightPreset(timer);
-        const swatch = hasColor ? '<span class="sw" aria-hidden="true" style="background:' + timer.color + '"></span>' : '';
-        const rgb = hasColor ? ['R', 'G', 'B'].map((channel, i) =>
-          channel + ' ' + parseInt(timer.color.slice(i * 2 + 1, i * 2 + 3), 16)).join(' · ') : '';
-        return '<div><dt><span aria-hidden="true">' + swatch + '</span>' + escape(timerTime(timer)) + '</dt><dd>' +
-          changeLabel({device: light, action: actionFor(timer), timer}) + '</dd><dd>' + rgb + '</dd></div>';
-      });
-      byId('preset-details').innerHTML = [...presetRows, ...otherPresets].join('') ||
-        detail('Presets', 'No schedule reported');
-    }
-
-    function renderControls(rows, brightness) {
-      const dosing = rows.get('dosing');
-      controls = [
-        ...[...equipment].map(([id, name]) => ({id, device: id, name, state: rows.get(id).state})),
-        ...[...dosingNames].map(([channel, name]) => ({id: channel, device: 'dosing', channel, name,
-          state: ['Stale', 'Unavailable'].includes(dosing.state) ? dosing.state : dosing.channels?.[channel] ?? 'Unknown'})),
-      ];
-      const markup = controls.map(control => {
-        const isOn = control.state === 'On';
-        const known = isOn || control.state === 'Off';
-        const sending = pending === control.id;
-        const failed = errors.has(control.id);
-        control.disabled = !writeEnabled || pending !== null || !known;
-        const state = control.id === 'bar_light' && brightness ? 'On · ' + brightness : control.state;
-        let status = state;
-        if (sending) status = 'Turning ' + (isOn ? 'off' : 'on') + '… waiting for confirmation';
-        else if (failed) status = 'Not confirmed · try again';
-        else if (known && !writeEnabled) status += ' · Writes disabled';
-        else if (control.state === 'Stale') status += ' · Device offline';
-        else if (control.state === 'Unknown') status += ' · Device state unavailable';
-        const tone = failed ? 'err' : !sending && isOn ? 'on' : '';
-
-        return '<div class="toggle-row' + (sending ? ' pending' : '') + '">' +
-          '<div class="toggle-copy"><strong id="name-' + control.id + '">' + escape(control.name) + '</strong>' +
-          '<small id="status-' + control.id + '" class="' + tone + '"' +
-          (failed ? ' role="alert"' : sending ? ' role="status"' : '') + '>' + escape(status) + '</small></div>' +
-          '<label class="toggle"><input type="checkbox" role="switch" data-id="' + control.id +
-          '" aria-labelledby="name-' + control.id + '" aria-describedby="status-' + control.id + '"' +
-          (isOn ? ' checked' : '') + (control.disabled ? ' disabled' : '') +
-          '><span class="toggle-track" aria-hidden="true"></span></label></div>';
-      });
-      const focused = document.activeElement?.dataset?.id;
-      for (const [id, html] of [['equipment-rows', markup.slice(0, equipment.size).join('')],
-        ['dosing-rows', markup.slice(equipment.size).join('')]]) {
-        const panel = byId(id);
-        if (panel.rendered !== html) {
-          panel.rendered = html;
-          panel.innerHTML = html;
-        }
-      }
-      if (focused && document.activeElement === document.body) {
-        view.querySelector('input[data-id="' + focused + '"]:enabled')?.focus({preventScroll: true});
-      }
-    }
-
-    function paint() {
-      const now = new Date();
-      const local = new Date(now.getTime() + vietnamOffset * 60000);
-      const minute = local.getUTCHours() * 60 + local.getUTCMinutes();
-      const weekday = local.getUTCDay();
-      const rows = new Map([...names].map(([id, name]) => {
-        const device = {...devices.find(device => device.id === id), id, name};
-        const events = schedule(device, weekday);
-        return [id, {...device, state: device.state || 'Unavailable', events,
-          timers: timerList(device).filter(timer => timer.enabled === true)}];
-      }));
-      const seconds = Math.max(0, Math.floor(now.getTime() / 1000 - observedAt));
-      byId('clock').textContent = 'Now ' + timeLabel(minute);
-      byId('connection').dataset.state = connection;
-      byId('connection-state').textContent = connection;
-      byId('connection-details').textContent = connection === 'Loading' ? 'Waiting for aquarium status…'
-        : connection === 'Unavailable' && !devices.length ? 'Aquarium status unavailable.'
-        : devices.length + ' devices · read from cluster' +
-          (Number.isFinite(seconds) ? ' · updated ' + seconds + ' s ago' : '') +
-          (connection === 'Unavailable' ? ' · showing last reported schedules' : '');
-      renderControls(rows, paintToday(rows, minute, weekday));
-      paintSchedules(rows);
-    }
-
-    function schedulePoll() {
-      pollTimer = setTimeout(update, 5000);
-    }
-
-    async function update() {
-      const started = revision;
-      try {
-        const response = await fetch('/api/cluster/aquarium', {cache: 'no-store'});
-        if (!response.ok) throw Error();
-        const snapshot = await response.json();
-        if (!Array.isArray(snapshot.devices)) throw Error();
-        if (started !== revision) return;
-        devices = snapshot.devices;
-        observedAt = snapshot.observed_at;
-        writeEnabled = snapshot.write_enabled === true;
-        connection = 'Ready';
-      } catch {
-        if (started !== revision) return;
-        writeEnabled = false;
-        connection = 'Unavailable';
-        devices = devices.map(device => ({...device, state: 'Stale', channels: undefined}));
-      } finally {
-        if (started === revision) {
-          paint();
-          schedulePoll();
-        }
-      }
-    }
-
-    function setState(control, state) {
-      devices = devices.map(device => {
-        if (device.id !== control.device) return device;
-        if (!control.channel) return {...device, state};
-        const channels = {...device.channels, [control.channel]: state};
-        const observed = Object.values(channels);
-        const aggregate = observed.includes('On') ? 'On' : observed.includes('Off') ? 'Off' : 'Unknown';
-        return {...device, channels, state: aggregate};
-      });
-    }
-
-    view.addEventListener('change', async event => {
-      const input = event.target;
-      const control = controls.find(control => control.id === input.dataset.id);
-      if (!control) return;
-      input.checked = control.state === 'On';
-      if (control.disabled) return;
-      const on = control.state === 'Off';
-      const request = {device: control.device, on};
-      if (control.channel) request.channel = control.channel;
-      const restoreFocus = document.activeElement === input;
-      pending = control.id;
-      errors.delete(control.id);
-      clearTimeout(pollTimer);
-      revision++;
-      paint();
-      try {
-        const response = await fetch('/api/cluster/aquarium/toggle', {
-          method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(request),
-          signal: AbortSignal.timeout(7000),
-        });
-        const result = await response.json();
-        if (response.ok && result.state === 'confirmed' && result.on === on) {
-          setState(control, on ? 'On' : 'Off');
-        } else {
-          if (!['busy', 'rejected', 'unavailable', 'writes_disabled'].includes(result.state)) {
-            setState(control, 'Unknown');
-          }
-          errors.add(control.id);
-        }
-      } catch {
-        setState(control, 'Unknown');
-        errors.add(control.id);
-      } finally {
-        pending = null;
-        paint();
-        if (restoreFocus && document.activeElement === document.body) {
-          view.querySelector('input[data-id="' + control.id + '"]:enabled')?.focus({preventScroll: true});
-        }
-        schedulePoll();
-      }
-    });
-
-    const topbar = document.querySelector('.topbar');
-    const sections = [...document.querySelectorAll('.navigation a[href^="#"]')].map(link =>
-      ({link, section: byId(link.hash.slice(1))}));
-    function highlightSection() {
-      const boundary = topbar.getBoundingClientRect().bottom + 5;
-      const atBottom = window.scrollY > 0 && window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 1;
-      const active = atBottom ? sections.at(-1) :
-        sections.findLast(({section}) => section.getBoundingClientRect().top <= boundary) ?? sections[0];
-      for (const entry of sections) {
-        entry.link.classList.toggle('active', entry === active);
-        if (entry === active) entry.link.setAttribute('aria-current', 'location');
-        else entry.link.removeAttribute('aria-current');
-      }
-    }
-    window.addEventListener('scroll', highlightSection, {passive: true});
-    window.addEventListener('resize', highlightSection);
-    paint();
-    update();
-  </script>
 </body>
 </html>

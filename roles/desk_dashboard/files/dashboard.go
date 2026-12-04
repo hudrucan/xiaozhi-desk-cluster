@@ -2082,6 +2082,246 @@ func (d *Dashboard) handleAquariumToggle(w http.ResponseWriter, r *http.Request)
 	respond(status, result)
 }
 
+const aquariumPath = "/api/cluster/aquarium"
+
+type aquariumLogReply struct {
+	State    string          `json:"state"`
+	Status   int             `json:"status"`
+	Data     json.RawMessage `json:"data"`
+	Replicas int             `json:"replicas,omitempty"`
+	Error    string          `json:"error,omitempty"`
+}
+
+func (d *Dashboard) aquariumLog(ctx context.Context, request map[string]any) (reply aquariumLogReply, err error) {
+	ctx, cancel := context.WithTimeout(ctx, aquariumSubmitTimeout)
+	defer cancel()
+	var dialer net.Dialer
+	conn, err := dialer.DialContext(ctx, "unix", d.aquariumSocket)
+	if err != nil {
+		return reply, err
+	}
+	defer conn.Close()
+	deadline, _ := ctx.Deadline()
+	_ = conn.SetDeadline(deadline)
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+	if err = json.NewEncoder(conn).Encode(request); err != nil {
+		return reply, err
+	}
+	err = json.NewDecoder(io.LimitReader(conn, 3<<20)).Decode(&reply)
+	return reply, err
+}
+
+func aquariumQuery(r *http.Request, key string) (string, bool) {
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return "", false
+	}
+	if len(query) == 0 && !r.URL.ForceQuery && r.URL.RawQuery == "" {
+		return "", true
+	}
+	values := query[key]
+	if len(query) != 1 || len(values) != 1 || values[0] == "" {
+		return "", false
+	}
+	return values[0], true
+}
+
+func filterAquariumView(snapshot AquariumSnapshot, view string) map[string]any {
+	devices := make([]map[string]any, 0, 4)
+	for _, device := range snapshot.Devices {
+		if device.ID == "co2_reactor" {
+			continue
+		}
+		row := map[string]any{"id": device.ID, "name": device.Name, "timers": device.Timers}
+		if view != "schedules" {
+			row["state"] = device.State
+		}
+		if view == "devices" && device.Channels != nil {
+			row["channels"] = device.Channels
+		}
+		if view == "schedules" {
+			row["schedule_status"] = device.ScheduleStatus
+			row["schedule_state"] = device.ScheduleState
+		}
+		devices = append(devices, row)
+	}
+	data := map[string]any{"observed_at": snapshot.ObservedAt, "devices": devices}
+	if view == "devices" {
+		data["write_enabled"] = snapshot.WriteEnabled
+	}
+	return data
+}
+
+func (d *Dashboard) handleAquariumView(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		http.Error(w, "Read-only API", http.StatusMethodNotAllowed)
+		return
+	}
+	view, valid := aquariumQuery(r, "view")
+	if !valid || view != "" && view != "today" && view != "devices" && view != "schedules" {
+		http.Error(w, "Invalid aquarium view", http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	type viewDocument struct {
+		field string
+		value json.RawMessage
+	}
+	documents := make(chan viewDocument, 2)
+	load := func(field, command string) {
+		ctx, cancel := context.WithTimeout(r.Context(), 1600*time.Millisecond)
+		defer cancel()
+		reply, err := d.aquariumLog(ctx, map[string]any{"command": command})
+		if err != nil || reply.State != "ok" {
+			reply.Data = nil
+		}
+		documents <- viewDocument{field, reply.Data}
+	}
+	count := 0
+	if view == "schedules" || view == "today" {
+		go load("feeder", "feeder get")
+		count++
+	}
+	if view == "today" {
+		go load("water", "water list")
+		count++
+	}
+	snapshot, ok := d.aquarium(r.Context())
+	var data any = snapshot
+	if view != "" {
+		filtered := filterAquariumView(snapshot, view)
+		for range count {
+			doc := <-documents
+			filtered[doc.field] = doc.value
+		}
+		data = filtered
+	}
+	if !ok {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}
+	_ = json.NewEncoder(w).Encode(data)
+}
+
+func (d *Dashboard) handleAquariumLog(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	sendError := func(status int, message string) {
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": message})
+	}
+	request := make(map[string]any)
+	var command, allow string
+	switch r.URL.Path {
+	case aquariumPath + "/feeder":
+		allow = "GET, PUT"
+		switch r.Method {
+		case http.MethodGet:
+			command = "feeder get"
+		case http.MethodPut:
+			command = "feeder put"
+		}
+	case aquariumPath + "/water":
+		allow = "GET, POST"
+		switch r.Method {
+		case http.MethodGet:
+			command = "water list"
+		case http.MethodPost:
+			command = "water add"
+		}
+	default:
+		id := strings.TrimPrefix(r.URL.Path, aquariumPath+"/water/")
+		if len(id) != 32 || strings.Trim(id, "0123456789abcdef") != "" {
+			sendError(http.StatusBadRequest, "Invalid water test ID.")
+			return
+		}
+		request["id"] = id
+		allow = "PUT, DELETE"
+		switch r.Method {
+		case http.MethodPut:
+			command = "water update"
+		case http.MethodDelete:
+			command = "water delete"
+		}
+	}
+	if command == "" {
+		w.Header().Set("Allow", allow)
+		sendError(http.StatusMethodNotAllowed, "Method not supported.")
+		return
+	}
+	request["command"] = command
+	write := r.Method != http.MethodGet
+	if write && !dashboardSameOrigin(r) {
+		sendError(http.StatusForbidden, "Aquarium writes require a same-origin request.")
+		return
+	}
+	query := ""
+	if command == "water list" {
+		query = "days"
+	}
+	days, valid := aquariumQuery(r, query)
+	if !valid || query == "" && days != "" {
+		sendError(http.StatusBadRequest, "Invalid aquarium query.")
+		return
+	}
+	if command == "water list" {
+		if days == "" {
+			days = "90"
+		}
+		switch days {
+		case "1", "7", "30", "90", "365":
+			request["days"], _ = strconv.Atoi(days)
+		default:
+			sendError(http.StatusBadRequest, "Invalid water history range.")
+			return
+		}
+	}
+	if r.Method == http.MethodPut || r.Method == http.MethodPost {
+		mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		if len(r.Header.Values("Content-Type")) != 1 || err != nil || mediaType != "application/json" {
+			sendError(http.StatusUnsupportedMediaType, "Send aquarium data as application/json.")
+			return
+		}
+		var body map[string]json.RawMessage
+		input := json.NewDecoder(http.MaxBytesReader(w, r.Body, 12288))
+		if input.Decode(&body) != nil || body == nil || input.Decode(new(any)) != io.EOF {
+			sendError(http.StatusBadRequest, "Invalid aquarium data.")
+			return
+		}
+		if command == "feeder put" {
+			if len(body) != 1 || len(body["feeds"]) == 0 || body["feeds"][0] != '[' {
+				sendError(http.StatusBadRequest, "Send a list of feeds.")
+				return
+			}
+			request["feeds"] = body["feeds"]
+		} else {
+			request["test"] = body
+		}
+	}
+	if write {
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(4600 * time.Millisecond))
+	}
+	reply, err := d.aquariumLog(r.Context(), request)
+	if err != nil || reply.State != "ok" || write && reply.Replicas < 2 {
+		if err == nil && (reply.Status == 400 || reply.Status == 404 || reply.Status == 503) {
+			sendError(reply.Status, reply.Error)
+		} else if write {
+			sendError(http.StatusServiceUnavailable, "Aquarium needs two nodes to save.")
+		} else {
+			sendError(http.StatusServiceUnavailable, "Aquarium log is unavailable.")
+		}
+		return
+	}
+	if write {
+		if r.Method == http.MethodPost {
+			w.WriteHeader(http.StatusCreated)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": reply.Data, "replicas": reply.Replicas})
+	} else {
+		_ = json.NewEncoder(w).Encode(reply.Data)
+	}
+}
+
 func (device *AquariumDevice) setSchedule(row map[string]any, now float64) {
 	metadata, _ := row["metadata"].(map[string]any)
 	// Device-wide schedules can be repeated on several capabilities. Prefer
@@ -2589,6 +2829,15 @@ func (d *Dashboard) handle(w http.ResponseWriter, r *http.Request) {
 		d.handleAquariumToggle(w, r)
 		return
 	}
+	if r.URL.Path == aquariumPath {
+		d.handleAquariumView(w, r)
+		return
+	}
+	if r.URL.Path == aquariumPath+"/feeder" || r.URL.Path == aquariumPath+"/water" ||
+		strings.HasPrefix(r.URL.Path, aquariumPath+"/water/") {
+		d.handleAquariumLog(w, r)
+		return
+	}
 	if r.URL.Path == cameraPTZPath {
 		d.cameras.handlePTZ(w, r)
 		return
@@ -2625,14 +2874,6 @@ func (d *Dashboard) handle(w http.ResponseWriter, r *http.Request) {
 	case "/aquarium":
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		http.ServeFile(w, r, "/etc/desk-ui/aquarium.html")
-		return
-	case "/api/cluster/aquarium":
-		w.Header().Set("Content-Type", "application/json")
-		snapshot, ok := d.aquarium(r.Context())
-		if !ok {
-			w.WriteHeader(http.StatusServiceUnavailable)
-		}
-		_ = json.NewEncoder(w).Encode(snapshot)
 		return
 	case "/":
 		// A normal backend response avoids HAProxy's small inline-return buffer.

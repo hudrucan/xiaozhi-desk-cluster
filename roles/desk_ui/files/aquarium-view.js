@@ -405,3 +405,608 @@ window.DeskAquarium = {
   lightPreset, timerFallback, dosingNames, dosingLabel,
 };
 })();
+
+/* Cluster Aquarium page. Home Assistant continues to use DeskAquarium.render/mount. */
+(() => {
+'use strict';
+
+const aq = window.DeskAquarium;
+const api = '/api/cluster/aquarium';
+const tabs = {
+  today: {title: 'Today', path: api + '?view=today', interval: 5000},
+  devices: {title: 'Devices', path: api + '?view=devices', interval: 5000},
+  feeding: {title: 'Feeding', path: api + '/feeder', interval: 0},
+  water: {title: 'Water', path: api + '/water', interval: 0},
+  schedules: {title: 'Schedules', path: api + '?view=schedules', interval: 60000},
+};
+
+function tabFor(hash) {
+  const name = hash.slice(1);
+  return Object.hasOwn(tabs, name) ? name : 'today';
+}
+
+function createPolling({read, render, fail, setTimer = setTimeout, clearTimer = clearTimeout}) {
+  let tab = 'today';
+  let visible = false;
+  let timer;
+  let controller;
+
+  function stop() {
+    clearTimer(timer);
+    timer = undefined;
+    controller?.abort();
+    controller = undefined;
+  }
+
+  async function refresh() {
+    stop();
+    if (!visible) return;
+    const name = tab;
+    const active = new AbortController();
+    controller = active;
+    try {
+      const data = await read(name, active.signal);
+      if (!active.signal.aborted) render(name, data);
+    } catch (error) {
+      if (!active.signal.aborted) fail(name, error);
+    } finally {
+      if (!active.signal.aborted && tabs[name].interval) {
+        timer = setTimer(refresh, tabs[name].interval);
+      }
+    }
+  }
+
+  return {
+    open(name, show) {
+      tab = name;
+      visible = show;
+      return refresh();
+    },
+    refresh,
+    stop,
+  };
+}
+
+function parseFeedTime(value) {
+  return typeof value === 'string' && value.length === 5 && /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(value)
+    ? Number(value.slice(0, 2)) * 60 + Number(value.slice(3)) : null;
+}
+
+window.DeskAquariumPage = {tabFor, createPolling, parseFeedTime};
+if (typeof document === 'undefined' || !document.getElementById('feed-form')) return;
+
+const {escape, schedule, timeLabel, changeLabel, percent, timelineSegments, timerList, points,
+  scheduledDays, dayLabel, switchDetails, actionFor, lightPreset, timerFallback, dosingNames,
+  dosingLabel, vietnamOffset} = aq;
+const byId = id => document.getElementById(id);
+const equipment = new Map([
+  ['bar_light', 'Bar light'], ['biotope_leds', 'Biotope LEDs'], ['aquarium_uv', 'Aquarium UV'],
+]);
+const devices = new Map([...equipment, ['dosing', 'Dosing']]);
+const metrics = ['temp', 'ph', 'tds', 'gh', 'kh', 'nh3', 'no2', 'no3', 'po4'];
+const limits = {nh3: 0, no2: 0, no3: 20, po4: 1};
+const danger = (key, value) => value != null && value > limits[key];
+const count = (number, label) => number + ' ' + label + (number === 1 ? '' : 's');
+const activeFeeds = feeder => (feeder?.feeds || []).filter(feed => feed.enabled);
+const localDate = () => new Date(Date.now() + vietnamOffset * 60000);
+const localDay = () => localDate().toISOString().slice(0, 10);
+const shortDate = new Intl.DateTimeFormat('en-GB', {day: '2-digit', month: 'short', timeZone: 'UTC'});
+const feedForm = byId('feed-form');
+const waterForm = byId('water-form');
+const portal = byId('view');
+const nav = [...document.querySelectorAll('.navigation a[href^="#"]')];
+let tab;
+let days = 90;
+let feeder = null;
+let tests = [];
+let feedEdit = null;
+let waterEdit = null;
+let deviceSnapshot = null;
+let controls = [];
+let pendingPower = null;
+let failedPower = null;
+const writing = new Set();
+
+function setMarkup(id, html) {
+  const root = byId(id);
+  if (root.rendered !== html) {
+    root.rendered = html;
+    root.innerHTML = html;
+  }
+}
+
+function stampAge(date) {
+  const difference = Math.round((Date.parse(localDay()) - Date.parse(date.slice(0, 10))) / 86400000);
+  if (!difference) return 'Today';
+  if (difference === 1) return 'Yesterday';
+  return difference > 1 ? count(difference, 'day') + ' ago' : shortDate.format(new Date(date));
+}
+
+function deviceRows(snapshot) {
+  const now = localDate();
+  const minute = now.getUTCHours() * 60 + now.getUTCMinutes();
+  const weekday = now.getUTCDay();
+  const rows = new Map([...devices].map(([id, name]) => {
+    const source = snapshot?.devices?.find(device => device.id === id);
+    const row = {...source, id, name, state: source?.state || 'Unavailable'};
+    return [id, {...row, events: schedule(row, weekday), timers: timerList(row).filter(timer => timer.enabled)}];
+  }));
+  const light = rows.get('bar_light');
+  const preset = light.events.findLast(event => event.at <= minute);
+  const brightness = light.state === 'On' && preset?.action === 'on' && lightPreset(preset.timer)
+    ? changeLabel(preset) : '';
+  return {rows, minute, weekday, brightness};
+}
+
+function summary(id, title, detail, warn = false) {
+  byId(id + '-summary').textContent = title;
+  const item = byId(id + '-detail');
+  item.textContent = detail;
+  item.classList.toggle('up', warn);
+}
+
+function waterSummary(recent) {
+  const [latest, previous] = recent || [];
+  if (!latest) return ['—', recent ? 'No test logged' : 'Log unavailable'];
+  const warned = Object.keys(limits).filter(key => danger(key, latest[key]));
+  const highlighted = warned[0] || (latest.no3 != null ? 'no3' : null);
+  let detail = latest.note || 'Latest water test';
+  if (highlighted) {
+    detail = (highlighted === 'nh3' ? 'NH3' : highlighted.toUpperCase()) + ' ' + latest[highlighted];
+    const prior = previous?.[highlighted];
+    if (prior != null && prior !== latest[highlighted]) detail += prior < latest[highlighted] ? ' · rising' : ' · falling';
+    if (warned.length > 1) detail += ' · ' + warned.slice(1).map(key => key.toUpperCase() + ' ' + latest[key]).join(' · ');
+  }
+  return [stampAge(latest.date), detail, warned.length > 0];
+}
+
+function paintToday(data) {
+  const {rows, minute, weekday, brightness} = deviceRows(data);
+  const light = rows.get('bar_light');
+  const lights = [light, rows.get('biotope_leds')];
+  const nextPreset = light.events.find(event => event.at > minute);
+  const nextDose = rows.get('dosing').events.find(event => event.at > minute && event.action === 'on');
+  const feeds = activeFeeds(data?.feeder);
+  const nextFeed = feeds.find(feed => parseFeedTime(feed.time) > minute) || feeds[0];
+  const feedTime = nextFeed && (parseFeedTime(nextFeed.time) <= minute ? 'Tomorrow ' : '') + nextFeed.time;
+  summary('lights', lights.every(row => ['On', 'Off'].includes(row.state))
+    ? lights.filter(row => row.state === 'On').length + ' of 2 on' : 'State unavailable',
+    light.name + ' ' + (brightness || light.state.toLowerCase()) +
+      (brightness && nextPreset ? ' until ' + timeLabel(nextPreset.at, weekday) : ''));
+  summary('feeder', nextFeed ? 'Next ' + feedTime : '—', nextFeed
+    ? count(nextFeed.portions, 'portion') + ' · ' + count(feeds.length, 'feed') + ' today'
+    : data?.feeder ? 'No feeds scheduled' : 'Schedule unavailable');
+  summary('water', ...waterSummary(data?.water));
+  summary('dosing', nextDose ? 'Next ' + timeLabel(nextDose.at, weekday) : '—',
+    nextDose ? dosingLabel(nextDose.timer) : 'No dose scheduled');
+
+  const now = '<i class="now" aria-hidden="true" style="left:' + percent(minute) + '"></i>';
+  const bands = [...rows.values()].map(row => {
+    const color = row.id === 'biotope_leds' ? '#78b77f' : '#9b8cf0';
+    const segments = timelineSegments(row, row.events).map(({start, end, event, preset}) => {
+      const title = (row.id === 'dosing' ? dosingLabel(event.timer) : row.name) + ' · ' +
+        timeLabel(start) + ' · ' + changeLabel(event);
+      const fill = end === null ? '' : 'width:' + percent(end - start) + ';background:' + (preset ? event.timer.color : color);
+      return '<i class="' + (end === null ? 'tick' : 'band') + '" title="' + escape(title) +
+        '" style="left:' + percent(start) + ';' + fill + '"></i>';
+    }).join('');
+    return '<span>' + escape(row.name) + '</span><div class="lane">' + segments + now + '</div>';
+  }).join('');
+  const ticks = feeds.map(feed => '<i class="feed" title="' + escape(feed.time + ' · ' + count(feed.portions, 'portion')) +
+    '" style="left:' + percent(parseFeedTime(feed.time)) + '"></i>').join('');
+  setMarkup('timeline', bands + '<span>Feeder <span class="manual">· manual</span></span><div class="lane">' +
+    ticks + now + '</div><div class="axis"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>');
+}
+
+function toggle(label, attr, on, disabled) {
+  return '<label class="toggle"><input type="checkbox" role="switch" aria-label="' + escape(label) + '" ' + attr +
+    (on ? ' checked' : '') + (disabled ? ' disabled' : '') + '><span class="toggle-track" aria-hidden="true"></span></label>';
+}
+
+function paintDevices() {
+  const {rows, minute, weekday, brightness} = deviceRows(deviceSnapshot);
+  const pump = rows.get('dosing');
+  const channels = [...dosingNames];
+  // Match the mock's Water change, Macros, Micros, Fe order.
+  [channels[0], channels[1]] = [channels[1], channels[0]];
+  controls = [
+    ...[...equipment].map(([id, name]) => ({id, device: id, name, state: rows.get(id).state})),
+    ...channels.map(([id, name]) => ({
+      id, device: 'dosing', channel: id, name,
+      state: ['Stale', 'Unavailable'].includes(pump.state) ? pump.state : pump.channels?.[id] || 'Unknown',
+      next: pump.events.find(event => event.at > minute && event.action === 'on' && event.timer.channel === id),
+    })),
+  ];
+  const focused = document.activeElement?.dataset?.power;
+  const html = controls.map(control => {
+    const on = control.state === 'On';
+    const known = on || control.state === 'Off';
+    control.disabled = !known || !deviceSnapshot?.write_enabled || pendingPower !== null;
+    const failed = failedPower === control.id;
+    let status = control.state;
+    if (on && control.id === 'bar_light' && brightness) status += ' · ' + brightness;
+    if (control.channel && known) status += ' · ' + (control.next ? 'next ' + timeLabel(control.next.at, weekday) : 'no enabled schedule');
+    if (pendingPower === control.id) status = 'Waiting for confirmation…';
+    else if (failed) status = 'Not confirmed · try again';
+    return '<div class="dev"><div>' + escape(control.name) + '<small' + (failed ? ' class="error" role="alert"' : '') +
+      '>' + escape(status) + '</small></div>' +
+      toggle(control.name, 'data-power="' + control.id + '"', on, control.disabled) + '</div>';
+  });
+  setMarkup('equipment-rows', html.slice(0, equipment.size).join(''));
+  setMarkup('dosing-rows', html.slice(equipment.size).join(''));
+  if (focused && document.activeElement === document.body) restorePowerFocus(focused);
+}
+
+function restorePowerFocus(id) {
+  portal.querySelector('input[data-power="' + id + '"]:enabled')?.focus({preventScroll: true});
+}
+
+function paintSchedules(data) {
+  const {rows} = deviceRows(data);
+  const line = (name, value) => '<div class="sched"><span>' + escape(name) + '</span><span>' + escape(value) + '</span></div>';
+  const timerText = (row, timer) => {
+    const at = points(timer);
+    const days = at === null ? [] : scheduledDays(timer, at);
+    const action = actionFor(timer);
+    if (!days.length || !['on', 'off'].includes(action)) return {at, recurrence: '', text: timerFallback(timer)};
+    const label = changeLabel({device: row, timer, action}).toLowerCase();
+    return {at, recurrence: dayLabel(days), text: timeLabel(at) + (row.id === 'dosing' && action === 'on' ? '' : ' ' + label)};
+  };
+  function timerGroup(row, timers) {
+    const groups = new Map();
+    for (const {recurrence, text} of timers.map(timer => timerText(row, timer))
+      .sort((a, b) => (a.at ?? 1440) - (b.at ?? 1440))) {
+      if (!groups.has(recurrence)) groups.set(recurrence, []);
+      groups.get(recurrence).push(text);
+    }
+    return [...groups].map(([recurrence, entries]) =>
+      (recurrence ? recurrence + ' · ' : '') + [...new Set(entries)].join(' · ')).join(' / ');
+  }
+  const light = rows.get('bar_light');
+  const gear = [...equipment.keys()].slice(1).map(id => {
+    const row = rows.get(id);
+    const fallback = row.timers.filter(timer => !timerText(row, timer).recurrence).map(timerFallback);
+    return line(row.name, [...new Set([...switchDetails(row), ...fallback])].join(' / ') || 'No schedule reported');
+  });
+  const pump = rows.get('dosing');
+  const unscheduled = [];
+  const dose = [...dosingNames, ['', 'Dosing']].map(([id, name]) => {
+    const timers = pump.timers.filter(timer => (dosingNames.has(timer.channel) ? timer.channel : '') === id);
+    if (timers.length) return line(name, timerGroup(pump, timers));
+    if (id) unscheduled.push(name);
+    return '';
+  });
+  setMarkup('schedule-rows', line(light.name, timerGroup(light, light.timers) || 'No schedule reported') +
+    gear.join('') + dose.join('') + (unscheduled.length ? line(unscheduled.join(' · '), 'No enabled schedule') : ''));
+  const feeds = activeFeeds(data?.feeder);
+  byId('schedule-feeds').textContent = feeds.length ? 'Daily · ' +
+    feeds.map(feed => feed.time + ' ×' + feed.portions).join(' · ') : data?.feeder ? 'No enabled feeds' : 'Schedule unavailable';
+}
+
+function status(name, text, error = false) {
+  const element = byId(name + '-status');
+  element.textContent = text;
+  element.classList.toggle('error', error);
+}
+
+function saved(replicas, date) {
+  const relative = date && stampAge(date);
+  return (replicas === 3 ? 'Saved to all 3 nodes' : replicas === 2 ? 'Saved to 2 of 3 nodes' : 'Saved') +
+    (relative && relative !== 'Today' ? ' · ' + relative.toLowerCase() : '');
+}
+
+function paintFeeds() {
+  const flows = feeder?.feeds || [];
+  byId('feed-heading').textContent = count(activeFeeds(feeder).length, 'feed') + ' a day';
+  const busy = writing.has('feeding') || !feeder;
+  byId('feed-save').disabled = busy;
+  byId('feed-delete').disabled = busy;
+  setMarkup('feed-rows', flows.map(feed => '<div class="feed-item' + (feed.enabled ? '' : ' off') +
+    '"><strong>' + escape(feed.time) + '</strong><span>' + count(feed.portions, 'portion') +
+    (feed.note ? '<small>' + escape(feed.note) + '</small>' : '') + '</span>' +
+    toggle('Feed at ' + feed.time, 'data-feed-toggle="' + escape(feed.id) + '"', feed.enabled, busy) +
+    '<button class="icon-btn" aria-label="Edit feed at ' + escape(feed.time) + '" data-feed-edit="' + escape(feed.id) +
+    '"' + (busy ? ' disabled' : '') + '>✎</button></div>').join(''));
+}
+
+function editFeed(feed) {
+  feedEdit = feed?.id || null;
+  feedForm.elements.time.value = feed?.time || '';
+  feedForm.elements.portions.value = feed?.portions || 1;
+  feedForm.elements.note.value = feed?.note || '';
+  byId('feed-edit-actions').hidden = !feed;
+  byId('feed-save').textContent = feed ? 'Save feed' : 'Add feed';
+  if (feed) feedForm.elements.time.focus();
+}
+
+function editWater(test) {
+  waterEdit = test?.id || null;
+  waterForm.elements.date.value = test?.date || localDay();
+  for (const key of [...metrics, 'note']) waterForm.elements[key].value = test?.[key] ?? '';
+  byId('test-mode').textContent = test ? 'Edit test' : 'New test';
+  byId('test-heading').textContent = test ? 'Edit a water test' : 'Log a water test';
+  byId('water-delete').hidden = !test;
+  byId('water-cancel').hidden = !test;
+  if (test) waterForm.elements.date.focus();
+}
+
+function trend(fields, label, unit) {
+  const series = fields.map(key => tests.filter(test => test[key] != null).map(test => ({date: test.date, value: test[key]})).reverse());
+  const all = series.flat();
+  const values = all.map(point => point.value);
+  const latest = series.map(points => points.at(-1)?.value);
+  const hazard = fields.some((key, i) => danger(key, latest[i]));
+  const high = Math.max(...values);
+  const low = Math.min(...values);
+  const start = Date.parse(localDay()) - (days - 1) * 86400000;
+  const range = (days - 1) * 86400000;
+  const charts = series.map((points, i) => {
+    if (!points.length) return '';
+    const color = hazard ? '#e17b6d' : fields.length === 2 ? ['#81c995', '#7da7e8'][i] : '#d5a85e';
+    const plot = points.map(point => {
+      const x = range ? (Date.parse(point.date) - start) / range * 100 : 50;
+      const y = high === low ? 15 : 26 - (point.value - low) / (high - low) * 24;
+      return [x, y];
+    });
+    if (plot.every(([x, y]) => x === plot[0][0] && y === plot[0][1])) {
+      return '<circle cx="' + plot[0][0] + '" cy="' + plot[0][1] + '" r="2" fill="' + color + '"/>';
+    }
+    return '<polyline fill="none" stroke="' + color + '" stroke-width="1.5" points="' +
+      plot.map(point => point.join(',')).join(' ') + '"/>';
+  }).join('');
+  let detail = 'No measurements';
+  let tone = hazard ? 'up' : '';
+  if (all.length && fields.length === 2) {
+    detail = low === 0 && high === 0 ? 'Clear for ' + count(days, 'day') : 'Recorded in ' +
+      count(tests.filter(test => fields.some(key => test[key] != null)).length, 'test');
+    if (!high) tone = 'ok';
+  } else if (all.length > 1) {
+    const first = values[0];
+    const last = latest[0];
+    if (fields[0] === 'temp') {
+      detail = (high - low <= 2 ? 'Stable · ' : '') + low + '–' + high;
+      if (high - low <= 2) tone = 'ok';
+    } else if (fields[0] === 'no3') {
+      detail = (last > first ? 'Rising' : last < first ? 'Falling' : 'Steady') + ' · ' + count(all.length, 'test');
+    } else {
+      const delta = Number((last - first).toPrecision(6));
+      detail = (delta > 0 ? '+' : '') + delta + ' across ' + count(all.length, 'test');
+    }
+  } else if (all.length) {
+    detail = '1 test';
+  }
+  return '<article class="panel"><span>' + label + '</span><strong' + (hazard ? ' class="hi"' : '') + '>' +
+    latest.map(value => value ?? '—').join(' · ') + '<small>' + unit +
+    '</small></strong><svg viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true">' + charts +
+    '</svg><em class="' + tone + '">' + detail + '</em></article>';
+}
+
+function paintWater() {
+  byId('history-heading').textContent = count(tests.length, 'test') + ' in ' + count(days, 'day');
+  setMarkup('water-trends', trend(['temp'], 'Temperature', '°C') + trend(['tds'], 'TDS', 'ppm') +
+    trend(['no3'], 'NO3', 'mg/L') + trend(['nh3', 'no2'], 'NH3 · NO2', 'mg/L'));
+  setMarkup('water-rows', tests.map(test => '<tr><td><time datetime="' + escape(test.date) + '" title="' +
+    escape(test.date) + '">' + shortDate.format(new Date(test.date)) + '</time></td>' +
+    metrics.map(key => '<td' + (danger(key, test[key]) ? ' class="hi"' : '') + '>' + (test[key] ?? '—') + '</td>').join('') +
+    '<td class="n">' + escape(test.note || '—') + '</td><td><button class="icon-btn" aria-label="Edit test from ' +
+    escape(test.date) + '" data-test-edit="' + escape(test.id) + '">✎</button></td></tr>').join(''));
+}
+
+function connection(state) {
+  byId('connection').dataset.state = state;
+  byId('connection-state').textContent = state;
+}
+
+function endpoint(name) {
+  return tabs[name].path + (name === 'water' ? '?days=' + days : '');
+}
+
+async function jsonRequest(path, options) {
+  const response = await fetch(path, {cache: 'no-store', ...options});
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || 'Aquarium is unavailable.');
+  return result;
+}
+
+const polling = createPolling({
+  read: (name, signal) => jsonRequest(endpoint(name), {signal}),
+  render(name, data) {
+    const local = localDate();
+    byId('clock').textContent = 'Now ' + timeLabel(local.getUTCHours() * 60 + local.getUTCMinutes());
+    connection('Ready');
+    if (name === 'today') paintToday(data);
+    if (name === 'devices') {
+      deviceSnapshot = data;
+      paintDevices();
+    }
+    if (name === 'feeding') {
+      feeder = data;
+      paintFeeds();
+      if (!byId('feed-status').textContent && feeder.updated_at) status('feed', saved(null, feeder.updated_at));
+    }
+    if (name === 'water') {
+      tests = data;
+      paintWater();
+    }
+    if (name === 'schedules') paintSchedules(data);
+  },
+  fail(name, error) {
+    connection('Unavailable');
+    if (name === 'today') paintToday(null);
+    if (name === 'schedules') paintSchedules(null);
+    if (name === 'devices') {
+      deviceSnapshot = null;
+      paintDevices();
+    }
+    if (name === 'feeding') {
+      feeder = null;
+      paintFeeds();
+      status('feed', error.message, true);
+    }
+    if (name === 'water') status('water', error.message, true);
+  },
+});
+
+function updatePollNote() {
+  const details = byId('connection-details');
+  const path = document.createElement('b');
+  path.textContent = endpoint(tab);
+  const cadence = tabs[tab].interval ? (tabs[tab].interval / 1000) + ' s' : 'once on open';
+  details.replaceChildren('Polling ', path, ' · ' + cadence, document.createElement('br'), 'Paused when the tab is hidden');
+}
+
+function showTab() {
+  const name = tabFor(location.hash);
+  if (name !== tab) {
+    tab = name;
+    for (const section of portal.querySelectorAll('.tab')) section.classList.toggle('active', section.id === tab);
+    for (const link of nav) {
+      const selected = link.hash === '#' + tab;
+      link.classList.toggle('active', selected);
+      if (selected) link.setAttribute('aria-current', 'location');
+      else link.removeAttribute('aria-current');
+    }
+    byId('title').textContent = tabs[tab].title;
+    window.scrollTo({top: 0, behavior: 'instant'});
+    updatePollNote();
+    connection('Loading');
+  }
+  polling.open(tab, !document.hidden);
+}
+
+function request(method, body) {
+  return {method, headers: {'Content-Type': 'application/json'},
+    body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(7000)};
+}
+
+async function mutate(name, path, method, body, onSaved) {
+  if (writing.has(name)) return;
+  const label = name === 'feeding' ? 'feed' : 'water';
+  writing.add(name);
+  polling.stop();
+  status(label, 'Saving…');
+  byId(label + '-save').disabled = byId(label + '-delete').disabled = true;
+  if (name === 'feeding') paintFeeds();
+  try {
+    const result = await jsonRequest(path, request(method, body));
+    onSaved(result.data);
+    status(label, saved(result.replicas));
+  } catch (error) {
+    status(label, error.message, true);
+  } finally {
+    writing.delete(name);
+    byId(label + '-save').disabled = byId(label + '-delete').disabled = false;
+    if (name === 'feeding') paintFeeds();
+    if (tab === name) await polling.refresh();
+  }
+}
+
+function saveFeeds(feeds, reset = false) {
+  return mutate('feeding', api + '/feeder', 'PUT', {feeds}, data => {
+    feeder = data;
+    if (reset) editFeed(null);
+  });
+}
+
+feedForm.addEventListener('submit', event => {
+  event.preventDefault();
+  if (!feeder || writing.has('feeding')) return;
+  const {time, portions, note} = feedForm.elements;
+  if (parseFeedTime(time.value) === null) return status('feed', 'Use 24-hour HH:MM.', true);
+  const other = feeder.feeds.filter(feed => feed.id !== feedEdit);
+  if (other.some(feed => feed.time === time.value)) return status('feed', 'Feed times must be unique.', true);
+  if (other.length >= 12) return status('feed', 'Enter at most 12 feeds.', true);
+  const previous = feeder.feeds.find(feed => feed.id === feedEdit);
+  const feed = {...previous, time: time.value, portions: Number(portions.value), note: note.value, enabled: previous?.enabled ?? true};
+  saveFeeds([...other, feed], true);
+});
+byId('feed-cancel').addEventListener('click', () => editFeed(null));
+byId('feed-delete').addEventListener('click', () => {
+  if (feeder && feedEdit && window.confirm('Delete this feed?')) saveFeeds(feeder.feeds.filter(feed => feed.id !== feedEdit), true);
+});
+
+waterForm.addEventListener('submit', event => {
+  event.preventDefault();
+  const fields = waterForm.elements;
+  const test = {date: fields.date.value, note: fields.note.value};
+  for (const key of metrics) test[key] = fields[key].value === '' ? null : fields[key].valueAsNumber;
+  mutate('water', api + '/water' + (waterEdit ? '/' + waterEdit : ''), waterEdit ? 'PUT' : 'POST', test, () => editWater(null));
+});
+byId('water-cancel').addEventListener('click', () => editWater(null));
+byId('water-delete').addEventListener('click', () => {
+  if (waterEdit && window.confirm('Delete this water test?')) {
+    mutate('water', api + '/water/' + waterEdit, 'DELETE', undefined, () => editWater(null));
+  }
+});
+
+portal.addEventListener('click', event => {
+  const button = event.target.closest('button');
+  if (!button) return;
+  const {days: range, feedEdit: feedId, testEdit: testId} = button.dataset;
+  if (range && Number(range) !== days) {
+    days = Number(range);
+    for (const entry of portal.querySelectorAll('[data-days]')) {
+      entry.classList.toggle('on', entry === button);
+      entry.setAttribute('aria-pressed', String(entry === button));
+    }
+    updatePollNote();
+    polling.refresh();
+  }
+  if (feedId && feeder) editFeed(feeder.feeds.find(feed => feed.id === feedId));
+  if (testId && !writing.has('water')) editWater(tests.find(test => test.id === testId));
+});
+
+async function changePower(input, control) {
+  input.checked = control.state === 'On';
+  if (control.disabled) return;
+  const on = control.state === 'Off';
+  const body = {device: control.device, on};
+  if (control.channel) body.channel = control.channel;
+  const focused = document.activeElement === input;
+  pendingPower = control.id;
+  failedPower = null;
+  polling.stop();
+  paintDevices();
+  try {
+    const result = await jsonRequest(api + '/toggle', request('POST', body));
+    if (result.state !== 'confirmed' || result.on !== on) throw new Error();
+    const target = deviceSnapshot?.devices.find(device => device.id === control.device);
+    if (target && control.channel) target.channels[control.channel] = on ? 'On' : 'Off';
+    else if (target) target.state = on ? 'On' : 'Off';
+  } catch {
+    failedPower = control.id;
+  } finally {
+    pendingPower = null;
+    if (tab === 'devices') {
+      paintDevices();
+      if (focused && document.activeElement === document.body) restorePowerFocus(control.id);
+      await polling.refresh();
+    }
+  }
+}
+
+portal.addEventListener('change', event => {
+  const input = event.target;
+  const {feedToggle, power} = input.dataset;
+  if (feedToggle && feeder) {
+    const feed = feeder.feeds.find(entry => entry.id === feedToggle);
+    if (!feed) return;
+    input.checked = feed.enabled;
+    saveFeeds(feeder.feeds.map(entry => entry === feed ? {...entry, enabled: !entry.enabled} : entry));
+  }
+  if (power) {
+    const control = controls.find(entry => entry.id === power);
+    if (control) changePower(input, control);
+  }
+});
+
+editWater(null);
+paintToday(null);
+paintDevices();
+paintWater();
+paintSchedules(null);
+paintFeeds();
+window.addEventListener('hashchange', showTab);
+document.addEventListener('visibilitychange', showTab);
+showTab();
+})();

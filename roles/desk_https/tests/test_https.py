@@ -57,9 +57,9 @@ class HTTPS(unittest.TestCase):
             self.assertEqual(updated.count('mode 600 accept-proxy'),3)
             self.assertIn(
                 'use_backend desk_dashboard if { path / /aquarium /aquarium-view.js /cameras /cameras-view.js '
-                '/api/cluster/aquarium /api/cluster/aquarium/toggle /api/cluster/status /api/cluster/panel /favicon.ico '
+                '/api/cluster/aquarium /api/cluster/aquarium/toggle /api/cluster/aquarium/feeder /api/cluster/aquarium/water /api/cluster/status /api/cluster/panel /favicon.ico '
                 '/favicon.svg /manifest.webmanifest /apple-touch-icon.png /icon-192.png '
-                '/icon-512.png /icon-square.svg } or { path_beg /cameras/api/ /cameras/vendor/ }',
+                '/icon-512.png /icon-square.svg } or { path_beg /cameras/api/ /cameras/vendor/ /api/cluster/aquarium/water/ }',
                 updated,
             )
             self.assertIn('use_backend desk_vpn_ui if { path_beg /vpn/ }',updated)

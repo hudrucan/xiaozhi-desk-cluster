@@ -215,18 +215,23 @@ async def serve(c,secrets,root='/var/lib/desk-smart-devices',connect=None,cloud_
     tasks = []
     submit_server = None
     try:
+        if aquarium_socket:
+            from aquarium_log import AquariumLog
+            transport.aquarium = AquariumLog(root, c, transport)
         await transport.start()
-        if c['write_enabled'] and aquarium_socket:
+        if aquarium_socket:
             from aquarium_submit import AquariumSubmit
             Path(aquarium_socket).unlink(missing_ok=True)
-            submit = AquariumSubmit(c,controllers,transport.connect)
-            submit_server = await asyncio.start_unix_server(submit.handle,aquarium_socket,limit=512,backlog=8)
+            submit = AquariumSubmit(c,controllers,transport.connect,transport.aquarium)
+            submit_server = await asyncio.start_unix_server(submit.handle,aquarium_socket,limit=16384,backlog=8)
         thread.start()
         tasks = [asyncio.create_task(placement.run(stop)),
                  asyncio.create_task(placement.rebalance.run(stop))]
         tasks += [asyncio.create_task(c.run(stop)) for c in controllers.values()]
         tasks += [asyncio.create_task(poll(c,stop)) for c in controllers.values()]
         tasks.append(asyncio.create_task(cloud.run(stop)))
+        if transport.aquarium:
+            tasks.append(asyncio.create_task(transport.aquarium.repair(stop)))
         while not stop.is_set():
             metadata.update(controllers,cloud)
             try:

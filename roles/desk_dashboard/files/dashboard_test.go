@@ -1263,3 +1263,112 @@ func TestAquariumReusesMetadataForSameOwnerGeneration(t *testing.T) {
 		t.Fatal("metadata reused after TTL")
 	}
 }
+
+func TestAquariumViewFields(t *testing.T) {
+	snapshot := AquariumSnapshot{Version: 1, ObservedAt: 123, WriteEnabled: true, Devices: []AquariumDevice{
+		{ID: "dosing", State: "On", Channels: map[string]string{"channel_1": "Off"}, ScheduleStatus: "fresh"},
+		{ID: "co2_reactor", State: "On"},
+	}}
+	for _, view := range []string{"today", "devices", "schedules"} {
+		t.Run(view, func(t *testing.T) {
+			data := filterAquariumView(snapshot, view)
+			rows := data["devices"].([]map[string]any)
+			if len(rows) != 1 || rows[0]["id"] != "dosing" || data["observed_at"] != float64(123) {
+				t.Fatal(data)
+			}
+			if (data["write_enabled"] != nil) != (view == "devices") ||
+				(rows[0]["channels"] != nil) != (view == "devices") ||
+				(rows[0]["state"] != nil) == (view == "schedules") ||
+				(rows[0]["schedule_status"] != nil) != (view == "schedules") {
+				t.Fatal(data)
+			}
+		})
+	}
+	for _, query := range []string{"view=feeding", "view=today&view=devices", "days=30"} {
+		r := httptest.NewRequest(http.MethodGet, aquariumPath+"?"+query, nil)
+		r.RemoteAddr = "127.0.0.1:1234"
+		w := httptest.NewRecorder()
+		(&Dashboard{}).handle(w, r)
+		if w.Code != 400 {
+			t.Fatal(query, w.Code)
+		}
+	}
+}
+
+func TestAquariumLogValidationAndOrigin(t *testing.T) {
+	for _, tc := range []struct {
+		method, suffix, body, origin, site string
+		status                             int
+	}{
+		{"PUT", "/feeder", `{"feeds":{}}`, "http://192.168.1.186", "same-origin", 400},
+		{"PUT", "/feeder", `{"feeds":[],"extra":true}`, "http://192.168.1.186", "same-origin", 400},
+		{"PUT", "/feeder", `{"feeds":[]}`, "https://other.example", "same-origin", 403},
+		{"POST", "/water", `{}`, "http://192.168.1.186", "same-site", 403},
+		{"POST", "/water", `null`, "http://192.168.1.186", "same-origin", 400},
+		{"DELETE", "/water/invalid", "", "http://192.168.1.186", "same-origin", 400},
+		{"GET", "/water?days=2", "", "", "", 400},
+		{"GET", "/water?days=1&days=7", "", "", "", 400},
+		{"POST", "/feeder", `{}`, "http://192.168.1.186", "same-origin", 405},
+		{"DELETE", "/water/0123456789abcdef0123456789abcdef", "", "http://192.168.1.186", "same-origin", 503},
+	} {
+		r := aquariumToggleRequest(tc.body)
+		r.Method = tc.method
+		r.URL, _ = r.URL.Parse(aquariumPath + tc.suffix)
+		r.Header.Set("Origin", tc.origin)
+		r.Header.Set("Sec-Fetch-Site", tc.site)
+		w := httptest.NewRecorder()
+		(&Dashboard{}).handle(w, r)
+		if w.Code != tc.status || w.Header().Get("Cache-Control") != "no-store" {
+			t.Errorf("%s %s: got %d, want %d (%s)", tc.method, tc.suffix, w.Code, tc.status, w.Body)
+		}
+	}
+}
+
+func TestAquariumLogSocketValidationAndQuorum(t *testing.T) {
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(t.TempDir(), "aquarium.sock"), Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	dashboard := Dashboard{aquariumSocket: listener.Addr().String()}
+	for _, tc := range []struct {
+		method, suffix, body, command, reply string
+		status                               int
+	}{
+		{"PUT", "/feeder", `{"feeds":[{"time":"12:30"}]}`, "feeder put", `{"state":"rejected","status":400,"error":"Invalid feed."}`, 400},
+		{"PUT", "/feeder", `{"feeds":[]}`, "feeder put", `{"state":"ok","data":{"feeds":[]},"replicas":1}`, 503},
+		{"PUT", "/feeder", `{"feeds":[]}`, "feeder put", `{"state":"rejected","status":503,"error":"Aquarium needs two nodes to save."}`, 503},
+		{"POST", "/water", `{"date":"2026-12-04","ph":11}`, "water add", `{"state":"rejected","status":400,"error":"Enter a valid ph measurement."}`, 400},
+		{"POST", "/water", `{"date":"2026-12-04","ph":null}`, "water add", `{"state":"ok","data":{"date":"2026-12-04"},"replicas":2}`, 201},
+		{"GET", "/water?days=7", "", "water list", `{"state":"ok","data":[]}`, 200},
+	} {
+		_ = listener.SetDeadline(time.Now().Add(2 * time.Second))
+		received := make(chan string, 1)
+		go func() {
+			conn, err := listener.AcceptUnix()
+			if err != nil {
+				received <- err.Error()
+				return
+			}
+			defer conn.Close()
+			_ = conn.SetDeadline(time.Now().Add(time.Second))
+			var body json.RawMessage
+			if err := json.NewDecoder(conn).Decode(&body); err != nil {
+				received <- err.Error()
+				return
+			}
+			received <- string(body)
+			_, _ = io.WriteString(conn, tc.reply)
+		}()
+		r := aquariumToggleRequest(tc.body)
+		r.Method = tc.method
+		r.URL, _ = r.URL.Parse(aquariumPath + tc.suffix)
+		w := httptest.NewRecorder()
+		dashboard.handle(w, r)
+		body := <-received
+		if w.Code != tc.status || !strings.Contains(body, `"command":"`+tc.command+`"`) ||
+			(tc.method == http.MethodGet && !strings.Contains(body, `"days":7`)) {
+			t.Errorf("%s %s: command %s, response %d %s", tc.method, tc.suffix, body, w.Code, w.Body)
+		}
+	}
+}

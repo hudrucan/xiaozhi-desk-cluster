@@ -9,6 +9,7 @@ import time
 from lease import clock
 from protocol import pack, unpack
 from worker import PREFIX
+from aquarium_log import MAX_DOCUMENT, pack_document, unpack_document
 
 
 class SharedRPC:
@@ -17,6 +18,7 @@ class SharedRPC:
         self.node, self.key = config['node'],config['key']
         self.connect = connect
         self.bus = None
+        self.aquarium = None
         self.pending, self.nonces = {},{}
 
     async def start(self):
@@ -27,9 +29,9 @@ class SharedRPC:
                                      password=self.c['nats']['password'],name='desk-smart-devices-'+self.node,
                                      max_reconnect_attempts=-1,reconnect_time_wait=1,pending_size=131072)
         await self.bus.subscribe(PREFIX+'.control.'+self.node,cb=self.received,
-                                 pending_msgs_limit=32,pending_bytes_limit=131072)
+                                 pending_msgs_limit=32,pending_bytes_limit=3 * MAX_DOCUMENT)
         await self.bus.subscribe(PREFIX+'.reply.'+self.node+'.*',cb=self.reply,
-                                 pending_msgs_limit=64,pending_bytes_limit=262144)
+                                 pending_msgs_limit=64,pending_bytes_limit=3 * MAX_DOCUMENT)
         if self.c.get('write_enabled'):
             from toggle_rpc import ToggleRPC
             self.toggles=ToggleRPC(self.c,self.controllers)
@@ -40,7 +42,7 @@ class SharedRPC:
 
     async def received(self, msg):
         try:
-            v = unpack(msg.data,self.key)
+            v = unpack_document(msg.data,self.key)
             if (msg.subject != PREFIX+'.control.'+self.node or v['recipient'] != self.node
                     or msg.reply != PREFIX+'.reply.'+v['sender']+'.'+v['id']):
                 return
@@ -52,6 +54,11 @@ class SharedRPC:
             try:
                 if v.get('action') == 'set':
                     result,ok = {'state':'writes_disabled'},False
+                elif v['action'].startswith('aquarium:') and self.aquarium is not None:
+                    value = v['value']
+                    result = await asyncio.to_thread(self.aquarium.rpc, value['name'],
+                                                     v['action'].split(':', 1)[1], value['request'], v['sender'])
+                    ok = True
                 else:
                     value = v['value']
                     if not isinstance(value,dict) or set(value) != {'device','request'}:
@@ -60,14 +67,15 @@ class SharedRPC:
                     ok = True
             except Exception:
                 result,ok = {'state':'rejected'},False
-            await self.bus.publish(msg.reply,pack(dict(sender=self.node,recipient=v['sender'],
+            encode = pack_document if v['action'].startswith('aquarium:') else pack
+            await self.bus.publish(msg.reply,encode(dict(sender=self.node,recipient=v['sender'],
                 id=v['id'],at=time.time(),ok=ok,value=result),self.key))
         except Exception:
             return  # Drop malformed/unauthenticated messages, never log credentials.
 
     async def reply(self,msg):
         try:
-            v = unpack(msg.data,self.key)
+            v = unpack_document(msg.data,self.key)
             entry = self.pending.get(v['id'])
             if entry is None:
                 return
@@ -87,14 +95,22 @@ class SharedRPC:
             return {'state':'writes_disabled'}
         if node == self.node:
             return controller.rpc(action,value,node)
+        return await self.request(node, action, dict(device=controller.device, request=value), pack)
+
+    async def call_aquarium(self, node, name, action, value):
+        if self.bus is None or not getattr(self.bus, 'is_connected', True):
+            raise ValueError('RPC unavailable')
+        return await self.request(node, 'aquarium:' + action, dict(name=name, request=value), pack_document)
+
+    async def request(self, node, action, value, encode):
         if len(self.pending) >= 32:
             raise ValueError('RPC capacity')
         ident = secrets.token_hex(16)
         future = asyncio.get_running_loop().create_future()
         self.pending[ident] = node,future
         try:
-            await self.bus.publish(PREFIX+'.control.'+node,pack(dict(sender=self.node,recipient=node,
-                id=ident,at=time.time(),action=action,value=dict(device=controller.device,request=value)),self.key),
+            await self.bus.publish(PREFIX+'.control.'+node,encode(dict(sender=self.node,recipient=node,
+                id=ident,at=time.time(),action=action,value=value),self.key),
                 reply=PREFIX+'.reply.'+self.node+'.'+ident)
             return await asyncio.wait_for(future,1.5)
         finally:

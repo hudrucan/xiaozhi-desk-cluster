@@ -23,6 +23,7 @@ https = module('dashboard_https_fixture', ROOT / 'roles/desk_https/tests/test_ht
 DASHBOARD_PATHS = [
     '/', '/aquarium', '/aquarium-view.js', '/cameras', '/cameras-view.js',
     '/api/cluster/aquarium', '/api/cluster/aquarium/toggle',
+    '/api/cluster/aquarium/feeder', '/api/cluster/aquarium/water',
     '/api/cluster/status', '/api/cluster/panel', '/favicon.ico', '/favicon.svg',
     '/manifest.webmanifest', '/apple-touch-icon.png', '/icon-192.png',
     '/icon-512.png', '/icon-square.svg',
@@ -50,7 +51,7 @@ class DashboardTests(unittest.TestCase):
             self.assertIn('src 192.168.1.0/24 127.0.0.1', deny)
             self.assertIn(' /cameras /cameras-view.js ', deny)
             self.assertIn(' /cameras /cameras-view.js ', route)
-            self.assertTrue(route.endswith('or { path_beg /cameras/api/ /cameras/vendor/ }'))
+            self.assertTrue(route.endswith('or { path_beg /cameras/api/ /cameras/vendor/ /api/cluster/aquarium/water/ }'))
             self.assertLess(frontend.index(deny), frontend.index(route))
         for backend_config in (main.split('\nbackend desk_dashboard\n', 1)[1].split('\nbackend ', 1)[0],
                                (ROOT / 'roles/desk_dashboard/templates/backend.cfg.j2').read_text()):

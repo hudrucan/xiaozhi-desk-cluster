@@ -8,13 +8,15 @@ import time
 from protocol import NODES, pack, unpack
 from toggle_contract import aquarium_capability, power
 from worker import PREFIX
+from config_journal import Failure
 
 
 class AquariumSubmit:
-    def __init__(self, config, controllers, connect):
+    def __init__(self, config, controllers, connect, aquarium=None):
         self.config = config
         self.controllers = controllers
         self.connect = connect
+        self.aquarium = aquarium
         self.active = 0
 
     async def handle(self, reader, writer):
@@ -24,11 +26,24 @@ class AquariumSubmit:
             else:
                 self.active += 1
                 try:
-                    async with asyncio.timeout(4):
+                    async with asyncio.timeout(4.3):
                         raw = await reader.readline()
                         if not raw.endswith(b'\n'):
                             return
-                        result = await self.submit(json.loads(raw))
+                        request = json.loads(raw)
+                        journal = self.aquarium is not None and isinstance(request, dict) and 'command' in request
+                        if journal:
+                            try:
+                                result = await self.aquarium.handle(request)
+                            except Failure as exc:
+                                result = {'state': 'rejected', 'status': exc.code, 'error': exc.message}
+                            except (ValueError, TypeError, OverflowError) as exc:
+                                result = {'state': 'rejected', 'status': 400, 'error': str(exc)}
+                        else:
+                            if len(raw) > 512:
+                                raise ValueError('Aquarium toggle is too large')
+                            async with asyncio.timeout(4):
+                                result = await self.submit(request)
                 except (ValueError, TypeError):
                     result = {'state': 'rejected'}
                 except Exception:
