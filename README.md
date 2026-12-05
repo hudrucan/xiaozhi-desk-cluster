@@ -76,7 +76,8 @@ desired state.
 | **VPN** · `/vpn/` | WireGuard HA, replicated client management, and owner-only DDNS | [Transport](docs/DESK_VPN.md) · [UI](docs/DESK_VPN_UI.md) |
 | **Network** · `/network/` | NetAlertX inventory, distributed ARP/mDNS scans, and Rust checkpoint workers | [Discovery & recovery](docs/DESK_NETWORK.md) |
 | **Home Assistant** · `:8123` | Native Core, manual online configuration sync, and certified recovery | [Core lifecycle](docs/HOME_ASSISTANT.md) |
-| **Cameras** · native HA UI | Live relays, selected owner-side recordings, thumbnails, and browser playback | [Capabilities & authority](docs/CAMERA_MEDIA.md) |
+| **Smart devices / Aquarium** · `/aquarium` | Power controls, schedules, feeder settings, and water-test logs | [Smart devices](docs/DESK_SMART_DEVICES.md) |
+| **Cameras** · `/cameras` and native HA UI | Live relays and PTZ on the dashboard, with selected owner-side recordings and playback in HA | [Dashboard](docs/DESK_DASHBOARD.md#cameras) · [Capabilities & authority](docs/CAMERA_MEDIA.md) |
 | **Monitoring** · `/monitor/` | Three Beszel hubs, shared settings, and node/service telemetry | [Monitoring](docs/DESK_MONITORING.md) |
 | **NTFY** · `:2586` | Native ntfy-rs, quorum auth, static Web UI, and notifications in Pi Events | [Notifications & recovery](docs/DESK_NTFY.md) |
 | **Dashboard** · `/` | Cluster topology, freshness-aware status, and confirmed maintenance actions | [Dashboard](docs/DESK_DASHBOARD.md) · [LAN UI](docs/DESK_UI.md) |
@@ -202,6 +203,8 @@ expresses intended behavior; it does not establish current quorum or live health
 Service guides describe the supported state. Git retains development history.
 
 ## Validation and contributions
+
+[Diagnostics profiling](playbooks/diagnostics/diagnostics-profile.yml) samples Python control-plane processes with nonblocking py-spy, one node at a time, and summarizes the fetched stacks on the controller without restarting services.
 
 Use the Python environment that provides Ansible, PyYAML, and Jinja2 for the
 offline layout checks:

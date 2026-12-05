@@ -6,6 +6,8 @@ The current Cloud management VIP is `192.168.1.186`. Open its root for links to
 Ansible reads the installed Settings VIP snapshot; it does not pin its address.
 DNS serving remains on its separate VIP, currently `192.168.1.250:53`.
 
+## LAN access
+
 The explicitly requested LAN mode removes AdGuard UI accounts (`users: []`) and
 uses Beszel's native `AUTO_LOGIN` for `admin@desk.cluster` on all three independent hubs.
 These are full administration interfaces, including policy edits and allowed
@@ -13,6 +15,8 @@ service logs. The management HTTP routes accept the existing management LAN;
 The legacy `.250:3001` UI listener accepts only cluster-node source addresses and loopback. Other private backend listeners are unchanged. No password prompt is expected.
 Beszel metric history stays local; accounts and preferences use the shared
 configuration boundary described in [Monitoring](DESK_MONITORING.md).
+
+## DNS routing and data
 
 `/dns/` forwards to the current DNS VIP owner, rather than round-robin across
 independent AdGuard UIs. Existing protected peer synchronization replicates that
@@ -26,6 +30,8 @@ operations instead of claiming success. The native AdGuard layout is retained.
 Original client addresses pass over private TLS DoH with trusted forwarding
 headers. Hostnames are retained when known; the original IP remains available
 for AdGuard's native display. Local logs/caches are still stored per backend.
+
+## Install and rollback
 
 Run `ansible-playbook -i inventory.ini playbooks/ui/ui.yml` explicitly; it is not part of
 `site.yml`. The play freezes process/configuration state and live DNS policy,
@@ -47,6 +53,8 @@ rolling out; do not overwrite live AdGuard policy with the old rollback file.
 Router DHCP, IPv6 DNS advertisements, VPNs and Private Relay are unchanged by
 this UI rollout. Clients must actually use the DNS VIP to receive its filtering.
 
+
+## Landing page routes
 
 The landing page names services consistently with their public paths: Xiaozhi,
 DNS and Monitoring. Product names remain in the DNS/Monitoring descriptions.

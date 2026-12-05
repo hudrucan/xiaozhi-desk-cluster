@@ -1,8 +1,9 @@
 # Cluster dashboard
 
-The management VIP serves a read-only overview at `/`. Xiaozhi, DNS and Monitoring
-retain `/xiaozhi/`, `/dns/` and `/monitor/`. `/api/cluster/status` is the same bounded
-JSON contract display clients can consume.
+Open `http://192.168.1.186/` for cluster status, `/aquarium` for smart devices and logs,
+and `/cameras` for live video. Xiaozhi, DNS and Monitoring retain `/xiaozhi/`,
+`/dns/` and `/monitor/`. Display clients can read bounded topology JSON at
+`/api/cluster/status`.
 
 For display clients, use the bounded, versioned
 [Front-panel API](CLUSTER_PANEL_API.md) at `/api/cluster/panel`.
@@ -22,8 +23,9 @@ For routing-only rollback, restore that node’s saved composer and main config 
 
 Three identical `desk-dashboard` services bind only to their existing private IPs
 on port 8010. Only configured private peers may read their HTTP endpoints. The
-management proxy exposes exactly `/api/cluster/status` and `/api/cluster/panel`; `/local` stays private.
-No endpoint accepts writes or a caller-supplied upstream address.
+management proxy exposes the read-only status and panel APIs alongside the
+features below. `/local` stays private. All upstream addresses come from
+installed configuration.
 
 Each collector samples every five seconds. Browser requests return cached data,
 and browser polling pauses when the page is hidden. CPU comes from host `/proc/stat`
@@ -47,6 +49,54 @@ worker/core runtime revisions match. Per-service configuration is in node detail
 The current worker activity groups LLM and Vision under one compute counter;
 the dashboard honestly labels it **LLM / VLM**. No segment number, RTF or token
 latency is invented. Those fields need separate telemetry before being shown.
+
+## Aquarium
+
+Open `/aquarium` for Today, Devices, Feeding, Water and Schedules. The dashboard reads node
+`/status` snapshots from Smart Devices on mesh port 20227 and uses fresh owner
+observations. See [Smart devices](DESK_SMART_DEVICES.md) for deployment,
+credentials and device authority.
+
+| Path | Method and purpose |
+| --- | --- |
+| `/api/cluster/aquarium` | GET full snapshot, or pass `view=today`, `view=devices` or `view=schedules` for a filtered view |
+| `/api/cluster/aquarium/toggle` | POST JSON power request, submitted via `/run/desk-smart-devices/aquarium.sock` with owner read-back |
+| `/api/cluster/aquarium/feeder` | GET/PUT feeder settings |
+| `/api/cluster/aquarium/water` | GET water-test list or POST a new test |
+| `/api/cluster/aquarium/water/<id>` | PUT/DELETE one water test by its 32-character lowercase hexadecimal ID |
+
+The in-memory snapshot expires after 2 s and overlapping reads share a probe.
+A confirmed, mismatched or uncertain toggle invalidates cached reads locally
+and asks mesh peers to invalidate through `POST /internal/aquarium/invalidate`.
+This endpoint stays private. After confirmation, a five-second expectation
+limits read caching to 300 ms while a fresh owner observation catches up.
+
+Writes require a single matching Origin, `http://192.168.1.186` or
+`https://cluster.huynm.dev`. HTTPS requires trusted proxy forwarding.
+If `Sec-Fetch-Site` is present, it must be `same-origin`. Aquarium writes use
+bounded JSON bodies where applicable. Feeder and water edits use a replicated
+journal. A feeder entry records a schedule without sending a device command.
+
+`/aquarium-view.js` and `/cameras-view.js` use `Cache-Control: no-cache` with
+conditional requests, distinct SHA-256 ETags for gzip and identity responses,
+and `Vary: Accept-Encoding`.
+
+## Cameras
+
+Open `/cameras` for live views and the camera wall. GET `/cameras/api/status`
+reports stream status. `/cameras/api/ws` and `/cameras/api/frame.jpeg` proxy
+configured HD/SD go2rtc streams and frames while keeping relay credentials
+on the server. WebSocket upgrades require the same Origin check as Aquarium
+writes. The live page never accepts a browser-supplied upstream URL.
+
+POST JSON to `/cameras/api/ptz` for supported directional moves. The dashboard
+checks Origin and forwards the request through `/run/desk-camera/bridge.sock`
+to the camera-owner command path. See [Camera media](CAMERA_MEDIA.md) for
+ownership, admission and native HA recording/playback.
+
+In landscape with a viewport and camera content area each at least 1600 CSS px
+wide, Overview displays four 16:9 cells in a 2×2 grid, including the info cell.
+The grid fits the available height above a 32 px bottom inset.
 
 ## Live topology
 
@@ -169,11 +219,11 @@ bundle paths, /var/lib, /opt and home directories are inaccessible in its servic
 mount namespace. It reads fixed safe metadata paths and cached APIs; no credential
 files are read.
 
-Rollout starts only the new collectors and gracefully reloads HAProxy with both
+Deployment starts the collectors and gracefully reloads HAProxy with both
 HTTP and MQTT configurations validated together. Existing voice, DNS, monitoring,
 VIP configuration, processes and policy are guarded against changes. Prior root
 pages are retained for per-node rollback on failure. Existing UI/ingress playbooks
-retain the dashboard route on later deployments. No modem or firmware changes.
+retain dashboard routes on subsequent deployments.
 
 ## Validation
 

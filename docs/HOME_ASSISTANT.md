@@ -5,7 +5,9 @@ its authentication remains enabled. The management VIP forwards HTTP/WebSocket
 traffic to the one native-ready Core, independently of which node holds that VIP.
 Core ownership remains single-active. Camera live view uses separate go2rtc workers;
 Tapo Control remains in Core; selected recording work and admitted media delivery
-run on camera owners. See [CAMERA_MEDIA.md](CAMERA_MEDIA.md).
+run on camera owners. See [Camera media](CAMERA_MEDIA.md). The optional
+[Smart Devices integration](DESK_SMART_DEVICES.md#home-assistant-integration)
+provides native entities for owned devices.
 
 ## Ownership and failure behavior
 
@@ -175,11 +177,9 @@ Reference: https://www.home-assistant.io/integrations/bluetooth/#additional-deta
 
 ## Online sync deployment
 
-`playbooks/homeassistant/homeassistant-online-sync.yml` stages the focused upgrade on all three nodes,
-refreshes standby controllers first, then preserves current changes using the
-existing clean checkpoint/handoff for the one required integration installation
-restart. Future normal deployments also install the owned component on stopped
-generations. Rollback helper sources are retained root-only under
+`playbooks/homeassistant/homeassistant-online-sync.yml` stages online sync on all three nodes, updates standby controllers first and
+uses a clean checkpoint/handoff for the integration installation restart. The
+normal deployment also installs the component on stopped Core generations. Rollback helper sources are retained root-only under
 `/var/lib/desk-homeassistant/online-sync-upgrade-backup`; do not restore old helpers
 while an online operation is in progress.
 

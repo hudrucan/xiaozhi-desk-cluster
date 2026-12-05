@@ -70,6 +70,8 @@ VPN handoff requirement even if telemetry becomes unknown.
 
 ## Owner-only Cloudflare DDNS
 
+The `desk_vpn_ddns` role is installed by [vpn-ddns.yml](../playbooks/vpn/vpn-ddns.yml) and updates DNS only on the VPN VIP owner.
+
 `playbooks/vpn/vpn-ddns.yml` is a separate opt-in deployment. Create a dedicated Cloudflare
 API token from the Edit zone DNS template, restricted to the `huynm.dev` zone.
 Cloudflare DNS tokens cover a zone; they are not restricted to one record.
@@ -110,6 +112,8 @@ host), with Nice=15 and CPUWeight=1; it does not stay resident. The updater
 reuses one TLS context and validates startup freshness only once.
 
 ## Proactive peer-session recovery
+
+The `desk_vpn_recovery` role is installed by [vpn-recovery.yml](../playbooks/vpn/vpn-recovery.yml) and handles peer-session recovery.
 
 `playbooks/vpn/vpn-recovery.yml` is a separate optional deployment. It installs a small native
 `desk-vpn-recovery` helper on all nodes, independent of VPN election and readiness.

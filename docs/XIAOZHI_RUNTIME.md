@@ -51,6 +51,8 @@ HTTP health alone does not prove Cloud access. See [OAuth recovery](CLOUD_OAUTH.
 
 ## Ingress and MQTT
 
+The `xiaozhi_mqtt_ingress` role configures the VIP listener through [mqtt-ingress.yml](../playbooks/xiaozhi/mqtt/mqtt-ingress.yml).
+
 `playbooks/ui/ingress.yml` reads one agreed desired VIP/revision from all control planes,
 freezes it before mutation and checks it again during serial apply. The interface
 comes from the inventory management address. HAProxy serves the VIP; unicast
@@ -136,6 +138,8 @@ secrets, install models or activate services.
 
 ## Shared Settings operations
 
+The `xiaozhi_runtime_apply` role applies shared runtime configuration and enforces idle checks before affected changes.
+
 `playbooks/xiaozhi/settings/settings-secrets.yml` enables all-node provider key provisioning. Keep
 `xiaozhi_control_plane_secret_provisioning: true` and a common encrypted
 `vault_xiaozhi_secret_provision_key` (64 hex characters). **Save key on all 3 nodes**
@@ -180,6 +184,8 @@ Server contracts live in the server repository under `docs/cluster-device-mcp.md
 `cluster-soundbank-authoring.md`.
 
 ## Source updates and recovery
+
+[maintenance-source.yml](../playbooks/xiaozhi/source/maintenance-source.yml) uses `desk_maintenance_source` activation helpers to install reviewed source revisions without changing runtime bundles.
 
 `playbooks/xiaozhi/source/vision-source.yml -e xiaozhi_vision_revision=<reviewed-pushed-server-SHA>` stages
 Git worktrees, verifies unchanged requirements and preserves installed runtime

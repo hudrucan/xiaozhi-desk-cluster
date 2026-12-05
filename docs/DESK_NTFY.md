@@ -30,6 +30,8 @@ blocked; administrative mutations go through the Rust quorum API.
 
 ## Build, deploy and recover
 
+The `desk_ntfy` role installs and verifies the native service through [ntfy.yml](../playbooks/notifications/ntfy.yml).
+
 Run from the repository root with the existing inventory and `secret/ntfy/`.
 The build needs Rust, the ARM64 Linux target/linker, Python 3, Node.js and npm.
 For cross compilation, configure the ARM64 C linker or use the supported
@@ -64,6 +66,8 @@ the VIP verifies only the selected backend, not every replica.
 
 ## Publishers and Events
 
+[ntfy-netalertx.yml](../playbooks/notifications/ntfy-netalertx.yml) verifies the dedicated `desk-netalertx` write-only `desk-events` publisher before applying NetAlertX integration.
+
 `desk-beszel`, `desk-homeassistant` and `desk-smart-devices` each use a separate
 write-only token for `desk-events`, stored in ignored
 `secret/ntfy/publishers.json` under `beszel`, `homeassistant` and `smart_devices`,
@@ -82,8 +86,8 @@ forwards `persistent_notification` added/updated events. The integration playboo
 checkpoints HA only when its staged package or hook changes. Pi Events consumes
 notifications through the existing bounded, polling, read-only dashboard API.
 
-Set `desk_smart_devices_ntfy_enabled: true` for the smart devices prepare and
-start rollout to stage the dedicated token in its private config. Each device
+Smart Devices stages the dedicated token in its private config during prepare
+when `desk_smart_devices_ntfy_enabled` is true (the default). Each device
 owner sends a message through the HTTP management VIP when a poll confirms a
 changed on/off value. The first confirmed value per capability and ownership
 generation establishes the baseline. For a multi-channel device the body

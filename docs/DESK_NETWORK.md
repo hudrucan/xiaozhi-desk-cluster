@@ -51,8 +51,8 @@ is added. API tokens, device lists and peer keys are not logged.
 ## Discovery and UI
 
 ARP discovery defaults to every five minutes. The native Settings scan cron
-(`ARPSCAN_RUN_SCHD`) is user-editable and replicated with configuration; it is
-no longer an immutable override. `Scan now` queues only ARPSCAN. Native mDNS name resolution runs every five minutes, bounded as described below.
+(`ARPSCAN_RUN_SCHD`) is user-editable and replicated with configuration.
+`Scan now` queues only ARPSCAN. Native mDNS name resolution runs every five minutes.
 Other name-lookup scans, private-subnet scans and WireGuard-subnet scans are excluded.
 LAN scope, service addresses, enabled scan engines/arguments and resource limits
 are cluster managed. Those controls are explicitly marked and disabled on the
@@ -345,7 +345,7 @@ reports actual local native readiness time for the current container.
 
 ## Proxy and read budgets
 
-The controller now relays non-rewritten read responses in 64 KiB chunks, including
+The controller relays non-rewritten read responses in 64 KiB chunks, including
 unknown-length/chunked upstream responses. It retains the 16 MiB total response
 ceiling; an oversized or truncated stream closes the connection rather than
 appending a second HTTP response. SSE uses bounded chunks instead of unbounded
@@ -369,10 +369,10 @@ Mutation buffer admission occurs before forwarding the write, so a full buffer
 budget cannot reject an edit after applying it. An SSE response releases that
 reservation before the long-lived bounded-chunk relay.
 
-Cold startup and warm activation now invoke restore in the existing bounded
-checkpoint worker slice. Compressed input and credentials go through private
-stdin, with no token in argv/environment. The original restore routine still
-validates the envelope and SQLite image before writing target files. Scratch
+Cold startup and warm activation invoke restore in the bounded checkpoint
+worker slice. Compressed input and credentials go through private stdin,
+with no token in argv/environment. Restore validates the envelope and SQLite
+image before writing target files. Scratch
 directories are private and removed after worker exit; errors propagate without
 authorizing native activity. The warm activation lease check still follows
 successful restore. MemoryMax, worker resource budgets and lease timing are
@@ -564,10 +564,10 @@ voter, expected storage and protected-service gates must pass before advancing.
 The full role refuses to introduce the mount under an active disk-backed collector;
 it is not a substitute for this canary. Never mount beneath a live container bind.
 
-At the surveyed state, enable standbys **deskb3x then deskb1x**, and original owner
-**deskb2x last** with `desk_network_tmpfs_allow_owner=true`. Recheck the owner before
-each invocation; adapt the order if ownership has changed. No `--limit` bypass of
-`network-warm.yml` is used. Keep `desk_network_db_tmpfs=true` in each node's
+Enable both standbys one at a time, then the current owner with
+`desk_network_tmpfs_allow_owner=true`. Recheck ownership before each invocation.
+Use the dedicated canary rather than limiting `network-warm.yml`. Keep
+`desk_network_db_tmpfs=true` in each node's
 inventory overrides afterward so future full-role renders retain its storage mode.
 Rollback uses the same canary with the flag false, inactive replicas first and
 owner last. It stops the container before unmounting and restores the certified
@@ -577,7 +577,7 @@ fails to stop forward rollout. Keep the private backup directory until accepted.
 
 Live tmpfs content is lost on power failure. Recovery uses the latest durable
 certified checkpoint; pending observations can be lost and rediscovered by scanning.
-The user accepts this loss; no new planned-drain majority snapshot gate is added.
+The planned-drain path can withdraw the owner even if its final checkpoint fails.
 The nominal five-minute snapshot cadence is not a maximum RPO when quorum is
 unavailable. A 256M cap reserves no memory and does not prevent cgroup OOM;
 existing container512M/controller256M/worker384M limits remain. Monitor usage,

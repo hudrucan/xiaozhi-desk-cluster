@@ -96,7 +96,7 @@ class AquariumSubmit:
         try:
             async with asyncio.timeout(.8):
                 bus = await self.connect(servers=config['servers'], **config['nats'],
-                                         name='desk-aquarium-' + node, allow_reconnect=False,
+                                         name='desk-smart-devices-aquarium-' + node, allow_reconnect=False,
                                          max_reconnect_attempts=0, connect_timeout=.5, pending_size=16384)
                 await bus.subscribe(reply, cb=received, pending_msgs_limit=4, pending_bytes_limit=16384)
                 await bus.flush(timeout=.5)
