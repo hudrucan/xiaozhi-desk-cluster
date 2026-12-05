@@ -254,6 +254,46 @@ main .content>#live{padding-top:0}
 .cam-stage:fullscreen .cam-video{min-height:0;max-height:none;flex:1;aspect-ratio:auto}
 @media(max-width:780px){.cam-wall{grid-template-columns:1fr;margin-inline:calc(-1*var(--gutter,18px));gap:2px}.wall-cell{border-radius:0;border-inline:0}.wall-info{display:none}}
 @media(orientation:portrait){.cam-wall:fullscreen{grid-template-columns:1fr;grid-template-rows:repeat(3,minmax(0,1fr))}.cam-wall:fullscreen .wall-info{display:none}}
+@media (orientation: landscape) and (min-width: 1600px) {
+  main:has(#all.active) {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  main:has(#all.active) > .content {
+    container: camera-content / inline-size;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    padding-bottom: 0;
+  }
+  #all.active { padding-bottom: 100px; }
+  @container camera-content (min-width: 1600px) {
+    #all.active {
+      display: flex;
+      flex-direction: column;
+      padding-bottom: 32px;
+    }
+    .wall-head { flex: none; }
+    .wall-space {
+      flex: 1;
+      container-type: size;
+    }
+    .cam-wall:not(:fullscreen) {
+      --wall-gap: 10px;
+      /* Two rows of paired 16:9 cells, with one gap on each axis. */
+      width: min(100%, calc(max(0px, 100cqh - var(--wall-gap)) * 16 / 9 + var(--wall-gap)));
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: var(--wall-gap);
+      margin-inline: auto;
+    }
+    .cam-wall:not(:fullscreen) .wall-info {
+      display: flex;
+      aspect-ratio: 16 / 9;
+      min-height: 0;
+      padding: min(20px, 4cqh);
+      overflow: auto;
+    }
+  }
+}
 @media (max-width:780px) {
   .cam-stage { margin-inline:-18px; border-radius:0; border-inline:0; }
   .cam-bar .meta { width:100%; }
@@ -336,17 +376,19 @@ desk-camera-video { visibility:hidden; }
       </section>
       <section class="page-section active" id="all" aria-label="All cameras">
         <div class="wall-head"><div><p class="eyebrow">Overview</p><h2>All cameras</h2></div><div class="wall-actions"><div class="seg" role="group" aria-label="Quality"><button class="on" type="button" data-quality="hd" aria-pressed="true">HD</button><button type="button" data-quality="sd" aria-pressed="false">SD</button></div><button class="icon-btn" type="button" data-fullscreen="wall">⛶ Full screen</button></div></div>
-        <div class="cam-wall" id="wall">
-          {% for id, name in [('bed', 'Bed'), ('living', 'Makeup'), ('guess', 'Guess')] %}
-          <div class="wall-cell" data-feed="{{ id }}">
-            <div class="cam-picture"></div>
-            <button class="wall-open" type="button" data-open="{{ id }}" aria-label="Open {{ name }} live"></button>
-            <span class="wall-name"><i class="warn" aria-hidden="true"></i>{{ name }}</span><time class="cam-time"></time>
-            <span class="cam-zoom" hidden></span>
-            <div class="cam-reconnect"><span>Connecting…</span><button type="button" class="icon-btn" aria-label="Retry {{ name }}" hidden>Retry</button></div>
+        <div class="wall-space">
+          <div class="cam-wall" id="wall">
+            {% for id, name in [('bed', 'Bed'), ('living', 'Makeup'), ('guess', 'Guess')] %}
+            <div class="wall-cell" data-feed="{{ id }}">
+              <div class="cam-picture"></div>
+              <button class="wall-open" type="button" data-open="{{ id }}" aria-label="Open {{ name }} live"></button>
+              <span class="wall-name"><i class="warn" aria-hidden="true"></i>{{ name }}</span><time class="cam-time"></time>
+              <span class="cam-zoom" hidden></span>
+              <div class="cam-reconnect"><span>Connecting…</span><button type="button" class="icon-btn" aria-label="Retry {{ name }}" hidden>Retry</button></div>
+            </div>
+            {% endfor %}
+            <div class="wall-info"><strong>3 cameras</strong><span id="wall-quality">HD streams</span><span id="wall-summary">Checking camera relay…</span><span class="faint">Select to watch live</span></div>
           </div>
-          {% endfor %}
-          <div class="wall-info"><strong>3 cameras</strong><span id="wall-quality">HD streams</span><span id="wall-summary">Checking camera relay…</span><span class="faint">Select to watch live</span></div>
         </div>
       </section>
     </div>

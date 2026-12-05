@@ -425,3 +425,21 @@ test('Opening /cameras without a hash shows all cameras', () => {
     assert.equal(f.elements.get('#live').classes.has('active'), false);
     assert.deepEqual(f.streams().sort(), ['bed_hd', 'cam161_hd', 'cam163_hd']);
 });
+
+test('The All grid has separate wide, ordinary and fullscreen layout rules', () => {
+    const template = fs.readFileSync(path.join(__dirname, '../templates/cameras.html.j2'), 'utf8');
+    const wide = template.match(/@media \(orientation: landscape\) and \(min-width: 1600px\) \{[\s\S]*?\n\}/)?.[0];
+    assert.ok(wide);
+    assert.match(wide, /> \.content \{\s*container: camera-content \/ inline-size/);
+    const layout = wide.split('@container camera-content (min-width: 1600px) {')[1];
+    assert.ok(layout);
+    assert.match(layout, /#all\.active \{[^}]*padding-bottom: 32px;/);
+    assert.match(layout, /\.wall-space \{\s*flex: 1;\s*container-type: size/);
+    const grid = layout.match(/\.cam-wall:not\(:fullscreen\) \{([^}]+)\}/)?.[1];
+    assert.match(grid, /width: min\(100%, calc\(max\(0px, 100cqh - var\(--wall-gap\)\) \* 16 \/ 9 \+ var\(--wall-gap\)\)\)/);
+    assert.match(grid, /grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
+    assert.match(layout, /\.cam-wall:not\(:fullscreen\) \.wall-info \{\s*display: flex;\s*aspect-ratio: 16 \/ 9/);
+    assert.match(template, /\.cam-wall\{display:grid;grid-template-columns:minmax\(0,1fr\)/);
+    assert.match(template, /\.cam-wall:not\(:fullscreen\) \.wall-info\{display:none\}/);
+    assert.match(template, /@media\(orientation:portrait\)\{\.cam-wall:fullscreen\{grid-template-columns:1fr/);
+});
