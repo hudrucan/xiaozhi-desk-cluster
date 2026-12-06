@@ -23,7 +23,7 @@ from worker import Worker
 
 # HA polls every 5 s; rebuilding /status once a second keeps it fresh at a
 # quarter of the former 4 Hz CPU cost. Older than 3 s means the loop stalled.
-METADATA_PERIOD = 1.
+METADATA_CACHE = .25
 METADATA_STALE = 3.
 
 # These are the channel names shown by the Aquarium page.
@@ -193,13 +193,14 @@ class Metadata:
             self.payload = body
             self.at = clock()
 
-    def handler(self):
+    def handler(self,refresh=None):
         cache = self
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
                 if self.path != '/status':
                     self.send_error(404)
                     return
+                if refresh is not None:refresh()
                 with cache.lock:
                     body = cache.payload
                     if clock()-cache.at > METADATA_STALE:
@@ -243,7 +244,16 @@ async def serve(c,secrets,root='/var/lib/desk-smart-devices',connect=None,cloud_
     notifications = Notifications(c['ntfy']) if c.get('ntfy') else None
     metadata = Metadata()
     transport.refresh_status = lambda: metadata.update(controllers, cloud)
-    server = http.server.HTTPServer((c['bind'],c['port']),metadata.handler())
+    async def fresh_metadata():
+        if clock()-metadata.at >= METADATA_CACHE:
+            metadata.update(controllers,cloud)
+    def refresh_metadata():
+        future = asyncio.run_coroutine_threadsafe(fresh_metadata(),loop)
+        try:
+            future.result(timeout=.75)
+        except Exception:
+            future.cancel()  # Existing stale projection still fails closed.
+    server = http.server.HTTPServer((c['bind'],c['port']),metadata.handler(refresh_metadata))
     server.timeout = .5
     # Single bounded HTTP lane; socket timeout prevents stalled clients holding it forever.
     server.get_request_original = server.get_request
@@ -284,12 +294,7 @@ async def serve(c,secrets,root='/var/lib/desk-smart-devices',connect=None,cloud_
         tasks.append(asyncio.create_task(cloud.run(stop)))
         if transport.aquarium:
             tasks.append(asyncio.create_task(transport.aquarium.repair(stop)))
-        while not stop.is_set():
-            metadata.update(controllers,cloud)
-            try:
-                await asyncio.wait_for(stop.wait(),METADATA_PERIOD)
-            except TimeoutError:
-                pass
+        await stop.wait()
     finally:
         # Revoke admission before awaiting real IO threads; voter grants are never released early.
         for controller in controllers.values():

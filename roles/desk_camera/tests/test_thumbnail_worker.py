@@ -70,6 +70,21 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
   await self.w.handle(reader,writer)
   reply=writer.write.call_args.args[0]
   self.assertEqual(json.loads(reply),{'ok':False,'reason':'session_expired'});self.w.preview.assert_not_awaited();self.assertIsNone(self.w.current)
+class PermitCacheTests(unittest.TestCase):
+ def test_expiry_and_atomic_replacement_preserve_fencing(self):
+  with tempfile.TemporaryDirectory() as tmp,patch.object(worker,'LEASE',pathlib.Path(tmp)):
+   path=pathlib.Path(tmp)/'permit.json'
+   path.write_text(json.dumps({'generation':'a','until':110}))
+   with patch.object(worker.time,'clock_gettime',side_effect=[100,110,100]),patch.object(pathlib.Path,'read_bytes',autospec=True,side_effect=pathlib.Path.read_bytes) as reads:
+    self.assertTrue(worker.permitted('tapo_c222_160','a'))
+    self.assertFalse(worker.permitted('tapo_c222_160','a'))
+    self.assertEqual(reads.call_count,1)
+    other=path.with_suffix('.tmp')
+    other.write_text(json.dumps({'generation':'b','until':110}));other.replace(path)
+    self.assertTrue(worker.permitted('tapo_c222_160','b'))
+    self.assertEqual(reads.call_count,2)
+    path.unlink()
+    self.assertFalse(worker.permitted('tapo_c222_160','b'))
 class FetchTests(unittest.TestCase):
  def test_ipc_expiry_reason_is_bounded_and_preserved(self):
   with patch.object(fetch.socket,'socket') as sock:

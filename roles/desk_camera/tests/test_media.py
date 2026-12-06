@@ -21,6 +21,23 @@ class MediaTests(unittest.TestCase):
    self.assertIsNone(r.generation({'until':until,'generation':'a'*32},100))
   self.assertEqual(r.generation({'until':110,'generation':'a'*32},100),'a'*32)
   self.assertIsNone(r.generation({'until':110,'generation':'x'*32},100))
+ def test_relay_permit_cache_matches_replacement_corruption_and_expiry(self):
+  with tempfile.TemporaryDirectory() as tmp:
+   path=pathlib.Path(tmp)/'permit.json'
+   path.write_text(json.dumps({'until':110,'generation':'a'*32}))
+   cache=object.__new__(r.Worker);cache.run_dir=path.parent;cache.permit_key=cache.permit=None
+   with patch.object(r,'clock',side_effect=[100,110,100,100,100]),patch.object(pathlib.Path,'read_bytes',autospec=True,side_effect=pathlib.Path.read_bytes) as read:
+    self.assertEqual(cache.desired(),'a'*32)
+    self.assertIsNone(cache.desired())
+    self.assertEqual(read.call_count,1)
+    updated=path.with_suffix('.tmp')
+    updated.write_text(json.dumps({'until':110,'generation':'b'*32}))
+    updated.replace(path)
+    self.assertEqual(cache.desired(),'b'*32)
+    path.write_text('{')
+    self.assertIsNone(cache.desired())
+    path.unlink()
+    self.assertIsNone(cache.desired())
  def test_warm_has_no_camera_sources(self):
   c={'node':'n','members':{'n':'10.0.0.1'},'lan_ip':'192.0.2.1','relay':{'user':'u','password':'p'},'streams':{'bed_hd':'rtsp://private'}}
   self.assertEqual(r.render(c,None)['streams'],{})

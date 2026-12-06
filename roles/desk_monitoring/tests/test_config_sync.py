@@ -50,6 +50,24 @@ class Hub:
    return {'success':True}
   raise AssertionError(path)
 
+class ReconcileCadence(unittest.TestCase):
+ def test_initial_reconcile_retry_and_bounded_jitter(self):
+  calls=[]
+  def refresh():
+   calls.append('refresh')
+   if len(calls)==1:raise OSError('offline')
+  def delay(low,high):
+   self.assertEqual((low,high),(9.5,10.5))
+   return high
+  def wait(seconds):
+   calls.append(seconds)
+   if len(calls)==4:raise StopIteration
+  from types import SimpleNamespace
+  with self.assertLogs(m.LOG,level='WARNING'):
+   with self.assertRaises(StopIteration):
+    m.reconcile_periodically(SimpleNamespace(refresh=refresh),wait=wait,delay=delay)
+  self.assertEqual(calls,['refresh',10.5,'refresh',10.5])
+
 class ConfigTests(unittest.TestCase):
  def setUp(self):
   self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)

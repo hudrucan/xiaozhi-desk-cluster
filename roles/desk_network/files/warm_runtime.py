@@ -6,7 +6,7 @@ parent never runs main(), serves HTTP or retains a SQLite handle. Each activatio
 forks pristine imports, starts fresh PHP/cron, and all three process groups are
 killed on expiry. No process/database snapshot is restored into a running child.
 """
-import ctypes,json,math,os,pathlib,re,signal,subprocess,sys,time,threading
+import ctypes,json,math,os,pathlib,re,select,signal,struct,subprocess,sys,time,threading
 CONTROL=pathlib.Path('/run/desk-network-warm/control.json')
 STATUS=pathlib.Path('/tmp/desk-warm-status.json')
 def clock():return time.clock_gettime(time.CLOCK_BOOTTIME)
@@ -44,6 +44,47 @@ class ControlReader:
   tick=self.monotonic()
   if key!=self.key or tick-self.at>=self.max_age:self.loaded=load(self.path);self.key=key;self.at=tick
   return authorized(self.loaded,clock() if now is None else now)
+
+class ControlWake:
+ """Wake on atomic permit replacement, child exit, signal, or BOOTTIME expiry."""
+ def __init__(self,path):
+  self.fd=-1
+  self.r,self.w=os.pipe2(os.O_NONBLOCK|os.O_CLOEXEC)
+  self.previous=signal.set_wakeup_fd(self.w,warn_on_full_buffer=False)
+  self.child=signal.signal(signal.SIGCHLD,lambda *_:None)
+  libc=ctypes.CDLL(None,use_errno=True)
+  fd=libc.inotify_init1(os.O_NONBLOCK|os.O_CLOEXEC)
+  # IN_CLOSE_WRITE | IN_MOVED_TO | IN_DELETE | IN_DELETE_SELF | IN_MOVE_SELF.
+  if fd>=0:
+   if libc.inotify_add_watch(fd,os.fsencode(path.parent),0x0ecc)>=0:self.fd=fd
+   else:os.close(fd)
+
+ def wait(self,deadline=None):
+  # Audit the mount even with no event. A lost watch degrades to the old 100 ms
+  # cadence; an active permit always wakes no later than its own expiry.
+  timeout=1. if self.fd>=0 else .1
+  if deadline is not None:timeout=min(timeout,max(0.,deadline-clock()))
+  ready,_,_=select.select([self.r,self.fd] if self.fd>=0 else [self.r],[],[],timeout)
+  if self.r in ready:
+   try:os.read(self.r,65536)
+   except BlockingIOError:pass
+  if self.fd in ready:
+   try:
+    raw=os.read(self.fd,65536);at=0
+    while at+16<=len(raw):
+     _,mask,_,size=struct.unpack_from('iIII',raw,at)
+     if mask&0xec00: # overflow, unmount, ignored, moved/deleted watched directory
+      os.close(self.fd);self.fd=-1;break
+     at+=16+size
+   except BlockingIOError:pass
+   return True
+  return False
+
+ def close(self):
+  signal.set_wakeup_fd(self.previous)
+  signal.signal(signal.SIGCHLD,self.child)
+  for fd in (self.fd,self.r,self.w):
+   if fd>=0:os.close(fd)
 
 def publish(value,path=STATUS):
  tmp=path.with_suffix('.tmp');tmp.write_text(json.dumps(value));os.chmod(tmp,0o600);os.replace(tmp,path)
@@ -108,12 +149,13 @@ def clean_api(root=pathlib.Path('/tmp/api')):
   if path.is_file() and path.suffix=='.json':path.unlink()
  restart=pathlib.Path('/tmp/backend_restart_pending');restart.unlink(missing_ok=True)
 
-def launch(native_main):
+def launch(native_main,wake=None):
  assert_pristine()
  pid=os.fork()
  if pid==0:
   try:
    os.setpgid(0,0)
+   if wake is not None:wake.close()
    signal.signal(signal.SIGTERM,signal.SIG_DFL);signal.signal(signal.SIGINT,signal.SIG_DFL)
    native_main()
   finally:os._exit(1)
@@ -129,7 +171,7 @@ def main():
  started=clock();publish({'state':'preloading','parent':os.getpid()})
  native_main=preload();seconds=round(clock()-started,3)
  groups=[];generation=None;php=cron=None;activations=0;failed=None
- control=ControlReader()
+ control=ControlReader();wake=ControlWake(CONTROL)
  def status(state):
   publish({'state':state,'generation':generation,'parent':os.getpid(),'groups':groups,'preload_seconds':seconds,'activations':activations})
  status('inactive')
@@ -144,14 +186,17 @@ def main():
     if groups:stop(groups);groups=[];php=cron=None;clean_api()
     generation=None;status('inactive')
     if desired and desired!=failed and request()==desired:
-     clean_api();groups.append(launch(native_main))
+     clean_api();groups.append(launch(native_main,wake))
      php_args=['/usr/sbin/php-fpm83','-y',os.environ['PHP_FPM_CONFIG_FILE'],'-F']
      if os.getuid()==0:php_args.append('-R')
      php=subprocess.Popen(php_args,start_new_session=True);groups.append(php.pid)
      cron=subprocess.Popen(['supercronic','--quiet',os.environ['SYSTEM_SERVICES_CONFIG_CRON']+'/crontab'],start_new_session=True);groups.append(cron.pid)
      generation=desired;activations+=1;status('active')
-   reap();time.sleep(.1)
+   reap()
+   if stopped[0]:break
+   if wake.wait(control.loaded[1] if desired and control.loaded else None):control.key=None
  finally:
+  wake.close()
   if groups:stop(groups)
   generation=None;groups=[];status('inactive')
 if __name__=='__main__':main()

@@ -12,6 +12,7 @@ import logging
 import os
 from pathlib import Path
 import re
+import random
 import secrets
 import socketserver
 import sqlite3
@@ -880,6 +881,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
     do_GET = do_POST = do_PATCH = do_PUT = do_DELETE = handle_request
 
 
+def reconcile_periodically(cluster, wait=time.sleep, delay=random.uniform):
+    while True:
+        try:
+            cluster.refresh()
+        except Exception:
+            LOG.warning('Monitoring reconciliation unavailable; retaining committed configuration')
+        wait(delay(9.5, 10.5))
+
+
 def run(config_path):
     config = json.loads(config_path.read_text())
     members = config['members']
@@ -897,14 +907,7 @@ def run(config_path):
     tls.load_cert_chain(config['certificate'], config['private_key'])
     peer.tls = tls
     threading.Thread(target=peer.serve_forever, daemon=True).start()
-    def reconcile():
-        while True:
-            try:
-                cluster.refresh()
-            except Exception:
-                LOG.warning('Monitoring reconciliation unavailable; retaining committed configuration')
-            time.sleep(5)
-    threading.Thread(target=reconcile, daemon=True).start()
+    threading.Thread(target=reconcile_periodically, args=(cluster,), daemon=True).start()
     public = Server((members[config['node']], config['port']), Handler, cluster)
     public.serve_forever()
 

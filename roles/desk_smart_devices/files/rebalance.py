@@ -41,7 +41,9 @@ class Rebalance:
             self.hold_since = None
             return
         started = self.clock()
-        if not self.controllers:
+        # A node without an owner cannot donate a device. Keep the full signed
+        # fleet gate on every node that could donate.
+        if not any(c.owned() for c in self.controllers.values()):
             self.hold_since = None
             return
         first = self.controllers[min(self.controllers)]

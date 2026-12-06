@@ -1,17 +1,25 @@
 """Warm, single-flight camera thumbnail runtime. Only root-local IPC; no HA Core."""
 import asyncio,contextlib,io,json,os,pathlib,re,time
 from contextlib import aclosing
+from functools import lru_cache
 from playback_worker import create_client,MediaSessionExpired
 from recording_owner import owner_mode,create_owner_client,Reader,bind_session
 from recording_jobs import RecordingJobs
 from recording_contract import ContractError,response,READS
 RUN=pathlib.Path('/ipc');LEASE=pathlib.Path('/lease');MAX_IMAGE=2*1024*1024
 
+@lru_cache(maxsize=16)
+def permit_document(path, identity):
+ return json.loads(path.read_bytes())
+
+def load_permit(workload):
+ path=(LEASE if workload=='tapo_c222_160' else LEASE/workload)/'permit.json'
+ st=path.stat()
+ return permit_document(path,(st.st_dev,st.st_ino,st.st_mtime_ns,st.st_ctime_ns,st.st_size))
+
 def permitted(workload,generation):
- from time import clock_gettime,CLOCK_BOOTTIME
- path=LEASE if workload=='tapo_c222_160' else LEASE/workload
  try:
-  v=json.loads((path/'permit.json').read_bytes());now=clock_gettime(CLOCK_BOOTTIME)
+  v=load_permit(workload);now=time.clock_gettime(time.CLOCK_BOOTTIME)
   return v['generation']==generation and now<v['until']<=now+11
  except (OSError,ValueError,KeyError,TypeError):return False
 
@@ -40,8 +48,7 @@ class Worker:
    if request['workload']==workload and request['generation']==generation and job['state'] in ('running','cancelling'):
     if job.get('reason'):raise ContractError(job['reason'])
     if time.time()>=request['deadline'] or time.monotonic()>=job['until']:raise ContractError('deadline_exceeded')
-  path=LEASE if workload=='tapo_c222_160' else LEASE/workload
-  return json.loads((path/'permit.json').read_bytes())['until']-time.clock_gettime(time.CLOCK_BOOTTIME)
+  return load_permit(workload)['until']-time.clock_gettime(time.CLOCK_BOOTTIME)
  async def control(self,fn,*args,**kwargs):
   # A control HTTP call in a thread cannot be interrupted safely. Finish that
   # one call before acknowledging cancellation; never let it overlap playback.

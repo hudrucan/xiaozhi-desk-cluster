@@ -12,6 +12,10 @@ from worker import PREFIX
 from aquarium_log import MAX_DOCUMENT, pack_document, unpack_document
 
 
+class Rejected(ValueError):
+    pass
+
+
 class SharedRPC:
     def __init__(self, config, controllers, connect=None):
         self.c, self.controllers = config, controllers
@@ -21,6 +25,7 @@ class SharedRPC:
         self.aquarium = None
         self.refresh_status = None
         self.pending, self.nonces = {},{}
+        self.status_batches = {}
 
     async def start(self):
         if self.connect is None:
@@ -55,6 +60,14 @@ class SharedRPC:
             try:
                 if v.get('action') == 'set':
                     result,ok = {'state':'writes_disabled'},False
+                elif v['action'] == 'status_batch':
+                    devices = v['value']
+                    if (not isinstance(devices, list) or not devices or len(devices) > len(self.controllers)
+                            or any(not isinstance(d, str) or d not in self.controllers for d in devices)
+                            or len(set(devices)) != len(devices)):
+                        raise ValueError('Invalid status batch')
+                    result = {d:self.controllers[d].status() for d in devices}
+                    ok = True
                 elif v['action'].startswith('aquarium:') and self.aquarium is not None:
                     value = v['value']
                     result = await asyncio.to_thread(self.aquarium.rpc, value['name'],
@@ -87,7 +100,7 @@ class SharedRPC:
             if v.get('ok') is True and isinstance(v.get('value'),dict):
                 future.set_result(v['value'])
             else:
-                future.set_exception(ValueError('Smart devices RPC rejected'))
+                future.set_exception(Rejected('Smart devices RPC rejected'))
         except Exception:
             return
 
@@ -96,7 +109,30 @@ class SharedRPC:
             return {'state':'writes_disabled'}
         if node == self.node:
             return controller.rpc(action,value,node)
+        if action == 'status' and value == {}:
+            return await self.status(node,controller.device)
         return await self.request(node, action, dict(device=controller.device, request=value), pack)
+
+    async def status(self,node,device):
+        # Coalesce only calls queued in the same event-loop turn. No completed
+        # result is cached, and grants still go through their own RPCs.
+        queued = self.status_batches.get(node)
+        if queued is None:
+            devices = set()
+            task = asyncio.create_task(self.status_batch(node,devices))
+            task.add_done_callback(lambda done: None if done.cancelled() else done.exception())
+            queued = self.status_batches[node] = (devices,task)
+        devices,task = queued
+        devices.add(device)
+        try:
+            return (await asyncio.shield(task))[device]
+        except Rejected:
+            # An old peer rejects the new action. Keep its individual RPC path.
+            return await self.request(node,'status',dict(device=device,request={}),pack)
+
+    async def status_batch(self,node,devices):
+        del self.status_batches[node]
+        return await self.request(node,'status_batch',sorted(devices),pack)
 
     async def call_aquarium(self, node, name, action, value):
         if self.bus is None or not getattr(self.bus, 'is_connected', True):

@@ -93,6 +93,39 @@ class Cluster(unittest.IsolatedAsyncioTestCase):
         self.assertGreaterEqual(restarted.lease.term,term)
         self.assertEqual(restarted.lease.quarantine,self.now+17)
 
+    async def test_status_batch_coalesces_only_concurrent_reads_with_legacy_fallback(self):
+        local,remote=NODES[:2]
+        client=self.transports[local];server=self.transports[remote]
+        self.controllers[remote].device='uv'
+        second=types.SimpleNamespace(device='led',status=lambda: {'observation':{'available':False}},
+                                     rpc=lambda action,value,sender: {'legacy':True})
+        server.controllers['led']=second
+        async def reads():
+            return await asyncio.gather(client.call(self.controllers[local],remote,'status',{}),
+                                        client.call(second,remote,'status',{}))
+        first=await reads()
+        self.assertEqual(first[0]['node'],remote)
+        self.assertEqual(first[1],second.status())
+        self.assertEqual([unpack(message[1],KEY)['action'] for message in self.bus.published
+                          if message[0].endswith('.control.'+remote)],['status_batch'])
+        del server.controllers['led']  # New batch is rejected, like a mixed-version peer.
+        self.bus.published.clear()
+        self.assertEqual(await client.call(self.controllers[local],remote,'status',{}),first[0])
+        server.controllers['led']=second
+        original=server.received
+        async def legacy(msg):
+            value=unpack(msg.data,KEY)
+            if value['action']!='status_batch':
+                await original(msg);return
+            await server.bus.publish(msg.reply,pack(dict(sender=remote,recipient=local,id=value['id'],
+                at=time.time(),ok=False,value={'state':'rejected'}),KEY))
+        self.bus.subs=[(n,pattern,legacy if n==remote and pattern.endswith('.control.'+remote)
+                        else cb) for n,pattern,cb in self.bus.subs]
+        self.bus.published.clear()
+        self.assertEqual((await reads())[1],{'legacy':True})
+        self.assertCountEqual([unpack(message[1],KEY)['action'] for message in self.bus.published
+                               if message[0].endswith('.control.'+remote)],['status_batch','status','status'])
+
     async def test_only_eligible_103_polls_real_loopback_driver(self):
         for a in self.controllers.values():a.enabled=['deskb3x']
         self.now+=17;await self.rounds()
@@ -298,6 +331,25 @@ class Setup(unittest.TestCase):
             self.assertEqual(device['observed'],{});self.assertIsNone(device['observed_at'])
         finally:
             server.shutdown();thread.join();server.server_close()
+
+    def test_metadata_refresh_runs_only_on_status_request(self):
+        from io import BytesIO
+        metadata=Metadata()
+        calls=[]
+        class Handler:
+            path='/not-status'
+            wfile=BytesIO()
+            def send_error(self,code): self.code=code
+            def send_response(self,code): self.code=code
+            def send_header(self,*args): pass
+            def end_headers(self): pass
+        h=Handler()
+        serve=metadata.handler(lambda: (calls.append(True),metadata.update({}))).do_GET
+        self.assertEqual(calls,[])
+        serve(h);self.assertEqual(h.code,404);self.assertEqual(calls,[])
+        h.path='/status';serve(h)
+        self.assertEqual(h.code,200);self.assertEqual(calls,[True])
+        self.assertEqual(json.loads(h.wfile.getvalue())['devices'],[])
 
     def test_metadata_payload_has_no_private_definitions(self):
         class C:

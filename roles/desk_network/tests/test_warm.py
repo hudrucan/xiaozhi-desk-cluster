@@ -6,6 +6,37 @@ if not (FILES/'warm_runtime.py').exists():FILES=pathlib.Path(__file__).parent
 spec=importlib.util.spec_from_file_location('warm_runtime',FILES/'warm_runtime.py');w=importlib.util.module_from_spec(spec);spec.loader.exec_module(w)
 spec=importlib.util.spec_from_file_location('warm_ha',FILES/'ha.py');ha=importlib.util.module_from_spec(spec);spec.loader.exec_module(ha)
 class Warm(unittest.TestCase):
+ def test_wakes_on_permit_replacement_deletion_deadline_and_child_exit(self):
+  with tempfile.TemporaryDirectory() as td:
+   p=pathlib.Path(td)/'control.json';tick=pathlib.Path(td)/'permit.tmp';wake=w.ControlWake(p)
+   try:
+    self.assertGreaterEqual(wake.fd,0)
+    tick.write_text('{}');tick.replace(p)
+    self.assertTrue(wake.wait())
+    p.unlink()
+    self.assertTrue(wake.wait())
+    started=w.clock()
+    self.assertFalse(wake.wait(started+.03))
+    self.assertLess(w.clock()-started,.20)
+    child=subprocess.Popen([sys.executable,'-c','import time;time.sleep(.03)'])
+    try:
+     started=w.clock();wake.wait()
+     self.assertLess(w.clock()-started,.5)
+     self.assertEqual(child.wait(timeout=1),0)
+    finally:
+     if child.poll() is None:child.kill();child.wait()
+   finally:wake.close()
+
+ def test_missing_inotify_directory_keeps_legacy_fallback(self):
+  with tempfile.TemporaryDirectory() as td:
+   wake=w.ControlWake(pathlib.Path(td)/'missing/control.json')
+   try:
+    self.assertEqual(wake.fd,-1)
+    with patch.object(w.select,'select',return_value=([],[],[])) as select:
+     wake.wait()
+     self.assertEqual(select.call_args.args[-1],.1)
+   finally:wake.close()
+
  def test_direct_child_observation_uses_nonreaping_waitid_without_proc_scan(self):
   system=SimpleNamespace(P_PID=1,WEXITED=4,WNOHANG=1,WNOWAIT=0x1000000,
    waitid=MagicMock(side_effect=[None,SimpleNamespace(si_pid=123),ChildProcessError()]))

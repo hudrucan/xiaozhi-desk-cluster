@@ -53,6 +53,18 @@ class Rebalancing(unittest.IsolatedAsyncioTestCase):
     async def advance(self, seconds):
         for _ in range(seconds//2):await self.tick()
 
+    async def test_ownerless_node_skips_local_fleet_fanout(self):
+        from unittest.mock import AsyncMock
+        from types import SimpleNamespace
+        from rebalance import Rebalance
+        fanout=AsyncMock()
+        controller=SimpleNamespace(owned=lambda:False,fanout=fanout)
+        policy=Rebalance({'node':NODES[0],'members':dict.fromkeys(NODES)}, {'uv':controller})
+        policy.hold_since=10
+        await policy.step()
+        fanout.assert_not_awaited()
+        self.assertIsNone(policy.hold_since)
+
     async def test_330_two_single_releases_then_stable_and_no_ping_pong(self):
         await self.seed()
         before=self.assignment()

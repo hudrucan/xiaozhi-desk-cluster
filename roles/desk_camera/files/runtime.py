@@ -24,9 +24,18 @@ class Worker:
  def __init__(self,c):
   self.c=c;self.name='desk-camera-relay'+('' if c['workload']=='tapo_c222_160' else '-'+c['workload']);self.run_dir=RUN if c['workload']=='tapo_c222_160' else RUN/c['workload']
   self.run_dir.mkdir(parents=True,exist_ok=True,mode=0o700)
+  self.permit_key=None;self.permit=None
  def desired(self):
-  try:return generation(json.loads((self.run_dir/'permit.json').read_bytes()),clock())
-  except Exception:return None
+  path=self.run_dir/'permit.json'
+  try:
+   st=path.stat()
+   key=(st.st_dev,st.st_ino,st.st_mtime_ns,st.st_ctime_ns,st.st_size)
+   if self.permit_key!=key:
+    self.permit=json.loads(path.read_bytes());self.permit_key=key
+   return generation(self.permit,clock())
+  except (OSError,ValueError,TypeError,AttributeError):
+   self.permit_key=self.permit=None
+   return None
  def inspect(self):
   try:return json.loads(command('podman','inspect',self.name).stdout)[0]
   except Exception:return None
