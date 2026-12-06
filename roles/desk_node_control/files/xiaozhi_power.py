@@ -19,6 +19,7 @@ RUNTIME = Path('/run/desk-node-maintenance')
 SEED = {'xiaozhi_power': 'on'}
 RUNTIME_TRANSACTION = Path('/var/lib/xiaozhi-runtime-apply/journal.json')
 READBACK_SECONDS = 15
+STATUS_TTL = 2
 TRANSITIONAL = frozenset(('activating', 'deactivating'))
 
 
@@ -54,6 +55,10 @@ class Power:
         self.journal.initialize(SEED)
         self.mutation = threading.Lock()
         self.execution = threading.Lock()
+        self.status_refresh = threading.Lock()
+        self.status_lock = threading.Lock()
+        self.status_generation = 0
+        self.cached_status = None
         self.applied = None
         self.wake = threading.Event()
 
@@ -83,6 +88,7 @@ class Power:
     def apply(self, head):
         if not self.execution.acquire(blocking=False):
             return self.peer('units', {})
+        self.invalidate_status()
         try:
             revision, desired = head['revision'], head['value']['xiaozhi_power']
             current = self.journal.status(True)
@@ -134,6 +140,7 @@ class Power:
             self.control.cached_health = (0, None)
             return {'revision': revision, 'units': states, 'applied': ok}
         finally:
+            self.invalidate_status()
             self.execution.release()
 
     def peer(self, action, value):
@@ -171,7 +178,9 @@ class Power:
             if action == 'promise':
                 return self.journal.promise(revision, ballot)
             if action == 'accept':
-                return self.journal.accept(revision, ballot, value['value'])
+                receipt = self.journal.accept(revision, ballot, value['value'])
+                self.invalidate_status()
+                return receipt
             certificate = value['certificate']
             if not isinstance(certificate, list) or not 2 <= len(certificate) <= 3:
                 raise self.failure(400, 'Invalid Xiaozhi power certificate')
@@ -182,6 +191,7 @@ class Power:
                 if current['revision'] != revision:
                     raise self.failure(409, 'Xiaozhi power revision was superseded')
                 if revision != before:
+                    self.invalidate_status()
                     # Only an applied, certified revision may expose either marker.
                     self.admission.unlink(missing_ok=True)
                     self.paused.unlink(missing_ok=True)
@@ -253,9 +263,32 @@ class Power:
         return {'xiaozhi_power': desired, 'revision': head['revision'], 'result': result,
                 'state': desired if result == 'done' else 'partial', 'nodes': nodes}
 
+    def invalidate_status(self):
+        with self.status_lock:
+            self.cached_status = None
+            self.status_generation += 1
+
     def status(self):
-        head, heads, pending = self.refresh()
-        return self.snapshot(head, self.fanout('units', {}), pending or len(heads) < 2)
+        # Coalesce concurrent GETs without making mutations wait on network I/O.
+        with self.status_refresh:
+            with self.status_lock:
+                if self.cached_status and time.monotonic() < self.cached_status[0]:
+                    return self.cached_status[1]
+                generation = self.status_generation
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                units = pool.submit(self.fanout, 'units', {})
+                head, heads, pending = self.refresh()
+                readings = units.result()
+            local = readings.get(self.node)
+            if local is not None and local['revision'] < head['revision']:
+                # Refresh can adopt a newer certificate after the local units read.
+                readings[self.node] = self.peer('units', {})
+            result = self.snapshot(head, readings, pending or len(heads) < 2)
+            with self.status_lock:
+                if (self.status_generation == generation
+                        and not self.mutation.locked() and not self.execution.locked()):
+                    self.cached_status = (time.monotonic() + STATUS_TTL, result)
+            return result
 
     def wait_readback(self, head, readings):
         deadline = time.monotonic() + READBACK_SECONDS
@@ -284,6 +317,7 @@ class Power:
             raise self.failure(400, 'Invalid Xiaozhi power request')
         if not self.mutation.acquire(blocking=False):
             raise self.failure(409, 'Another Xiaozhi power operation is in progress')
+        self.invalidate_status()
         try:
             head, heads, pending = self.refresh()
             if off:
@@ -312,6 +346,7 @@ class Power:
                 self.notify(result)
             return result
         finally:
+            self.invalidate_status()
             self.mutation.release()
 
     def notify(self, result):

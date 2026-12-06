@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, Mock, patch
@@ -64,6 +65,53 @@ class PowerTests(unittest.TestCase):
 
     def off(self, power):
         return power.set(dict(xiaozhi_power='off', token=power.prepare()['token'], confirm='OFF'))
+
+    def test_status_reads_all_three_heads_and_units_concurrently(self):
+        power = self.controls['deskb1x'].power
+        peer = power.control.peer
+        # All six calls must reach the barrier before any can return.
+        barrier = threading.Barrier(6, timeout=2)
+
+        def parallel(target, route, body):
+            barrier.wait()
+            return peer(target, route, body)
+
+        with patch.object(power.control, 'peer', side_effect=parallel) as calls:
+            self.assertEqual(power.status()['revision'], 0)
+            self.assertEqual({call.args[:2] for call in calls.call_args_list},
+                             {(member['id'], PEER + action) for member in self.members
+                              for action in ('head', 'units')})
+
+    def test_status_cache_expires_after_two_seconds(self):
+        power = self.controls['deskb1x'].power
+        with patch('xiaozhi_power.time.monotonic', return_value=100) as clock, \
+             patch.object(power, 'fanout', wraps=power.fanout) as fanout:
+            before = power.status()
+            clock.return_value = 101.99
+            self.assertEqual(power.status(), before)
+            self.assertEqual(fanout.call_count, 2)
+            clock.return_value = 102
+            self.assertEqual(power.status(), before)
+            self.assertEqual(fanout.call_count, 4)
+
+    def test_set_and_apply_invalidate_a_live_status_cache(self):
+        power = self.controls['deskb1x'].power
+        with patch('xiaozhi_power.time.monotonic', return_value=100):
+            self.assertEqual(power.status()['xiaozhi_power'], 'on')
+            real_readback = power.wait_readback
+
+            def readback(head, readings):
+                self.assertEqual(power.status()['xiaozhi_power'], 'off')
+                return real_readback(head, readings)
+
+            with patch.object(power, 'wait_readback', side_effect=readback):
+                self.assertEqual(self.off(power)['result'], 'done')
+            with patch.object(power, 'fanout', wraps=power.fanout) as fanout:
+                self.assertEqual(power.status()['state'], 'off')
+                self.assertEqual(fanout.call_count, 2)
+                power.apply(power.journal.status(True))
+                self.assertEqual(power.status()['state'], 'off')
+                self.assertEqual(fanout.call_count, 4)
 
     @contextmanager
     def readback_clock(self, tick=None):
