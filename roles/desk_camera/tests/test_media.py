@@ -1,6 +1,6 @@
 """Focused offline checks for standby isolation, deadlines and ACL cleanup."""
-import importlib.util,json,math,pathlib,sys,tempfile,types,unittest
-from unittest.mock import patch
+import importlib.util,json,math,os,pathlib,sys,tempfile,types,unittest
+from unittest.mock import Mock,patch
 ROOT=pathlib.Path(__file__).parent
 if not (ROOT/'runtime.py').exists():ROOT=ROOT.parent/'files'
 sys.path.insert(0,str(ROOT))
@@ -13,6 +13,31 @@ sys.modules.setdefault('protocol',types.SimpleNamespace(pack=None,unpack=None,MA
 sys.modules['lease'].Lease=object
 r=module('runtime');a=module('install_nats');c=module('controller')
 class MediaTests(unittest.TestCase):
+ def test_relay_publishes_transitions_and_active_heartbeats_without_idle_writes(self):
+  now=[100.]
+  generation='a'*32
+  def desired():return generation if 102.<=now[0]<104. else None
+  def sleep(delay):
+   self.assertEqual(delay,.25)
+   now[0]+=delay
+  with tempfile.TemporaryDirectory() as tmp,patch.object(r,'RUN',pathlib.Path(tmp)):
+   cfg=dict(workload='tapo_c222_160',node='n',members={'n':'10.10.10.11'},lan_ip='192.168.1.101',
+            relay={'user':'fixture','password':'unused'},streams={'main':'fixture'},image='fixture')
+   worker=r.Worker(cfg);worker.desired=desired;worker.kill=Mock()
+   worker.inspect=lambda:{'State':{'Running':True,'Pid':os.getpid()}}
+   stop=types.SimpleNamespace(is_set=lambda:now[0]>=105.)
+   writes=[]
+   def publish(path,data):
+    if path.name=='runtime.json':writes.append((now[0],data['generation'],data['ready']))
+   with patch.object(r,'clock',lambda:now[0]),patch.object(r.time,'sleep',sleep), \
+        patch.object(r,'atomic',publish),patch.object(r,'encoded',lambda v:v), \
+        patch.object(r,'command'),patch.object(r.subprocess,'Popen',return_value=Mock(poll=lambda:None)), \
+        patch.object(r,'probe',return_value=True) as probe:
+    worker.run(stop)
+   self.assertEqual(writes,[(100.,None,False),(102.,generation,True),(103.25,generation,True),
+                            (104.,None,False),(105.,None,False)])
+   self.assertEqual([call.args for call in probe.call_args_list],[(cfg,worker.opener)]*2)
+
  def test_unowned_readiness_does_not_read_runtime_files(self):
   agent=c.Controller.__new__(c.Controller);agent.term=None
   self.assertFalse(agent.ready())

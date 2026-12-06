@@ -151,10 +151,13 @@ class Controller:
 
     def public(self):
         now = self.clock()
-        heads = dict(self.heads)
-        heads[self.node] = self.status()
-        owners = [(n,h) for n,h in heads.items() if h.get('owned') and
-                  (n == self.node or 0 <= now-self.heads_at < min(7.,h.get('remaining',0)))]
+        heads = self.heads.copy()
+        owners = [(n,h) for n,h in heads.items() if n != self.node and h.get('owned') and
+                  0 <= now-self.heads_at < min(7.,h.get('remaining',0))]
+        if self.owned():
+            observation = self.worker.status() if self.worker else {}
+            if self.owned():
+                owners.append((self.node,dict(generation=self.generation, observation=observation)))
         owner,head = owners[0] if len(owners) == 1 else (None,{})
         observation = head.get('observation',{})
         available = bool(owner and observation.get('available'))

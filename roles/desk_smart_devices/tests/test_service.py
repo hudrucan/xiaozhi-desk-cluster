@@ -177,6 +177,45 @@ class Cluster(unittest.IsolatedAsyncioTestCase):
         self.now+=20;await self.rounds()
         self.assertFalse(any(a.owned() for a in self.controllers.values()))
 
+    async def test_replay_window_expires_oldest_without_expiring_recent_ids(self):
+        server = self.transports['deskb1x']
+        def message(number):
+            ident = f'{number:032x}'
+            value = dict(sender='deskb2x',recipient='deskb1x',id=ident,at=time.time(),
+                         action='status',value=dict(device='uv',request={}))
+            return types.SimpleNamespace(subject=PREFIX+'.control.deskb1x',data=pack(value,KEY),
+                                         reply=PREFIX+'.reply.deskb2x.'+ident)
+        started = len(self.bus.published)
+        with patch('transport.clock', side_effect=lambda: self.now):
+            await server.received(message(1))
+            self.now += 10
+            await server.received(message(2))
+            self.now += 9.99
+            await server.received(message(1))
+            self.assertEqual(len(self.bus.published),started+2)
+            self.now += .02
+            await server.received(message(1))
+            await server.received(message(2))
+            self.assertEqual(len(self.bus.published),started+3)
+
+    def test_public_status_uses_only_current_local_observation_and_fresh_peers(self):
+        local, peer = self.controllers['deskb1x'], 'deskb2x'
+        local.worker.status = lambda: self.fail('standby read local observation')
+        local.status = lambda: self.fail('public view recomputed election status')
+        sample = dict(available=True,observed={'power':False},observed_at=1.,fresh_for=2.)
+        local.heads_at = self.now
+        local.heads = {peer:dict(owned=True,remaining=10.,generation='b'*32,observation=sample)}
+        self.assertEqual(local.public()['observed'],{'power':False})
+        self.now += 2
+        self.assertFalse(local.public()['available'])
+        local.term, local.until, local.generation = [1,local.node], self.now+4, 'a'*32
+        local.worker.status = lambda: dict(available=True,observed={'power':True},observed_at=2.)
+        self.assertIsNone(local.public()['owner'])  # Conflicting unexpired owner heads.
+        local.heads.clear()
+        self.assertEqual(local.public()['observed'],{'power':True})
+        self.now += 4
+        self.assertIsNone(local.public()['owner'])
+
     async def test_service_entrypoint_http_and_clean_stop_without_quorum(self):
         import service
         import http.client

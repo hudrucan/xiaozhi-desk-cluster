@@ -12,11 +12,11 @@ def render(c,g):
  return {'api':{'listen':c['members'][c['node']]+':'+str(c.get('api_port',1984)),'username':c['relay']['user'],'password':c['relay']['password'],'local_auth':True},
  'rtsp':{'listen':c['members'][c['node']]+':'+str(c.get('rtsp_port',18554)),'username':c['relay']['user'],'password':c['relay']['password']},
  'webrtc':{'listen':':'+str(c.get('webrtc_port',18555)),'candidates':[c['lan_ip']+':'+str(c.get('webrtc_port',18555))]},'streams':c['streams'] if g else {},'log':{'level':'error'}}
-def probe(c):
+def probe(c, opener):
  req=urllib.request.Request('http://'+c['members'][c['node']]+':'+str(c.get('api_port',1984))+'/api/streams')
  req.add_header('Authorization','Basic '+base64.b64encode((c['relay']['user']+':'+c['relay']['password']).encode()).decode())
  try:
-  with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req,timeout=.5) as r:v=json.loads(r.read(65536))
+  with opener.open(req,timeout=.5) as r:v=json.loads(r.read(65536))
   return set(v)==set(c['streams'])
  except Exception:return False
 def command(*args,timeout=8,check=False):return subprocess.run(args,capture_output=True,timeout=timeout,check=check)
@@ -25,6 +25,7 @@ class Worker:
   self.c=c;self.name='desk-camera-relay'+('' if c['workload']=='tapo_c222_160' else '-'+c['workload']);self.run_dir=RUN if c['workload']=='tapo_c222_160' else RUN/c['workload']
   self.run_dir.mkdir(parents=True,exist_ok=True,mode=0o700)
   self.permit_key=None;self.permit=None
+  self.opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
  def desired(self):
   path=self.run_dir/'permit.json'
   try:
@@ -53,14 +54,14 @@ class Worker:
   command('podman','kill',self.name)
  def run(self,stopping):
   c=self.c
-  command('podman','rm','-f',self.name);proc=None;active=object();checked=0;ok=False
+  command('podman','rm','-f',self.name);proc=None;active=object();checked=None
   try:
    while not stopping.is_set():
     g=self.desired()
     if active!=g or proc is None or proc.poll() is not None:
      if proc is not None:self.kill();proc.wait(timeout=5)
      command('podman','rm','-f',self.name)
-     atomic(self.run_dir/'go2rtc.yaml',encoded(render(c,g)));active=g;ok=False;checked=0
+     atomic(self.run_dir/'go2rtc.yaml',encoded(render(c,g)));active=g;checked=None
      proc=subprocess.Popen(['podman','run','--name',self.name,'--pull=never','--network=host','--cap-drop=ALL','--security-opt=no-new-privileges','--read-only','--pids-limit=64','--cpus=.5','--memory=192m','--log-driver=none','--tmpfs=/tmp:size=16m','-v',str(self.run_dir/'go2rtc.yaml')+':/config/go2rtc.yaml:ro',c['image']],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
      # Capture init identity before publishing readiness; also handles launch failure.
      for _ in range(20):
@@ -70,8 +71,9 @@ class Worker:
        atomic(self.run_dir/'process.json',encoded({'pid':pid,'start':start}));break
       if self.desired()!=active or stopping.is_set() or proc.poll() is not None:break
       time.sleep(.1)
-    if clock()-checked>1:
-     ok=bool(active) and probe(c);checked=clock()
+    # Only an active generation has a consumer for a readiness heartbeat.
+    if checked is None or (active is not None and clock()-checked>1):
+     ok=bool(active) and probe(c,self.opener);checked=clock()
      atomic(self.run_dir/'runtime.json',encoded({'generation':active,'ready':ok,'at':time.time()}))
     time.sleep(.25)
   finally:

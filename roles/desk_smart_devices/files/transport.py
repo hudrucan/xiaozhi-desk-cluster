@@ -4,6 +4,7 @@ One connection/node for metadata/votes and the separate HA power subscription.
 Node control RPC still rejects writes; only ToggleRPC admits power commands.
 """
 import asyncio
+from collections import OrderedDict
 import secrets
 import time
 from lease import clock
@@ -24,7 +25,7 @@ class SharedRPC:
         self.bus = None
         self.aquarium = None
         self.refresh_status = None
-        self.pending, self.nonces = {},{}
+        self.pending, self.nonces = {},OrderedDict()
         self.status_batches = {}
 
     async def start(self):
@@ -52,11 +53,13 @@ class SharedRPC:
             if (msg.subject != PREFIX+'.control.'+self.node or v['recipient'] != self.node
                     or msg.reply != PREFIX+'.reply.'+v['sender']+'.'+v['id']):
                 return
-            self.nonces = {k:t for k,t in self.nonces.items() if clock()-t < 20}
+            now = clock()
+            while self.nonces and now-next(iter(self.nonces.values())) >= 20:
+                self.nonces.popitem(last=False)
             ident = v['sender'],v['id']
             if ident in self.nonces or len(self.nonces) >= 1024:
                 return
-            self.nonces[ident] = clock()
+            self.nonces[ident] = now
             try:
                 if v.get('action') == 'set':
                     result,ok = {'state':'writes_disabled'},False
