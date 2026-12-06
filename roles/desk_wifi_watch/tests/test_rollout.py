@@ -135,7 +135,7 @@ if 'start' in args and 'desk-wifi-watch.service' in args:
                         'RuntimeDirectoryPreserve=yes','StateDirectoryMode=0700','RuntimeDirectoryMode=0700'):
             self.assertIn(setting+'\n',unit)
         timer=(ROLE/'templates/desk-wifi-watch.timer.j2').read_text()
-        for setting in ('OnBootSec=2min','OnUnitActiveSec=30s','AccuracySec=5s'): self.assertIn(setting+'\n',timer)
+        for setting in ('OnBootSec=2min','OnUnitActiveSec=30s','AccuracySec=4s','RandomizedDelaySec=1s'): self.assertIn(setting+'\n',timer)
         absent=yaml.safe_load((ROLE/'tasks/absent.yml').read_text())
         self.assertEqual(absent[1]['ansible.builtin.systemd_service']['state'],'stopped')
         self.assertFalse(absent[1]['ansible.builtin.systemd_service']['enabled'])

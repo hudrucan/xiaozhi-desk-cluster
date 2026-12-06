@@ -19,6 +19,7 @@
     - /etc/systemd/system/desk-wifi-watch.timer
     - /etc/systemd/system/desk-wifi-watch.service
     - /etc/desk-wifi-watch.json
+    - /usr/local/libexec/desk-wifi-watch
     - /usr/local/libexec/desk-wifi-watch.py
     - /run/desk-wifi-watch
     - /var/lib/desk-wifi-watch

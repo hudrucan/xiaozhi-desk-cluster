@@ -4,7 +4,7 @@
 
 - name: Require dedicated services to be active without restarting anything
   ansible.builtin.command:
-    argv: [systemctl, is-active, desk-adguard, desk-dnsdist, desk-dns-vip, desk-dns-peer-arp.timer, desk-dns-ui, desk-dns-activity]
+    argv: [systemctl, is-active, desk-adguard, desk-dnsdist, desk-dns-vip, "{{ 'desk-peer-arp.service' if (desk_peer_arp_native_enabled | default(false) | bool) else 'desk-dns-peer-arp.timer' }}", desk-dns-ui, desk-dns-activity]
   changed_when: false
   check_mode: false
 

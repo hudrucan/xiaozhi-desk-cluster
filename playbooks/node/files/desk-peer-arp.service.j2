@@ -1,0 +1,19 @@
+[Unit]
+Description=Owner-only peer ARP refresh for the DNS and ingress VIPs
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/libexec/desk-peer-arp /etc/desk-dns/peer-arp.json /etc/desk-dns/vip.json 5 /etc/xiaozhi-peer-arp.json {{ xiaozhi_ingress_state_file | default('/etc/xiaozhi-ingress.json') }} {{ xiaozhi_ingress_peer_arp_seconds | default(5) }}
+Restart=on-failure
+RestartSec=2s
+LogLevelMax=notice
+SyslogLevel=notice
+NoNewPrivileges=true
+CapabilityBoundingSet=CAP_NET_RAW
+ProtectSystem=strict
+ProtectHome=true
+RestrictAddressFamilies=AF_NETLINK AF_PACKET
+
+[Install]
+WantedBy=multi-user.target

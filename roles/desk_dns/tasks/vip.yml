@@ -44,6 +44,7 @@
         daemon_reload: true
 
     - name: Activate only the DNS peer announcement timer
+      when: not (desk_peer_arp_native_enabled | default(false) | bool)
       ansible.builtin.systemd_service:
         name: desk-dns-peer-arp.timer
         state: started

@@ -1,0 +1,19 @@
+---
+- name: Build the source-addressed ARM64 node agents on the controller
+  ansible.builtin.command:
+    argv:
+      - "{{ desk_repo_root }}/tools/desk-node-agents/build-arm64.sh"
+      - "{{ desk_build_root | default('/private/tmp') }}"
+  delegate_to: localhost
+  become: false
+  register: desk_node_agent_build
+  changed_when: false
+
+- name: Install the requested native node agent
+  ansible.builtin.copy:
+    src: "{{ desk_node_agent_build.stdout | trim }}/{{ desk_node_agent }}"
+    dest: "/usr/local/libexec/{{ desk_node_agent }}"
+    owner: root
+    group: root
+    mode: '0755'
+  register: desk_node_agent_binary

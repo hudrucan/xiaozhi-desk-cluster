@@ -57,6 +57,7 @@
   changed_when: true
 
 - name: Enable peer ARP refresh after verified ingress activation
+  when: not (desk_peer_arp_native_enabled | default(false) | bool)
   ansible.builtin.systemd_service:
     name: xiaozhi-peer-arp.timer
     daemon_reload: "{{ xiaozhi_ingress_peer_arp_service.changed or xiaozhi_ingress_peer_arp_timer.changed }}"

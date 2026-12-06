@@ -1,0 +1,137 @@
+---
+- name: Switch peer announcements on one node at a time
+  hosts: deskboxes
+  become: true
+  gather_facts: false
+  serial: 1
+  any_errors_fatal: true
+  vars:
+    peer_arp_timers: [desk-dns-peer-arp.timer, xiaozhi-peer-arp.timer]
+    peer_arp_paths:
+      - /etc/desk-dns/peer-arp.json
+      - /etc/desk-dns/vip.json
+      - /etc/xiaozhi-peer-arp.json
+      - "{{ xiaozhi_ingress_state_file | default('/etc/xiaozhi-ingress.json') }}"
+      - /etc/systemd/system/desk-dns-peer-arp.timer
+      - /etc/systemd/system/xiaozhi-peer-arp.timer
+  tasks:
+    - name: Require an explicit peer ARP implementation
+      ansible.builtin.assert:
+        that: [desk_peer_arp_native_enabled is defined, desk_peer_arp_native_enabled is boolean]
+
+    - name: Stage and activate native peer ARP
+      when: desk_peer_arp_native_enabled and not ansible_check_mode
+      block:
+        - name: Read legacy ARP inputs and rollback units
+          ansible.builtin.stat:
+            path: "{{ item }}"
+          loop: "{{ peer_arp_paths }}"
+          register: peer_arp_inputs
+
+        - name: Require both existing VIP setups before switching
+          ansible.builtin.assert:
+            that: item.stat.isreg | default(false)
+          loop: "{{ peer_arp_inputs.results }}"
+          loop_control:
+            label: "{{ item.item }}"
+
+        - name: Install the controller-built ARP binary
+          ansible.builtin.include_role:
+            name: desk_node_agents
+            tasks_from: build
+          vars:
+            desk_node_agent: desk-peer-arp
+
+        - name: Validate both sources against netlink without sending frames
+          ansible.builtin.command:
+            argv:
+              - /usr/local/libexec/desk-peer-arp
+              - --check-config
+              - "{{ peer_arp_paths[0] }}"
+              - "{{ peer_arp_paths[1] }}"
+              - '5'
+              - "{{ peer_arp_paths[2] }}"
+              - "{{ peer_arp_paths[3] }}"
+              - "{{ xiaozhi_ingress_peer_arp_seconds | default(5) | string }}"
+          changed_when: false
+
+        - name: Install the native peer ARP unit
+          ansible.builtin.template:
+            src: files/desk-peer-arp.service.j2
+            dest: /etc/systemd/system/desk-peer-arp.service
+            owner: root
+            group: root
+            mode: '0644'
+          register: peer_arp_unit
+
+        - name: Switch producers with timer recovery on activation failure
+          block:
+            - name: Stop and disable legacy timers
+              ansible.builtin.systemd_service:
+                name: "{{ item }}"
+                state: stopped
+                enabled: false
+              loop: "{{ peer_arp_timers }}"
+
+            - name: Wait for any previous oneshot to stop
+              ansible.builtin.systemd_service:
+                name: "{{ item }}"
+                state: stopped
+              loop: [desk-dns-peer-arp.service, xiaozhi-peer-arp.service]
+
+            - name: Enable the native daemon
+              ansible.builtin.systemd_service:
+                name: desk-peer-arp.service
+                daemon_reload: true
+                enabled: true
+                state: "{{ 'restarted' if peer_arp_unit.changed or desk_node_agent_binary.changed else 'started' }}"
+
+            - name: Check native ARP remains active
+              ansible.builtin.command: systemctl is-active desk-peer-arp.service
+              changed_when: false
+
+          rescue:
+            - name: Stop the failed native producer
+              ansible.builtin.systemd_service:
+                name: desk-peer-arp.service
+                enabled: false
+                state: stopped
+                daemon_reload: true
+
+            - name: Restore both legacy producers
+              ansible.builtin.systemd_service:
+                name: "{{ item }}"
+                state: started
+                enabled: true
+              loop: "{{ peer_arp_timers }}"
+
+            - ansible.builtin.fail:
+                msg: Native peer ARP activation failed. Both legacy timers were restored.
+
+    - name: Restore legacy peer ARP
+      when: not desk_peer_arp_native_enabled and not ansible_check_mode
+      block:
+        - name: Check native unit exists
+          ansible.builtin.stat:
+            path: /etc/systemd/system/desk-peer-arp.service
+          register: peer_arp_native_unit
+
+        - name: Disable the native producer
+          ansible.builtin.systemd_service:
+            name: desk-peer-arp.service
+            state: stopped
+            enabled: false
+          when: peer_arp_native_unit.stat.exists
+
+        - name: Enable both legacy producers
+          ansible.builtin.systemd_service:
+            name: "{{ item }}"
+            state: started
+            enabled: true
+          loop: "{{ peer_arp_timers }}"
+
+        - name: Refresh immediately on the current VIP owners
+          ansible.builtin.systemd_service:
+            name: "{{ item }}"
+            state: started
+          loop: [desk-dns-peer-arp.service, xiaozhi-peer-arp.service]

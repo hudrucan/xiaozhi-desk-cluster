@@ -13,6 +13,13 @@
     owner: root
     group: root
     mode: '0755'
+- name: Install the controller-built Wi-Fi observer
+  ansible.builtin.include_role:
+    name: desk_node_agents
+    tasks_from: build
+  vars:
+    desk_node_agent: desk-wifi-watch
+  when: desk_wifi_watch_native_enabled | default(false) | bool
 - name: Install the two physical peer addresses per interface
   ansible.builtin.template:
     src: config.json.j2
