@@ -1,11 +1,27 @@
 const fs=require('fs'),vm=require('vm'),assert=require('assert');
 const source=fs.readFileSync(require('path').join(__dirname,'../templates/index.html.j2'),'utf8');
 const state={snapshot:{nodes:[]},unavailable:false};const ctx=vm.createContext({state,Date,Number,String,icon:()=>'',esc:String});vm.runInContext(source.slice(source.indexOf('function blank'),source.indexOf('function configSummary')),ctx);
-const now=new Date().toISOString();let node={id:'deskb1x',ip:'192.168.1.101',observed_at:now,online:true,vip:{vpn:true},service_roles:{network:'trial'},activity:{}};state.snapshot.nodes=[{id:'deskb2x',online:true,observed_at:now,vip:{xiaozhi:true},monitoring_preferred:'deskb1x'},node];assert.match(ctx.roles(node),/Monitoring preferred/);assert.match(ctx.roles(node),/Network trial/);node={...node,observed_at:new Date(Date.now()-30000).toISOString()};assert.doesNotMatch(ctx.roles(node),/Network trial|Monitoring preferred/);state.snapshot.nodes[0].observed_at=node.observed_at;assert.doesNotMatch(ctx.roles({...node,observed_at:now}),/Monitoring preferred/);console.log('PASS fresh preference, truthful canary and stale-role exclusion');
-
-state.snapshot.nodes.push({id:'deskb3x',online:true,observed_at:now,vip:{xiaozhi:true},monitoring_preferred:'deskb3x'}); state.snapshot.nodes[0].observed_at=now; assert.doesNotMatch(ctx.roles({...node,observed_at:now}),/Monitoring preferred/); console.log('PASS conflicting UI owners suppress preference');
-
 vm.runInContext(source.slice(source.indexOf('function currentNetwork'),source.indexOf('function detailMarkup')),ctx);
+const now=new Date().toISOString();
+const stale=new Date(Date.now()-30000).toISOString();
+const node={id:'deskb1x',ip:'192.168.1.101',observed_at:now,online:true,vip:{xiaozhi:false,dns:false,vpn:false},monitoring_ready:true,activity:{}};
+const owner={...node,id:'deskb2x',vip:{xiaozhi:true},monitoring_preferred:node.id};
+state.snapshot.nodes=[owner,node];
+assert.match(ctx.roles(node),/>Monitor</);
+assert.match(ctx.roles({...node,network:{state:'active',observed_at:now,voter_ready:true}}),/>Network</);
+assert.doesNotMatch(ctx.roles({...node,network:{state:'active',observed_at:now,voter_ready:false}}),/>Network</);
+assert.match(ctx.roles({...node,monitoring_ready:false,network:{state:'standby',observed_at:now}},[owner]),/>Standby</);
+assert.match(ctx.roles({...node,observed_at:stale}),/>Unconfirmed</);
+assert.doesNotMatch(ctx.roles({...node,monitoring_ready:false},[owner]),/>Monitor</);
+owner.observed_at=stale;
+assert.doesNotMatch(ctx.roles(node),/>Monitor</);
+owner.observed_at=now;
+state.snapshot.nodes.push({...owner,id:'deskb3x'});
+assert.doesNotMatch(ctx.roles(node),/>Monitor</);
+assert.match(ctx.roles({...node,homeassistant:{state:'active',observed_at:now}}),/>HA</);
+assert.doesNotMatch(ctx.roles({...node,homeassistant:{state:'active',observed_at:stale}}),/>HA</);
+console.log('PASS Pi panel role rules, unique preferred hub, standby and stale telemetry');
+
 const ready={...node,online:true,observed_at:now,network:{state:'active',sync:'synced',observed_at:now,subnet:'192.168.1.0/24',scan_minutes:5,voter_ready:true,revision:{term:17,node:'deskb1x',sequence:5}}};
 const standby={...ready,id:'deskb2x',network:{...ready.network,state:'standby'}};state.snapshot.nodes=[ready,standby];
 assert.equal(ctx.networkDetail(ready).label,'Synced');assert.equal(ctx.networkDetail(standby).role,'Network standby');assert.equal(ctx.networkDetail(standby).scope,'Standby · 192.168.1.0/24');

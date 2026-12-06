@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -230,6 +231,20 @@ func TestMemoryUsesAvailable(t *testing.T) {
 	v := memoryPercent("MemTotal: 1000 kB\nMemFree: 100 kB\nMemAvailable: 700 kB\n")
 	if v == nil || *v != 30 {
 		t.Fatal("cache is reclaimable, expected 30%")
+	}
+}
+func TestStorageUsesAvailableBlocks(t *testing.T) {
+	stat := syscall.Statfs_t{Blocks: 100, Bfree: 70, Bavail: 60}
+	if value := storagePercent(stat); value == nil || *value != 33.3 {
+		t.Fatalf("expected 33.3%% excluding reserved free blocks, got %v", value)
+	}
+	for _, stat := range []syscall.Statfs_t{
+		{}, {Blocks: 100, Bfree: 100}, {Blocks: 100, Bfree: 101},
+		{Blocks: 100, Bfree: 70, Bavail: 71},
+	} {
+		if storagePercent(stat) != nil {
+			t.Fatalf("invalid or unusable filesystem counts accepted: %+v", stat)
+		}
 	}
 }
 func TestActivityRejectsStaleWrongBootAndNode(t *testing.T) {
@@ -675,6 +690,18 @@ func TestCollectorMetadataValidationAndLegacyCompatibility(t *testing.T) {
 	if !validateNode(n, members[0], now) {
 		t.Fatal("legacy node without collector timestamp rejected")
 	}
+	storage := 42.0
+	n.Storage = &storage
+	if !validateNode(n, members[0], now) {
+		t.Fatal("valid storage percentage rejected")
+	}
+	for _, invalid := range []float64{-1, 101, math.NaN(), math.Inf(1)} {
+		n.Storage = &invalid
+		if validateNode(n, members[0], now) {
+			t.Fatalf("invalid storage percentage accepted: %v", invalid)
+		}
+	}
+	n.Storage = nil
 	started := now.Add(-24 * time.Hour)
 	n.CollectorStarted = &started
 	if !validateNode(n, members[0], now) {

@@ -10,10 +10,10 @@ const node=(id,owner)=>({id,online:true,observed_at:new Date().toISOString(),vip
 ctx.state.snapshot.nodes=[node('deskb1x',true),node('deskb2x',false),node('deskb3x',false)];
 const [first,second]=ctx.state.snapshot.nodes;
 ctx.renderNtfy();assert.equal(elements['ntfy-status'].textContent,'Owner · deskb1x');
-assert.match(ctx.roles(first),/NTFY owner/);assert.match(ctx.detailMarkup(first),/NTFY owner/);
+assert.match(ctx.roles(first),/>NTFY</);assert.match(ctx.detailMarkup(first),/NTFY owner/);
 assert.doesNotMatch(ctx.roles(second),/NTFY/);assert.doesNotMatch(ctx.detailMarkup(second),/NTFY owner/);
 first.observed_at=new Date(Date.now()-30000).toISOString();ctx.renderNtfy();assert.equal(elements['ntfy-status'].textContent,'Owner unconfirmed');assert.doesNotMatch(ctx.roles(first),/NTFY/);assert.doesNotMatch(ctx.detailMarkup(first),/NTFY owner/);
-first.observed_at=new Date().toISOString();second.vip.xiaozhi=true;ctx.renderNtfy();assert.equal(elements['ntfy-status'].textContent,'Conflicting owners');assert.doesNotMatch(ctx.roles(first),/NTFY owner</);assert.doesNotMatch(ctx.detailMarkup(first),/NTFY owner/);
-first.vip.xiaozhi=false;ctx.renderNtfy();assert.equal(elements['ntfy-status'].textContent,'Owner · deskb2x');assert.match(ctx.roles(second),/NTFY owner/);assert.doesNotMatch(ctx.roles(first),/NTFY/);
+first.observed_at=new Date().toISOString();second.vip.xiaozhi=true;ctx.renderNtfy();assert.equal(elements['ntfy-status'].textContent,'Conflicting owners');assert.match(ctx.roles(first),/>NTFY !</);assert.doesNotMatch(ctx.detailMarkup(first),/NTFY owner/);
+first.vip.xiaozhi=false;ctx.renderNtfy();assert.equal(elements['ntfy-status'].textContent,'Owner · deskb2x');assert.match(ctx.roles(second),/>NTFY</);assert.doesNotMatch(ctx.roles(first),/NTFY/);
 ctx.state.unavailable=true;ctx.renderNtfy();assert.equal(elements['ntfy-status'].textContent,'Owner unconfirmed');
 console.log('PASS NTFY owner in node roles/details and service card, failover, stale and conflict exclusion');

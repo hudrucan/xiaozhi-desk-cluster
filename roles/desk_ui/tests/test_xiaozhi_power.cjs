@@ -72,9 +72,11 @@ test('only the Xiaozhi power write gets the longer actual fetch timeout', async 
 test('root Xiaozhi card requires a fresh typed OFF and sends only one write', async () => {
   assert.match(template, /id="xiaozhi-power-dialog"/);
   assert.match(template, /580 MB/);
+  assert.match(template, /class="sw"[^>]+role="switch"/);
   const {toggle, status, dialog, confirmation, confirm, cancel, calls, timers, advance} = fixture();
   await flush();
   assert.equal(status.textContent, 'On');
+  assert.equal(toggle.attributes.get('aria-checked'), 'true');
   await toggle.listeners.click();
   assert.equal(dialog.open, true);
   assert.equal(confirm.disabled, true);
@@ -96,7 +98,8 @@ test('root Xiaozhi card requires a fresh typed OFF and sends only one write', as
   confirm.listeners.click();
   await flush();
   assert.equal(dialog.open, false);
-  assert.equal(status.textContent, 'Off (Paused)');
+  assert.equal(status.textContent, 'Off');
+  assert.equal(toggle.attributes.get('aria-checked'), 'false');
   assert.deepEqual(calls.filter(([path, body]) => path === '/xiaozhi-power' && body), [
     ['/xiaozhi-power', {xiaozhi_power: 'off', token: 'fixture', confirm: 'OFF'}],
   ]);
@@ -104,6 +107,7 @@ test('root Xiaozhi card requires a fresh typed OFF and sends only one write', as
   await toggle.listeners.click();
   assert.deepEqual(calls.at(-1), ['/xiaozhi-power', {xiaozhi_power: 'on'}]);
   assert.equal(status.textContent, 'On');
+  assert.equal(toggle.attributes.get('aria-checked'), 'true');
 });
 
 test('pending Off keeps the modal open and pending On stays on the card', async () => {
@@ -127,10 +131,10 @@ test('pending Off keeps the modal open and pending On stays on the card', async 
   resolve({xiaozhi_power: 'off', result: 'done'});
   await flush();
   assert.equal(ui.dialog.open, false);
-  assert.equal(ui.status.textContent, 'Off (Paused)');
+  assert.equal(ui.status.textContent, 'Off');
   const on = ui.toggle.listeners.click();
   assert.equal(ui.status.textContent, 'Starting…');
-  assert.equal(ui.toggle.textContent, 'Turning on…');
+  assert.equal(ui.toggle.attributes.get('aria-checked'), 'false');
   assert.equal(ui.toggle.attributes.get('aria-busy'), 'true');
   assert.equal(ui.toggle.disabled, true);
   resolve({xiaozhi_power: 'on', result: 'done'});
@@ -165,7 +169,7 @@ test('lost reply is confirmed by GET without repeating the write', async () => {
   await prepareOff(ui);
   ui.confirm.listeners.click();
   await flush();
-  assert.equal(ui.status.textContent, 'Off (Paused)');
+  assert.equal(ui.status.textContent, 'Off');
   assert.equal(ui.dialog.open, false);
   assert.deepEqual(ui.calls.slice(-2).map(([path, body]) => [path, !!body]), [
     ['/xiaozhi-power', true], ['/xiaozhi-power', false],

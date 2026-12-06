@@ -200,6 +200,7 @@ type Node struct {
 	Activity             map[string]*int       `json:"activity"`
 	CPU                  *float64              `json:"cpu"`
 	Memory               *float64              `json:"memory"`
+	Storage              *float64              `json:"storage,omitempty"`
 	Temp                 *float64              `json:"temperature"`
 	Uptime               *float64              `json:"uptime_seconds"`
 	DNSHealth            DNSHealth             `json:"dns_health"`
@@ -638,6 +639,18 @@ func memoryPercent(raw string) *float64 {
 	v := math.Round((1-avail/total)*1000) / 10
 	return &v
 }
+func storagePercent(stat syscall.Statfs_t) *float64 {
+	if stat.Blocks == 0 || stat.Bfree > stat.Blocks || stat.Bavail > stat.Bfree {
+		return nil
+	}
+	used := stat.Blocks - stat.Bfree
+	total := used + stat.Bavail
+	if total == 0 {
+		return nil
+	}
+	v := math.Round(float64(used)/float64(total)*1000) / 10
+	return &v
+}
 func temperature() *float64 {
 	paths, _ := filepath.Glob("/sys/class/thermal/thermal_zone*/temp")
 	for _, p := range paths {
@@ -809,6 +822,10 @@ func (d *Dashboard) collect(ctx context.Context) {
 	d.cpu = current
 	raw, _ = os.ReadFile("/proc/meminfo")
 	n.Memory = memoryPercent(string(raw))
+	var rootFS syscall.Statfs_t
+	if syscall.Statfs("/", &rootFS) == nil {
+		n.Storage = storagePercent(rootFS)
+	}
 	n.Temp = temperature()
 	activity := readJSON("/run/xiaozhi-worker/activity.json", 65536)
 	if freshActivity(activity, n.Boot, n.ID, "xiaozhi-worker-activity-v1", 3, uptime()) {
@@ -1181,12 +1198,12 @@ func validateNode(n Node, m Member, now time.Time) bool {
 	if n.Protocol != protocol || n.ID != m.ID || n.IP != m.Management || !n.Online || n.At.IsZero() || now.Sub(n.At) > staleAfter || n.At.Sub(now) > 5*time.Second {
 		return false
 	}
-	for _, v := range []*float64{n.CPU, n.Memory, n.Temp, n.DNSRate, n.Uptime} {
+	for _, v := range []*float64{n.CPU, n.Memory, n.Storage, n.Temp, n.DNSRate, n.Uptime} {
 		if v != nil && (math.IsNaN(*v) || math.IsInf(*v, 0) || *v < 0) {
 			return false
 		}
 	}
-	if n.CPU != nil && *n.CPU > 100 || n.Memory != nil && *n.Memory > 100 {
+	if n.CPU != nil && *n.CPU > 100 || n.Memory != nil && *n.Memory > 100 || n.Storage != nil && *n.Storage > 100 {
 		return false
 	}
 	for _, v := range []*int{n.MQTT, n.Core} {

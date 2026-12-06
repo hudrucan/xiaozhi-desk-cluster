@@ -13,34 +13,52 @@
 <style>
 {% include 'cluster-shell.css.j2' %}
 
+body{padding:0}
+#desk-cluster.dc-app{--dc-surface:light-dark(#fffdf7,#18140d);--dc-hover:light-dark(#f2ebdd,#201a11);--dc-border:light-dark(#e0d5c3,#2f2719);--dc-gold:light-dark(#896019,#e3a94c);--dc-violet:light-dark(#7046a2,#b391e3);--dc-teal:light-dark(#23796c,#63c3b5);width:100%;max-width:1180px;min-height:0;padding:20px 16px 40px}
+#desk-cluster .dc-top{flex-direction:row;align-items:center;gap:12px;padding:0;border:0}
+#desk-cluster .dc-brand-group{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 10px;min-width:0}
+#desk-cluster .dc-address{overflow-wrap:anywhere}
 #desk-cluster .dc-online{display:inline-flex;align-items:center;gap:7px;white-space:nowrap;color:var(--dc-green);font-size:12px}
-#desk-cluster .dc-dot{display:inline-block;width:6px;height:6px;background:var(--dc-green);border-radius:50%;flex-shrink:0}
-#desk-cluster .dc-summary{display:flex;flex-wrap:wrap;gap:10px 24px;padding:13px 0 22px;font-size:12px;color:var(--dc-muted)}
-#desk-cluster .dc-summary span{display:flex;align-items:center;gap:7px}
+#desk-cluster .dc-dot{display:inline-block;width:7px;height:7px;background:var(--dc-green);border-radius:50%;flex:none}
+#desk-cluster .dc-clock{font:12px ui-monospace,monospace}
+#desk-cluster .dc-clock:not([data-live="true"]){color:var(--dc-muted)}
+#desk-cluster .dc-clock:not([data-live="true"]) .dc-dot{background:var(--dc-faint)}
+#desk-cluster .dc-intro{display:block;margin:22px 0 4px;padding:0}
+#desk-cluster h1{font-size:30px;line-height:1.1;letter-spacing:-.025em;margin:8px 0 10px;font-weight:700}
+#desk-cluster .dc-summary{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px;color:var(--dc-muted)}
 #desk-cluster .dc-summary b{color:var(--dc-text);font-weight:500}
-#desk-cluster .dc-nodes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
-#desk-cluster .dc-node{border:1px solid var(--dc-border);border-radius:17px;overflow:hidden;background:var(--dc-surface);min-width:0}
+#desk-cluster .dc-section{margin-top:28px;min-width:0}
+#desk-cluster .dc-section-head{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin-bottom:12px;color:var(--dc-faint);font-size:12px}
+#desk-cluster .dc-section-head h2{font-size:11px;letter-spacing:.14em;text-transform:uppercase;font-weight:600;margin:0}
+@media(min-width:760px){
+ #desk-cluster.dc-app{padding:28px 32px 48px}
+ #desk-cluster h1{font-size:36px}
+}
+#desk-cluster .dc-nodes{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+@media(min-width:1000px){ #desk-cluster .dc-nodes{grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}}
+#desk-cluster .dc-node{min-width:0;display:grid;grid-template-rows:auto 1fr auto auto;gap:12px;padding:14px;background:var(--dc-surface);border:1px solid var(--dc-border);border-radius:14px}
 #desk-cluster .dc-node[data-selected="true"]{border-color:var(--dc-muted)}
-#desk-cluster .dc-node-head{padding:19px 19px 16px;display:flex;align-items:center;justify-content:space-between;gap:8px}
-#desk-cluster .dc-node-name{font-weight:600;font-size:16px;letter-spacing:-.3px}
-#desk-cluster .dc-ip{color:var(--dc-faint);font:12px/1.5 ui-monospace,monospace;margin-top:3px}
-#desk-cluster .dc-roles{display:flex;flex-wrap:wrap;gap:6px;padding:0 19px;min-height:48px;align-content:flex-start}
-#desk-cluster .dc-role.owner{color:var(--dc-gold);background:var(--dc-soft)}
-#desk-cluster .dc-role.owner.dns{color:var(--dc-green)}
-#desk-cluster .dc-role.owner.vpn{color:var(--dc-vpn)}
-#desk-cluster .dc-role svg{width:12px;height:12px}
-#desk-cluster .dc-activity{padding:15px 19px 19px;min-height:99px}
-#desk-cluster .dc-task{display:flex;gap:8px;align-items:center;margin-top:8px;font-weight:500;font-size:15px}
-#desk-cluster .dc-task svg{color:var(--dc-gold);width:16px;height:16px;flex-shrink:0}
-#desk-cluster .dc-task-meta{font-size:12px;color:var(--dc-muted);padding-top:4px}
-#desk-cluster .dc-metrics{border-top:1px solid var(--dc-border);display:grid;grid-template-columns:1fr 1fr 1fr;padding:14px 19px;gap:10px}
-#desk-cluster .dc-metric small{color:var(--dc-faint);font-size:11px;display:block;margin-bottom:3px}
-#desk-cluster .dc-metric strong{font-size:13px;font-weight:500;font-variant-numeric:tabular-nums}
-#desk-cluster .dc-bar{height:3px;background:var(--dc-hover);border-radius:3px;margin-top:7px;overflow:hidden}
-#desk-cluster .dc-bar i{display:block;height:100%;background:var(--dc-gold);opacity:.8}
-#desk-cluster .dc-node-button{width:100%;border:0;border-top:1px solid var(--dc-border);color:var(--dc-muted);background:transparent;display:flex;align-items:center;justify-content:space-between;padding:12px 19px;font:inherit;font-size:12px;min-height:44px}
-#desk-cluster .dc-node-button:hover{background:var(--dc-hover);color:var(--dc-text)}
-#desk-cluster .dc-node-button svg{width:14px;height:14px}
+#desk-cluster .dc-node-head{display:flex;align-items:center;gap:10px;min-width:0}
+#desk-cluster .dc-avatar{width:34px;height:34px;position:relative;display:grid;place-items:center;flex:none;border-radius:10px;border:1px solid var(--dc-border);background:var(--dc-hover);color:var(--dc-gold);font:600 12px ui-monospace,monospace}
+#desk-cluster .dc-avatar .dc-dot{position:absolute;bottom:-3px;right:-3px;width:10px;height:10px;border:2px solid var(--dc-surface)}
+#desk-cluster .dc-offline .dc-dot{background:var(--dc-red)}
+#desk-cluster .dc-node-name{font-size:15px;font-weight:650;overflow-wrap:anywhere}
+#desk-cluster .dc-ip{color:var(--dc-faint);font:11.5px ui-monospace,monospace}
+#desk-cluster .dc-voice{display:flex;align-items:center;justify-content:flex-end;gap:5px;margin-inline-start:auto;text-align:right;font-size:11.5px;color:var(--dc-muted)}
+#desk-cluster .dc-voice svg{width:12px;height:12px;color:var(--dc-gold);flex:none}
+#desk-cluster .dc-roles{display:flex;flex-wrap:wrap;align-content:start;gap:5px}
+#desk-cluster .dc-role{--accent:var(--dc-faint);gap:5px;padding:3px 8px;font-size:11.5px;font-weight:600;color:var(--dc-text);border:1px solid color-mix(in srgb,var(--accent) 30%,transparent);background:color-mix(in srgb,var(--accent) 11%,var(--dc-surface))}
+#desk-cluster .dc-role svg{width:12px;height:12px;color:var(--accent)}
+#desk-cluster .dc-role em{font:10px ui-monospace,monospace;color:var(--accent)}
+#desk-cluster .dc-metrics{border-top:1px solid var(--dc-border);display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 14px;padding-top:12px}
+#desk-cluster .dc-metric span{display:flex;justify-content:space-between;gap:4px;color:var(--dc-faint);font-size:10.5px;letter-spacing:.06em;text-transform:uppercase}
+#desk-cluster .dc-metric strong{color:var(--dc-text);font:500 12px ui-monospace,monospace;text-transform:none;letter-spacing:0}
+#desk-cluster .dc-bar{height:4px;background:var(--dc-hover);border-radius:3px;margin-top:5px;overflow:hidden}
+#desk-cluster .dc-bar i{display:block;height:100%;border-radius:inherit;background:var(--dc-green)}
+#desk-cluster .dc-bar.temp i{background:var(--dc-gold)}
+#desk-cluster .dc-node-button{font:inherit;font-size:11.5px;color:var(--dc-muted);background:transparent;border:0;display:flex;align-items:center;gap:7px;justify-self:start;padding:0;min-height:28px}
+#desk-cluster .dc-node-button:hover{color:var(--dc-text)}
+#desk-cluster .dc-node-button svg{width:12px;height:12px}
 #desk-cluster .dc-detail{margin-top:16px;background:var(--dc-surface);border:1px solid var(--dc-border);border-radius:17px;overflow:hidden}
 #desk-cluster .dc-detail[hidden]{display:none}
 #desk-cluster .dc-detail-title{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:19px 22px;border-bottom:1px solid var(--dc-border)}
@@ -80,24 +98,38 @@
 #desk-cluster .dc-detail-link svg{width:13px;height:13px}
 @media(max-width:760px){ #desk-cluster .dc-detail-grid{grid-template-columns:1fr 1fr;gap:20px}#desk-cluster .dc-detail-col:last-child{grid-column:1/-1;border-left:0;border-top:1px solid var(--dc-border);padding:18px 0 0}#desk-cluster .dc-detail-col:last-child .dc-sync-rows{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}#desk-cluster .dc-sync-row{flex-wrap:wrap;gap:4px}}
 @media(max-width:540px){ #desk-cluster .dc-detail-title{padding:15px}#desk-cluster .dc-detail-actions .dc-online{display:none}#desk-cluster .dc-detail-grid{grid-template-columns:1fr;padding:20px 15px;gap:20px}#desk-cluster .dc-detail-col+.dc-detail-col{border-left:0;border-top:1px solid var(--dc-border);padding:18px 0 0}#desk-cluster .dc-detail-col:last-child .dc-sync-rows{display:block}#desk-cluster .dc-sync-row{flex-wrap:nowrap}#desk-cluster .dc-detail-footer{padding:12px 15px}}
-#desk-cluster .dc-services-title{margin:27px 0 11px;font-size:11px;letter-spacing:1.4px;text-transform:uppercase;color:var(--dc-faint);font-weight:600}
-#desk-cluster .dc-services{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
-#desk-cluster .dc-service{padding:17px 18px;background:var(--dc-surface);border:1px solid var(--dc-border);border-radius:14px;color:var(--dc-text);text-decoration:none;display:block}
-#desk-cluster .dc-service:hover{background:var(--dc-hover);border-color:var(--dc-gold)}
-#desk-cluster .dc-service-title{display:flex;align-items:center;gap:9px;font-weight:600}
-#desk-cluster .dc-service-title svg{width:17px;height:17px;color:var(--dc-gold)}
-#desk-cluster .dc-service-title>[data-icon]{display:flex;flex-shrink:0}#desk-cluster .dc-service-title>[data-icon] svg{display:block}
-#desk-cluster .dc-service p{font-size:12px;padding:8px 0 12px}
-#desk-cluster .dc-service-bottom{display:flex;align-items:center;justify-content:space-between;color:var(--dc-faint);font-size:11px}
-#desk-cluster .dc-service-bottom svg{width:13px;height:13px}
+#desk-cluster .dc-services{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:8px}
+#desk-cluster .dc-service{--accent:var(--dc-gold);display:grid;align-content:center;gap:5px;min-width:0;padding:10px 12px;background:var(--dc-surface);border:1px solid var(--dc-border);border-radius:12px;color:var(--dc-text);text-decoration:none}
+#desk-cluster .dc-service:hover{background:var(--dc-hover);border-color:color-mix(in srgb,var(--dc-border) 60%,var(--dc-muted))}
+#desk-cluster .dc-service-title{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:650}
+#desk-cluster .dc-service-title>[data-icon]{display:flex;flex:none;color:var(--accent)}
+#desk-cluster .dc-service-status{min-width:0;margin-inline-start:24px;color:var(--dc-muted);font-size:13px;font-weight:400;overflow-wrap:anywhere}
+#desk-cluster .dc-gold{--accent:var(--dc-gold)}
+#desk-cluster .dc-green{--accent:var(--dc-green)}
+#desk-cluster .dc-blue{--accent:var(--dc-vpn)}
+#desk-cluster .dc-violet{--accent:var(--dc-violet)}
+#desk-cluster .dc-teal{--accent:var(--dc-teal)}
+#desk-cluster .dc-rose{--accent:var(--dc-red)}
 #desk-cluster .dc-power-card{position:relative;isolation:isolate}
+#desk-cluster .dc-power-card:has(.sw){padding-inline-end:62px}
 #desk-cluster .dc-power-link{color:inherit;text-decoration:none}
-#desk-cluster .dc-power-link::after{content:"";position:absolute;inset:0;border-radius:14px;z-index:1}
-#desk-cluster .dc-power-link:focus-visible{outline:none}
+#desk-cluster .dc-power-link::after{content:"";position:absolute;inset:0;border-radius:12px;z-index:1}
 #desk-cluster .dc-power-card:has(.dc-power-link:focus-visible){outline:2px solid var(--dc-gold);outline-offset:3px}
-#desk-cluster .dc-power-bottom{gap:6px 12px;flex-wrap:wrap}
-#desk-cluster .dc-power-bottom [role="status"]{color:var(--dc-muted);margin-inline-start:auto}
-#desk-cluster .dc-power-bottom button{position:relative;z-index:2;min-height:44px;white-space:nowrap}
+#desk-cluster .dc-client-link{position:relative;z-index:2;color:inherit;text-underline-offset:2px}
+#desk-cluster .sw{position:absolute;right:9px;top:50%;transform:translateY(-50%);z-index:2;width:44px;height:44px;padding:0;background:transparent;border:0;border-radius:9px;color:var(--dc-muted)}
+#desk-cluster .sw::before{content:"";position:absolute;inset:11px 3px;border:1px solid var(--dc-border);border-radius:11px;background:var(--dc-hover)}
+#desk-cluster .sw::after{content:"";position:absolute;top:14px;left:6px;width:16px;height:16px;border-radius:50%;background:var(--dc-muted);transition:transform .2s}
+#desk-cluster .sw[aria-checked="true"]::before{background:var(--dc-gold);border-color:var(--dc-gold)}
+#desk-cluster .sw[aria-checked="true"]::after{transform:translateX(16px);background:var(--dc-bg)}
+#desk-cluster .sw:disabled{opacity:.6;cursor:default}
+#desk-cluster .sw[aria-busy="true"]{cursor:progress}
+#desk-cluster .sw[aria-busy="true"]::after{box-sizing:border-box;transform:none;left:14px;background:transparent;border:2px solid var(--dc-text);border-right-color:transparent;animation:dc-power-spin .8s linear infinite}
+@media(prefers-reduced-motion:reduce){ #desk-cluster .sw::after{transition:none}#desk-cluster .sw[aria-busy="true"]::after{animation:none}}
+@media(max-width:699px){
+ #desk-cluster .dc-services{grid-template-columns:minmax(0,1fr)}
+ #desk-cluster .dc-service{display:flex;align-items:center;justify-content:space-between;min-height:56px;gap:10px;padding:10px 16px}
+ #desk-cluster .dc-service-status{margin:0;text-align:right}
+}
 #desk-cluster #xiaozhi-power-dialog p{color:var(--dc-muted)}
 #desk-cluster #xiaozhi-power-dialog label{display:block;margin-top:16px;font-weight:600}
 #desk-cluster #xiaozhi-power-confirmation{display:block;box-sizing:border-box;width:100%;min-height:44px;margin-top:10px;padding:0 14px;background:var(--dc-bg);color:var(--dc-text);border:1px solid var(--dc-border);border-radius:10px;font:inherit;font-size:16px}
@@ -109,62 +141,25 @@
 #desk-cluster .dc-power-action[aria-busy="true"]::before{content:"";width:.8em;height:.8em;flex-shrink:0;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:dc-power-spin .8s linear infinite}
 @keyframes dc-power-spin{to{transform:rotate(1turn)}}
 @media(prefers-reduced-motion:reduce){ #desk-cluster .dc-power-action[aria-busy="true"]::before{animation:none}}
-#desk-cluster .dc-foot{display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-top:21px;color:var(--dc-faint);font-size:11px}
-#desk-cluster.dc-app[data-layout="rows"] .dc-nodes{display:flex;flex-direction:column;gap:10px}
-#desk-cluster.dc-app[data-layout="rows"] .dc-node{display:grid;grid-template-columns:1.05fr 1.1fr 1.4fr 1.2fr 44px;align-items:center;border-radius:14px}
-#desk-cluster.dc-app[data-layout="rows"] .dc-node-head{padding:19px 15px;align-items:flex-start}
-#desk-cluster.dc-app[data-layout="rows"] .dc-roles{padding:0 8px;min-height:0}
-#desk-cluster.dc-app[data-layout="rows"] .dc-activity{padding:17px 12px;min-height:0}
-#desk-cluster.dc-app[data-layout="rows"] .dc-metrics{padding:15px 12px;border-top:0;gap:8px}
-#desk-cluster.dc-app[data-layout="rows"] .dc-node-button{height:100%;padding:0 12px;border-top:0}
-#desk-cluster.dc-app[data-layout="rows"] .dc-node-button span{display:none}
-#desk-cluster .dc-offline .dc-dot{background:var(--dc-red)}
-#desk-cluster .dc-offline .dc-task{color:var(--dc-red)}
-#desk-cluster .dc-offline .dc-task svg{color:var(--dc-red)}
-@media(max-width:760px){ #desk-cluster .dc-node-head{padding:16px 13px}#desk-cluster .dc-roles{padding:0 13px;min-height:69px}#desk-cluster .dc-activity{padding:13px;min-height:113px}#desk-cluster .dc-metrics{padding:13px;gap:5px}#desk-cluster .dc-node-button{padding:10px 13px}#desk-cluster.dc-app[data-layout="rows"] .dc-node{grid-template-columns:1fr 1fr 1.1fr 40px}#desk-cluster.dc-app[data-layout="rows"] .dc-metrics{display:none}#desk-cluster .dc-service{padding:14px}}
-@media(max-width:540px){ #desk-cluster .dc-nodes,#desk-cluster .dc-services{grid-template-columns:1fr}#desk-cluster .dc-roles{min-height:0;padding-bottom:0}#desk-cluster .dc-activity{min-height:0;padding:17px 13px}#desk-cluster .dc-node-head{padding:15px 13px 13px}#desk-cluster.dc-app[data-layout="rows"] .dc-node{grid-template-columns:1fr 44px}#desk-cluster.dc-app[data-layout="rows"] .dc-node-head{padding-bottom:10px}#desk-cluster.dc-app[data-layout="rows"] .dc-roles{grid-column:1;padding:0 15px}#desk-cluster.dc-app[data-layout="rows"] .dc-activity{grid-column:1;padding:12px 15px 16px}#desk-cluster.dc-app[data-layout="rows"] .dc-node-button{grid-column:2;grid-row:1/4}#desk-cluster .dc-service p{padding:7px 0}#desk-cluster .dc-detail-lines{flex-direction:column}}
-
-#desk-cluster button{cursor:pointer}#desk-cluster .dc-events{margin-top:24px;background:var(--dc-surface);border:1px solid var(--dc-border);border-radius:17px;overflow:hidden}#desk-cluster .dc-events-head{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:19px 22px;border-bottom:1px solid var(--dc-border)}#desk-cluster .dc-events-head h2{font-size:15px;font-weight:600;margin:0 0 4px}#desk-cluster .dc-events-head p{font-size:12px}#desk-cluster .dc-events-toggle{font:inherit;font-size:12px;color:var(--dc-gold);border:0;background:transparent;padding:10px 0;white-space:nowrap;min-height:44px}#desk-cluster .dc-event{padding:14px 22px;display:flex;align-items:center;gap:12px}#desk-cluster .dc-event+.dc-event{border-top:1px solid var(--dc-border)}#desk-cluster .dc-event-icon{display:flex;color:var(--dc-gold);flex-shrink:0}#desk-cluster .dc-event-content{min-width:0;flex:1;font-size:13px;overflow-wrap:anywhere}#desk-cluster .dc-event-content small{display:block;color:var(--dc-faint);font-size:11px;margin-top:3px}#desk-cluster .dc-event time{font-size:11px;color:var(--dc-faint);font-variant-numeric:tabular-nums;white-space:nowrap}#desk-cluster .dc-empty{padding:24px 22px;font-size:12px}#desk-cluster .dc-task{flex-wrap:wrap;overflow-wrap:anywhere}#desk-cluster .dc-activity{min-height:115px}#desk-cluster .dc-node-button:focus-visible,#desk-cluster a:focus-visible,#desk-cluster button:focus-visible{outline:2px solid var(--dc-gold);outline-offset:3px}#desk-cluster .dc-detail-heading{overflow-wrap:anywhere}#desk-cluster .dc-services-title{font-size:11px}#desk-cluster .dc-detail-link{min-height:44px}@media(max-width:540px){ #desk-cluster .dc-events-head,#desk-cluster .dc-event{padding-left:15px;padding-right:15px}#desk-cluster .dc-summary{gap:10px 15px}#desk-cluster .dc-activity{min-height:0}}
-#desk-cluster .dc-services{grid-template-columns:repeat({{ 3 if desk_network_enabled | default(false) | bool else (5 if desk_vpn_ui_enabled | default(false) | bool else 4) }},minmax(0,1fr))}#desk-cluster .dc-client-service{min-width:0}#desk-cluster .dc-client-service .dc-service{width:100%;height:100%;text-align:left;font-family:inherit}#desk-cluster .dc-client-disabled{cursor:default;opacity:.65}#desk-cluster .dc-client-disabled:hover{background:var(--dc-surface);border-color:var(--dc-border)}#desk-cluster .dc-client-status{display:flex;align-items:center;gap:5px}@media(max-width:900px){ #desk-cluster .dc-services{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:540px){ #desk-cluster .dc-services{grid-template-columns:1fr}}
-#desk-cluster .dc-service{display:flex;flex-direction:column;min-height:120px}#desk-cluster .dc-service-bottom{margin-top:auto;padding-top:8px}#desk-cluster .dc-client-service{display:flex}#desk-cluster .dc-client-service .dc-service{flex:1}@media(max-width:540px){ #desk-cluster .dc-service{min-height:112px}}
-
+#desk-cluster .dc-foot{display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-top:28px;color:var(--dc-faint);font-size:11px}
+#desk-cluster button{cursor:pointer}
+#desk-cluster :is(a,button,summary):focus-visible{outline:2px solid var(--dc-gold);outline-offset:3px}
+#desk-cluster .dc-power-link:focus-visible{outline:none}
+#desk-cluster .dc-timeline{background:var(--dc-surface);border:1px solid var(--dc-border);border-radius:14px}
+#desk-cluster .dc-timeline>summary{display:flex;justify-content:space-between;gap:12px;list-style:none;cursor:pointer;padding:12px 14px;font-size:13px;font-weight:550}
+#desk-cluster .dc-timeline>summary::-webkit-details-marker{display:none}
+#desk-cluster .dc-timeline>summary span{font-size:12px;color:var(--dc-muted);font-weight:400}
+#desk-cluster .dc-timeline[open]>summary{border-bottom:1px solid var(--dc-border)}
+#desk-cluster .dc-timeline:not([open]) .dc-log-hide,#desk-cluster .dc-timeline[open] .dc-log-show{display:none}
+#desk-cluster .dc-events-toggle{font:inherit;font-size:12px;color:var(--dc-gold);border:0;background:transparent;padding:10px 0;min-height:44px}
+#desk-cluster .dc-event-icon{display:flex;color:var(--dc-gold);flex:none}
+#desk-cluster .dc-event-content{min-width:0;flex:1;font-size:13px;overflow-wrap:anywhere}
+#desk-cluster .dc-event-content small{display:block;color:var(--dc-faint);font-size:11px;margin-top:3px}
+#desk-cluster .dc-empty{padding:16px 14px;font-size:12px}
+#desk-cluster .dc-detail-heading{overflow-wrap:anywhere}
+#desk-cluster .dc-detail-link{min-height:44px}
 #desk-cluster .dc-reboot{display:inline-flex;align-items:center;gap:7px;min-height:38px;padding:7px 11px;border:1px solid var(--dc-border);border-radius:8px;background:transparent;color:var(--dc-muted);font:inherit;font-size:12px;cursor:pointer}#desk-cluster .dc-reboot:hover:not(:disabled){border-color:var(--dc-gold);color:var(--dc-text)}#desk-cluster .dc-reboot:disabled{opacity:.45;cursor:not-allowed}#desk-cluster .dc-detail-links{display:flex;align-items:center;gap:15px;flex-wrap:wrap}#desk-cluster .dc-operation{margin:14px 0 0;padding:12px 15px;background:var(--dc-surface);border:1px solid var(--dc-border);border-radius:12px;font-size:12px;color:var(--dc-muted)}#desk-cluster .dc-operation strong{color:var(--dc-text)}#desk-cluster dialog{width:min(440px,calc(100% - 32px));max-height:calc(100% - 32px);overflow:auto;background:var(--dc-surface);color:var(--dc-text);border:1px solid var(--dc-border);border-radius:16px;padding:23px;font:14px/1.5 Inter,ui-sans-serif,system-ui,sans-serif}#desk-cluster dialog::backdrop{background:rgba(0,0,0,.6)}#desk-cluster dialog h2{margin:0 0 10px;font-size:19px}#desk-cluster dialog p{margin:8px 0}#desk-cluster .dc-confirm-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:22px}#desk-cluster .dc-confirm-primary{background:var(--dc-gold);color:var(--dc-bg);border-color:var(--dc-gold)}#desk-cluster .dc-confirm-note{font-size:12px;color:var(--dc-faint)}
 #desk-cluster .dc-dns{margin:18px 0;border:1px solid var(--dc-border);border-radius:17px;background:var(--dc-surface);overflow:hidden}#desk-cluster .dc-dns-head{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:16px 20px;border-bottom:1px solid var(--dc-border)}#desk-cluster .dc-dns-head h2{font-size:15px;margin:0 0 3px}#desk-cluster .dc-dns-head p{font-size:12px;margin:0}#desk-cluster .dc-dns-grid{display:grid;grid-template-columns:1fr 1fr 2fr;gap:20px;padding:16px 20px}#desk-cluster .dc-dns-grid small,#desk-cluster .dc-dns-grid span{display:block;color:var(--dc-faint);font-size:12px}#desk-cluster .dc-dns-grid strong{display:block;font-size:13px;margin:5px 0}#desk-cluster .dc-dns-warning{color:var(--dc-red)}#desk-cluster .dc-detail-links{flex-wrap:wrap}@media(max-width:540px){ #desk-cluster .dc-dns-grid{grid-template-columns:1fr 1fr;gap:14px}#desk-cluster .dc-dns-grid>div:last-child{grid-column:1/-1}#desk-cluster .dc-dns-head{align-items:flex-start;flex-direction:column}}
-#desk-cluster .dc-topology{position:relative}
-#desk-cluster .dc-topology-endpoints{position:relative;z-index:1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}
-#desk-cluster .dc-endpoint{display:flex;align-items:flex-start;gap:12px;padding:16px 18px;background:var(--dc-surface);border:1px solid var(--dc-border);border-radius:14px;min-width:0;text-align:left;font:inherit;color:var(--dc-text);width:100%}
-#desk-cluster .dc-endpoint:hover{background:var(--dc-hover)}
-#desk-cluster .dc-endpoint[aria-pressed="true"]{border-color:var(--dc-muted)}
-#desk-cluster .dc-endpoint[data-dimmed="true"]{opacity:.5}
-#desk-cluster .dc-endpoint>[data-icon]{color:var(--dc-gold);flex-shrink:0;margin-top:3px}
-#desk-cluster .dc-endpoint[data-service="dns"]>[data-icon]{color:var(--dc-green)}
-#desk-cluster .dc-endpoint[data-service="vpn"]>[data-icon]{color:var(--dc-vpn)}
-#desk-cluster .dc-endpoint-title{display:block;font-size:14px;font-weight:600;margin:0 0 3px}
-#desk-cluster .dc-endpoint-description{display:block;font-size:12px;color:var(--dc-muted)}
-#desk-cluster .dc-endpoint-vip{display:block;font:11px/1.5 ui-monospace,monospace;color:var(--dc-faint);margin-top:5px}
-#desk-cluster .dc-endpoint-owner.dc-dns-warning{color:var(--dc-red)}
-#desk-cluster .dc-endpoint-owner{display:block;margin-top:6px;font-size:11px;color:var(--dc-faint);overflow-wrap:anywhere}
-#desk-cluster .dc-topology-wires{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
-#desk-cluster .dc-topology-wires path{fill:none;stroke:var(--dc-gold);stroke-width:1.5;stroke-linejoin:round;stroke-linecap:round}
-#desk-cluster .dc-topology-wires .dc-wire-dns{stroke:var(--dc-green)}
-#desk-cluster .dc-topology-wires .dc-wire-vpn{stroke:var(--dc-vpn)}
-#desk-cluster .dc-topology-wires .dc-wire-halo{stroke:var(--dc-bg);stroke-width:6;stroke-dasharray:none;opacity:1}
-#desk-cluster .dc-topology-wires .dc-wire-pool{stroke-dasharray:4 5;opacity:.65}
-#desk-cluster .dc-topology .dc-nodes{position:relative;z-index:1;margin-top:72px}
-#desk-cluster .dc-node-dns{padding:9px 19px;border-top:1px solid var(--dc-border);font-size:11px;color:var(--dc-faint);display:flex;align-items:center;gap:6px}
-#desk-cluster .dc-node-dns.eligible{color:var(--dc-green)}
-#desk-cluster .dc-node-dns>svg{width:12px;height:12px}
-#desk-cluster .dc-worker-active .dc-task{color:var(--dc-gold)}
-#desk-cluster .dc-worker-active .dc-task>svg{animation:dc-worker-pulse 1.8s ease-in-out infinite}
-#desk-cluster .dc-topology-legend{display:flex;flex-wrap:wrap;gap:10px 20px;margin-top:13px;font-size:11px;color:var(--dc-faint)}
-#desk-cluster .dc-topology-legend span{display:flex;gap:7px;align-items:center}
-#desk-cluster .dc-topology-key{width:19px;height:0;border-top:1.5px solid var(--dc-gold)}
-#desk-cluster .dc-topology-key.dns{border-color:var(--dc-green)}
-#desk-cluster .dc-topology-key.vpn{border-color:var(--dc-vpn)}
-#desk-cluster .dc-topology-key.pool{border-color:var(--dc-muted);border-top-style:dashed}
-#desk-cluster .dc-topology-legend [hidden]{display:none}
-#desk-cluster .dc-topology-hint{margin-left:auto}
-#desk-cluster .dc-topology-key.worker{border:0;width:6px;height:6px;border-radius:50%;background:var(--dc-gold)}
 #desk-cluster .dc-dns summary{padding:13px 18px;display:flex;justify-content:space-between;align-items:center;gap:12px;list-style:none;cursor:pointer;font-size:12px}
 #desk-cluster .dc-dns summary::-webkit-details-marker{display:none}
 #desk-cluster .dc-dns summary>span:first-child{display:flex;gap:8px;align-items:center;color:var(--dc-text)}
@@ -172,12 +167,7 @@
 #desk-cluster .dc-dns[open] summary{border-bottom:1px solid var(--dc-border)}
 #desk-cluster .dc-dns[open] summary svg{transform:rotate(90deg)}
 #desk-cluster .dc-dns-note{padding:0 20px 15px;font-size:11px;color:var(--dc-faint)}
-@keyframes dc-worker-pulse{50%{opacity:.35}}
-@media(prefers-reduced-motion:reduce){ #desk-cluster .dc-worker-active .dc-task>svg{animation:none}}
-#desk-cluster[data-paused="true"] .dc-worker-active .dc-task>svg{animation-play-state:paused}
-@media(max-width:540px){ #desk-cluster .dc-topology-endpoints{grid-template-columns:1fr;gap:8px;padding-left:22px}#desk-cluster .dc-endpoint{padding:12px 10px;gap:7px}#desk-cluster .dc-endpoint>[data-icon]{width:14px;height:14px}#desk-cluster .dc-endpoint-description{font-size:11px}#desk-cluster .dc-endpoint-owner{font-size:11px}#desk-cluster .dc-topology .dc-nodes{margin-top:38px;padding-left:22px}#desk-cluster .dc-node-dns{padding:9px 13px}#desk-cluster .dc-dns summary{align-items:flex-start;flex-wrap:wrap}#desk-cluster .dc-topology-legend{gap:9px 14px}}
-#desk-cluster .dc-timeline .dc-events-head{align-items:flex-start}
-#desk-cluster .dc-events-scroll{max-height:340px;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;scrollbar-width:thin;scrollbar-color:var(--dc-border) transparent}
+#desk-cluster .dc-events-scroll{max-height:320px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--dc-border) transparent}
 #desk-cluster .dc-episode{border-bottom:1px solid var(--dc-border)}
 #desk-cluster .dc-episode:last-child{border-bottom:0}
 #desk-cluster .dc-episode>summary{display:flex;align-items:center;gap:12px;padding:14px 22px;min-height:68px;list-style:none;cursor:pointer}
@@ -204,10 +194,9 @@
 #desk-cluster .dc-step-context{font-size:11px;color:var(--dc-muted);margin:6px 0 0}
 #desk-cluster .dc-event-day{padding:11px 22px 3px;font-size:10px;color:var(--dc-faint);text-transform:uppercase;letter-spacing:1px}
 #desk-cluster .dc-events-footer{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 22px;border-top:1px solid var(--dc-border)}
-#desk-cluster .dc-events-footer small,#desk-cluster .dc-event-latest{font-size:11px;color:var(--dc-faint)}
-#desk-cluster .dc-event-latest{padding:14px 22px}
+#desk-cluster .dc-events-footer small{font-size:11px;color:var(--dc-faint)}
 #desk-cluster .dc-timeline [hidden]{display:none}
-@media(max-width:540px){ #desk-cluster .dc-episode>summary{padding:13px 15px;flex-wrap:wrap;gap:8px}#desk-cluster .dc-episode .dc-event-content{flex-basis:calc(100% - 65px)}#desk-cluster .dc-episode>summary time{margin-left:24px;order:4}#desk-cluster .dc-episode-steps{padding:0 15px 16px 35px}#desk-cluster .dc-event-day,#desk-cluster .dc-events-footer,#desk-cluster .dc-event-latest{padding-left:15px;padding-right:15px}#desk-cluster .dc-events-scroll{max-height:320px}}
+@media(max-width:540px){ #desk-cluster .dc-episode>summary{padding:13px 15px;flex-wrap:wrap;gap:8px}#desk-cluster .dc-episode .dc-event-content{flex-basis:calc(100% - 65px)}#desk-cluster .dc-episode>summary time{margin-left:24px;order:4}#desk-cluster .dc-episode-steps{padding:0 15px 16px 35px}#desk-cluster .dc-event-day,#desk-cluster .dc-events-footer{padding-left:15px;padding-right:15px}}
 
 #desk-cluster .dc-ha-stages{display:flex;align-items:center;flex-wrap:wrap;gap:7px;padding:10px 0 8px}
 #desk-cluster .dc-ha-stage{display:inline-flex;align-items:center;gap:4px;font-size:11px;color:var(--dc-faint)}
@@ -225,50 +214,47 @@
 #desk-cluster .dc-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 #desk-cluster .dc-network-scan{margin:14px 0;padding:13px;border:1px solid var(--dc-border);border-radius:10px;font-size:12px;line-height:1.5}#desk-cluster .dc-network-scan-heading,#desk-cluster .dc-network-scan-row{display:flex;align-items:center;justify-content:space-between;gap:12px}#desk-cluster .dc-network-scan-heading{margin-bottom:9px}#desk-cluster .dc-network-scan-heading>span{color:var(--dc-green)}#desk-cluster .dc-network-scan-heading .dc-scan-muted{color:var(--dc-muted)}#desk-cluster .dc-network-scan-row b{font-size:12px;text-align:right}#desk-cluster .dc-network-scan small{display:block;overflow-wrap:anywhere;color:var(--dc-muted);margin:4px 0 8px}#desk-cluster .dc-network-data-age{border-top:1px solid var(--dc-border);padding-top:8px}#desk-cluster .dc-network-scan button{margin-top:3px;max-width:100%;white-space:normal}
 </style></head><body><main id="desk-cluster" class="dc-app">
-<header class="dc-top"><a class="dc-brand" href="/" aria-label="Desk Cluster home"><span class="dc-mark" data-icon="layers"></span>Desk Cluster</a><span class="dc-address" id="address"></span></header>
-<div class="dc-intro"><div><div class="dc-eyebrow">Cluster overview</div><h1>Three nodes. One home.</h1><p>Ownership, activity and health at a glance.</p></div><span class="dc-online" id="online">Connecting…</span></div>
-<div class="dc-summary" id="summary"></div>
-<section id="topology" class="dc-topology" aria-label="Live cluster topology">
-<div class="dc-topology-endpoints">
-<button type="button" id="topology-xiaozhi" class="dc-endpoint" data-service="xiaozhi" aria-pressed="false" aria-controls="topology-links"><span data-icon="bot"></span><span><strong class="dc-endpoint-title">Xiaozhi</strong><span class="dc-endpoint-description">Control plane · /xiaozhi/</span><span class="dc-endpoint-vip">VIP {{ dashboard_management_vip | default((route_before.stdout | from_json).vip if route_before is defined else (desk_ui_snapshot | default({})).get('vip', 'Shared UI')) }}</span><span class="dc-endpoint-owner" id="topology-xiaozhi-owner">Owner unconfirmed</span></span></button>
-<button type="button" id="topology-dns" class="dc-endpoint" data-service="dns" aria-pressed="false" aria-controls="topology-links"><span data-icon="shield"></span><span><strong class="dc-endpoint-title">DNS</strong><span class="dc-endpoint-description">Resolver · IPv4 + IPv6</span><span class="dc-endpoint-vip">VIP {{ desk_dns_vip | default('192.168.1.250') }} · {{ desk_dns_ipv6_vip | default('fe80::250') }}</span><span class="dc-endpoint-owner" id="topology-dns-owner">Owner unconfirmed</span></span></button>
-<button type="button" id="topology-vpn" class="dc-endpoint" data-service="vpn" aria-pressed="false" aria-controls="topology-links"><span data-icon="network"></span><span><strong class="dc-endpoint-title">VPN</strong><span class="dc-endpoint-description">WireGuard · {{ desk_vpn_endpoint | default("vpn.huynm.dev") }}:51820</span><span class="dc-endpoint-vip">VIP {{ desk_vpn_vip | default('192.168.1.254') }}</span><span class="dc-endpoint-owner" id="topology-vpn-owner">Owner unconfirmed</span></span></button>
+<header class="dc-top">
+ <div class="dc-brand-group"><a class="dc-brand" href="/" aria-label="Desk Cluster home"><span class="dc-mark" data-icon="layers"></span>Desk Cluster</a><span class="dc-address" id="address"></span></div>
+ <span class="dc-online dc-clock" id="clock" data-live="false"><i class="dc-dot" aria-hidden="true"></i><time id="clock-time">—</time></span>
+</header>
+<div class="dc-intro">
+ <div class="dc-eyebrow">Cluster overview</div><h1>Three nodes. One home.</h1>
+ <div class="dc-summary" id="summary"></div>
 </div>
-<svg id="topology-links" class="dc-topology-wires" role="img" aria-label="Service owners and confirmed backend readiness"></svg>
-<div class="dc-nodes" id="nodes"></div>
-</section>
-<div class="dc-topology-legend" aria-label="Topology legend"><span><i class="dc-topology-key"></i>Xiaozhi owner</span><span><i class="dc-topology-key dns"></i>DNS owner</span><span><i class="dc-topology-key vpn"></i>VPN owner</span><span id="topology-pool-key" hidden><i class="dc-topology-key pool"></i><span id="topology-pool-label"></span></span><span id="topology-worker-key" hidden><i class="dc-topology-key worker"></i>Voice worker active</span><span class="dc-topology-hint" id="topology-hint">Select a service to trace its connections</span></div>
-<div id="node-operation" class="dc-operation" role="status" hidden></div>
-<div id="details" hidden></div>
-<details class="dc-dns" id="dns-health" aria-label="DNS health"><summary><span><span data-icon="arrow"></span>DNS health</span><span id="dns-health-summary">Waiting for telemetry…</span></summary><div id="dns-health-content"></div></details>
-<h2 class="dc-services-title">Services</h2><nav class="dc-services" aria-label="Cluster services"><a class="dc-service" href="/aquarium"><div class="dc-service-title"><span data-icon="aquarium"></span>Aquarium</div><p>Lights, UV, dosing and CO2 schedules.</p><div class="dc-service-bottom"><span>/aquarium</span><span data-icon="arrow"></span></div></a>
-<a class="dc-service" href="/cameras"><div class="dc-service-title"><span data-icon="camera"></span>Cameras</div><p>Watch Bed, Makeup and Guess.</p><div class="dc-service-bottom"><span id="cameras-status">— online</span><span data-icon="arrow"></span></div></a>
+<section class="dc-section" aria-labelledby="services-title">
+ <header class="dc-section-head"><h2 id="services-title">Services</h2></header>
+ <nav class="dc-services" aria-label="Cluster services">
 {% if desk_homeassistant_enabled | default(false) | bool %}
-<a class="dc-service" href="http://{{ dashboard_management_vip | default('192.168.1.186') }}:8123/"><div class="dc-service-title"><span data-icon="layers"></span>Home Assistant</div><p id="homeassistant-checkpoint">Recovery from the last clean checkpoint.</p><div class="dc-service-bottom"><span id="homeassistant-status">Checking Core…</span><span data-icon="arrow"></span></div></a>
+  <a class="dc-service dc-teal" href="http://{{ dashboard_management_vip | default('192.168.1.186') }}:8123/"><span class="dc-service-title"><span data-icon="house"></span>Home Assistant</span><span class="dc-service-status" id="homeassistant-status">Checking…</span></a>
 {% endif %}
+  <a class="dc-service" href="/cameras"><span class="dc-service-title"><span data-icon="camera"></span>Cameras</span><span class="dc-service-status" id="cameras-status">— online</span></a>
+  <a class="dc-service dc-teal" href="/aquarium"><span class="dc-service-title"><span data-icon="aquarium"></span>Aquarium</span><span class="dc-service-status">Schedules</span></a>
+  <div class="dc-service dc-power-card">
+   <span class="dc-service-title"><span data-icon="bot"></span><a class="dc-power-link" href="/xiaozhi/">Xiaozhi</a></span>
+   <span class="dc-service-status"><span id="xiaozhi-power-status" role="status">Checking…</span><span id="client-service"> · client n/a</span></span>
 {% if desk_node_control_enabled | default(false) and desk_xiaozhi_power_enabled | default(false) %}
-<div class="dc-service dc-power-card">
- <div class="dc-service-title"><span data-icon="bot" aria-hidden="true"></span><a class="dc-power-link" href="/xiaozhi/">Xiaozhi</a></div>
- <p>Providers, memory, soundbank and voice logs.</p>
- <div class="dc-service-bottom dc-power-bottom"><span>/xiaozhi/</span><span id="xiaozhi-power-status" role="status">Checking…</span>
- <button id="xiaozhi-power-toggle" class="dc-reboot dc-power-action" type="button" aria-describedby="xiaozhi-power-status" disabled>Turn off</button></div>
-</div>
-{% else %}
-<a class="dc-service" href="/xiaozhi/"><div class="dc-service-title"><span data-icon="bot"></span>Xiaozhi</div><p>Providers, memory, soundbank and voice logs.</p><div class="dc-service-bottom"><span>/xiaozhi/</span><span data-icon="arrow"></span></div></a>
+   <button class="sw" id="xiaozhi-power-toggle" type="button" role="switch" aria-checked="false" aria-label="Xiaozhi power" aria-describedby="xiaozhi-power-status" disabled></button>
 {% endif %}
-<div id="client-service" class="dc-client-service"><button type="button" class="dc-service dc-client-disabled" disabled><div class="dc-service-title">Xiaozhi Client</div><p>Desk Robot · Web Control</p><div class="dc-service-bottom"><span>Checking device…</span></div></button></div>
-<a class="dc-service" href="/dns/"><div class="dc-service-title"><span data-icon="shield"></span>DNS</div><p>AdGuard Home · Filtering, clients and query logs.</p><div class="dc-service-bottom"><span>/dns/</span><span data-icon="arrow"></span></div></a>
-<a class="dc-service" href="/monitor/"><div class="dc-service-title"><span data-icon="activity"></span>Monitoring</div><p>Beszel · CPU, memory, temperatures and services.</p><div class="dc-service-bottom"><span>/monitor/</span><span data-icon="arrow"></span></div></a>
-<a class="dc-service" href="http://{{ dashboard_management_vip | default('192.168.1.186') }}:2586/" aria-label="Open NTFY"><div class="dc-service-title"><span data-icon="activity"></span>NTFY</div><p>Read, publish and customize notifications.</p><div class="dc-service-bottom"><span id="ntfy-status">Owner unconfirmed</span><span data-icon="arrow"></span></div></a>
+  </div>
+  <a class="dc-service dc-green" href="/dns/"><span class="dc-service-title"><span data-icon="shield"></span>DNS</span><span class="dc-service-status" id="dns-status">Unconfirmed</span></a>
 {% if desk_vpn_ui_enabled | default(false) | bool %}
-<a class="dc-service" href="/vpn/"><div class="dc-service-title"><span data-icon="network"></span>VPN</div><p>WireGuard · Clients, QR profiles and secure LAN access.</p><div class="dc-service-bottom"><span>/vpn/</span><span data-icon="arrow"></span></div></a>
+  <a class="dc-service dc-blue" href="/vpn/"><span class="dc-service-title"><span data-icon="network"></span>VPN</span><span class="dc-service-status" id="vpn-status">Unconfirmed</span></a>
 {% endif %}
-
 {% if desk_network_enabled | default(false) | bool %}
-<a class="dc-service" href="/network/"><div class="dc-service-title"><span data-icon="network"></span>Network</div><p>NetAlertX · LAN devices, presence and discovery.</p><div class="dc-service-bottom"><span>/network/</span><span data-icon="arrow"></span></div></a>
+  <a class="dc-service dc-violet" href="/network/"><span class="dc-service-title"><span data-icon="wifi"></span>Network</span><span class="dc-service-status" id="network-status">Unconfirmed</span></a>
 {% endif %}
-</nav>
-
+  <a class="dc-service dc-rose" href="/monitor/"><span class="dc-service-title"><span data-icon="activity"></span>Monitoring</span><span class="dc-service-status" id="monitoring-status">Beszel</span></a>
+  <a class="dc-service" href="http://{{ dashboard_management_vip | default('192.168.1.186') }}:2586/"><span class="dc-service-title"><span data-icon="bell"></span>NTFY</span><span class="dc-service-status" id="ntfy-status">Owner unconfirmed</span></a>
+ </nav>
+</section>
+<section class="dc-section" aria-labelledby="cluster-title">
+ <header class="dc-section-head"><h2 id="cluster-title">Cluster</h2><span id="online">Connecting…</span></header>
+ <div id="nodes" class="dc-nodes"></div>
+ <div id="node-operation" class="dc-operation" role="status" hidden></div>
+ <div id="details" hidden></div>
+ <details class="dc-dns" id="dns-health" aria-label="DNS health"><summary><span><span data-icon="arrow"></span>DNS health</span><span id="dns-health-summary">Waiting for telemetry…</span></summary><div id="dns-health-content"></div></details>
+</section>
 {% if desk_node_control_enabled | default(false) and desk_xiaozhi_power_enabled | default(false) %}
 <dialog id="xiaozhi-power-dialog" aria-labelledby="xiaozhi-power-title" aria-describedby="xiaozhi-power-description">
  <h2 id="xiaozhi-power-title">Turn off Xiaozhi?</h2>
@@ -281,8 +267,15 @@
 </dialog>
 {% endif %}
 <dialog id="reboot-dialog" aria-labelledby="reboot-title"><h2 id="reboot-title">Reboot node</h2><div id="reboot-description"></div><p class="dc-confirm-note">New jobs are paused. Existing jobs and conversations get up to four minutes to finish, then VIPs move to healthy peers. On timeout maintenance is cancelled without forcing a reboot. Maintenance expires after ten minutes; admission and VIP eligibility recover automatically.</p><div class="dc-confirm-actions"><button id="reboot-cancel" class="dc-reboot" type="button">Cancel</button><button id="reboot-confirm" class="dc-reboot dc-confirm-primary" type="button" disabled>Reboot node</button></div></dialog>
-<section class="dc-events dc-timeline" aria-label="Cluster timeline"><header class="dc-events-head"><div><h2>Cluster timeline</h2><p id="event-subtitle">Ownership, maintenance and recovery.</p></div><button id="event-collapse" type="button" class="dc-events-toggle" aria-expanded="true" aria-controls="event-body">Collapse</button></header><div id="event-latest" class="dc-event-latest" hidden></div><div id="event-body"><div id="events" class="dc-events-scroll" role="region" aria-label="Scrollable cluster timeline"><p class="dc-empty">Waiting for cluster status…</p></div><footer class="dc-events-footer"><small id="event-count">Observed history</small><button id="event-toggle" type="button" class="dc-events-toggle" hidden>View all</button></footer></div></section>
-<footer class="dc-foot"><span>Trusted LAN access · One address for all services</span><span id="updated" role="status">Connecting to cluster…</span></footer>
+<section class="dc-section" aria-labelledby="log-title">
+ <header class="dc-section-head"><h2 id="log-title">Log</h2><span id="event-total">0 events</span></header>
+ <details class="dc-timeline">
+  <summary>Recent events<span aria-hidden="true"><span class="dc-log-show">Show ▾</span><span class="dc-log-hide">Hide ▴</span></span></summary>
+  <div id="events" class="dc-events-scroll" role="region" aria-label="Scrollable cluster timeline" tabindex="0"><p class="dc-empty">Waiting for cluster status…</p></div>
+  <footer class="dc-events-footer"><small id="event-count">Observed history</small><button id="event-toggle" type="button" class="dc-events-toggle" aria-controls="events" hidden>View all</button></footer>
+ </details>
+</section>
+<footer class="dc-foot"><span>Trusted LAN access</span><span id="updated" role="status">Connecting to cluster…</span></footer>
 </main>
 <script>
 'use strict';
@@ -292,8 +285,8 @@ const networkEnabled={{ desk_network_enabled | default(false) | to_json }};
 const nodeControlEnabled={{ desk_node_control_enabled | default(false) | to_json }};
 {% raw %}
 const root=document.getElementById('desk-cluster');
-const state={selectedService:null,selected:null,showAll:false,eventsClosed:false,openEvents:new Set(),snapshot:null,unavailable:false};
-const iconPaths={camera:'M3 6h12v12H3zM15 10l6-3v10l-6-3',aquarium:'M3 5h18v14H3zM3 10c3-2 6 2 9 0s6-2 9 0M8 15h.01M11 13h.01',layers:'M12 3 3 8l9 5 9-5-9-5ZM3 12l9 5 9-5M3 16l9 5 9-5',server:'M4 3h16v7H4zM4 14h16v7H4zM7 6h.01M7 17h.01',crown:'m3 6 4 4 5-7 5 7 4-4-2 14H5L3 6Z',sparkles:'m12 3 2.8 6.2L21 12l-6.2 2.8L12 21l-2.8-6.2L3 12l6.2-2.8L12 3Z',volume:'m11 5-6 4H2v6h3l6 4V5Zm4 3a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14',mic:'M9 4a3 3 0 0 1 6 0v8a3 3 0 0 1-6 0V4Zm-3 7v1a6 6 0 0 0 12 0v-1M12 18v4M8 22h8',network:'M9 2h6v6H9zM2 16h6v6H2zM16 16h6v6h-6zM12 8v4M5 16v-4h14v4',pause:'M8 5v14M16 5v14',shield:'m12 2 8 3v6c0 5-8 11-8 11S4 16 4 11V5l8-3Zm-4 10 3 3 5-6',check:'m5 12 4 4L19 6',arrow:'M7 17 17 7M7 7h10v10',x:'m6 6 12 12M6 18 18 6',activity:'M2 12h4l3-9 6 18 3-9h4',bot:'M6 8h12a2 2 0 0 1 2 2v9H4v-9a2 2 0 0 1 2-2ZM12 8V3M9 12h.01M15 12h.01M9 16h6',sync:'M4 9a8 8 0 0 1 14-4l2 2M20 3v4h-4M20 15A8 8 0 0 1 6 20l-2-2M4 22v-4h4',alert:'m12 3 10 18H2L12 3ZM12 9v5M12 17h.01',clock:'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20ZM12 6v6l4 2'};
+const state={selected:null,showAll:false,openEvents:new Set(),snapshot:null,unavailable:false};
+const iconPaths={house:'m3 10.5 9-7.5 9 7.5V21h-6v-6H9v6H3z',bell:'M6 9a6 6 0 0 1 12 0c0 6 3 8 3 8H3s3-2 3-8M10 21h4',wifi:'M2 9a15 15 0 0 1 20 0M5 13a10 10 0 0 1 14 0M8.5 16.5a5 5 0 0 1 7 0M12 20h.01',camera:'M3 6h12v12H3zM15 10l6-3v10l-6-3',aquarium:'M3 5h18v14H3zM3 10c3-2 6 2 9 0s6-2 9 0M8 15h.01M11 13h.01',layers:'M12 3 3 8l9 5 9-5-9-5ZM3 12l9 5 9-5M3 16l9 5 9-5',server:'M4 3h16v7H4zM4 14h16v7H4zM7 6h.01M7 17h.01',crown:'m3 6 4 4 5-7 5 7 4-4-2 14H5L3 6Z',sparkles:'m12 3 2.8 6.2L21 12l-6.2 2.8L12 21l-2.8-6.2L3 12l6.2-2.8L12 3Z',volume:'m11 5-6 4H2v6h3l6 4V5Zm4 3a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14',mic:'M9 4a3 3 0 0 1 6 0v8a3 3 0 0 1-6 0V4Zm-3 7v1a6 6 0 0 0 12 0v-1M12 18v4M8 22h8',network:'M9 2h6v6H9zM2 16h6v6H2zM16 16h6v6h-6zM12 8v4M5 16v-4h14v4',pause:'M8 5v14M16 5v14',shield:'m12 2 8 3v6c0 5-8 11-8 11S4 16 4 11V5l8-3Zm-4 10 3 3 5-6',check:'m5 12 4 4L19 6',arrow:'M7 17 17 7M7 7h10v10',x:'m6 6 12 12M6 18 18 6',activity:'M2 12h4l3-9 6 18 3-9h4',bot:'M6 8h12a2 2 0 0 1 2 2v9H4v-9a2 2 0 0 1 2-2ZM12 8V3M9 12h.01M15 12h.01M9 16h6',sync:'M4 9a8 8 0 0 1 14-4l2 2M20 3v4h-4M20 15A8 8 0 0 1 6 20l-2-2M4 22v-4h4',alert:'m12 3 10 18H2L12 3ZM12 9v5M12 17h.01',clock:'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20ZM12 6v6l4 2'};
 function icon(name){return `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${iconPaths[name]||iconPaths.server}"/></svg>`;}
 function esc(value){return String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function finite(v){return typeof v==='number'&&Number.isFinite(v);}
@@ -304,19 +297,69 @@ function live(n){if(fresh(n))return n;return {...blank({id:n.id,management:n.ip}
 function workerName(kind){return {asr:'ASR',llm:'LLM / VLM',tts:'TTS'}[kind];}
 function task(n){
  if(!fresh(n))return ['alert','Telemetry unavailable','Waiting for the node to respond'];
- if(n.components.worker==='paused')return ['pause','Voice · Paused','Xiaozhi is off'];
  const active=['asr','llm','tts'].filter(k=>finite(n.activity[k])&&n.activity[k]>0);
  if(active.length)return [active.length===1?{asr:'mic',llm:'sparkles',tts:'volume'}[active[0]]:'activity',active.map(workerName).join(' + '),active.map(k=>`${n.activity[k]} ${k.toUpperCase()} job${n.activity[k]===1?'':'s'}`).join(' · ')];
- if(['asr','llm','tts'].some(k=>!finite(n.activity[k])))return ['alert','Worker status unavailable','Activity has not been confirmed'];
- if(finite(n.dns_queries_per_second)&&n.dns_queries_per_second>0)return ['network','DNS · Serving',`${n.dns_queries_per_second.toFixed(1)} queries/s · ${n.core>0?'conversation idle':'voice idle'}`];
- return ['pause','Voice · Idle',n.core>0?'Conversation open · ready for input':'No active voice jobs'];
+ if(Object.values(n.admission||{}).some(v=>v===true))return ['pause','Voice draining','New voice jobs are paused'];
+ if(n.components.worker==='paused')return ['pause','Voice paused','Xiaozhi is off'];
+ if(['asr','llm','tts'].some(k=>!finite(n.activity[k])))return ['alert','Voice unknown','Activity has not been confirmed'];
+ const detail=n.core>0?'Conversation open · ready for input':'No active voice jobs';
+ const dns=finite(n.dns_queries_per_second)&&n.dns_queries_per_second>0?` · DNS ${n.dns_queries_per_second.toFixed(1)} queries/s`:'';
+ return ['mic','Voice idle',detail+dns];
 }
-function monitoringPreferred(){const owners=(state.snapshot?.nodes||[]).filter(x=>fresh(x)&&x.vip?.xiaozhi===true);return owners.length===1?owners[0].monitoring_preferred:null;}
+function vipOwners(key,nodes=state.snapshot?.nodes||[]){return nodes.filter(n=>fresh(n)&&n.vip[key]===true);}
+function monitoringPreferred(nodes=state.snapshot?.nodes||[]){
+ const owners=vipOwners('xiaozhi',nodes);
+ const preferred=owners.length===1?owners[0].monitoring_preferred:null;
+ return nodes.some(n=>fresh(n)&&n.id===preferred&&n.monitoring_ready===true)?preferred:null;
+}
 // NTFY shares the management VIP; replica readiness does not elect an owner.
-function ntfyOwner(){const owners=(state.snapshot?.nodes||[]).filter(n=>fresh(n)&&n.vip?.xiaozhi===true);return owners.length===1?owners[0].id:owners.length>1?'Conflict':'Unconfirmed';}
-function roles(n){const entries=[];if(n.vip.xiaozhi===true)entries.push(['Xiaozhi VIP','xiaozhi']);if(fresh(n)&&n.vip.xiaozhi===true)entries.push([ntfyOwner()===n.id?'NTFY owner':'NTFY ownership unconfirmed','ntfy']);if(n.vip.dns===true)entries.push(['DNS VIP','dns']);if(n.vip.vpn===true)entries.push(['VPN VIP','vpn']);const preferred=monitoringPreferred();if(fresh(n)&&preferred===n.id)entries.push(['Monitoring preferred','monitoring']);if(fresh(n)&&n.service_roles?.network)entries.push([n.service_roles.network==='trial'?'Network trial':'Network owner','network']);if(fresh(n)&&n.homeassistant&&n.homeassistant.state!=='standby')entries.push(['Home Assistant','homeassistant']);if(n.mqtt>0)entries.push([`MQTT · ${n.mqtt}`,false]);if(n.core>0)entries.push([`Core · ${n.core}`,false]);if(!entries.length)entries.push([fresh(n)?(n.components.worker==='paused'?'Voice paused':'Voice worker'):'Unavailable',false]);return entries.map(([label,owner])=>`<span class="dc-role ${owner?`owner ${owner}`:''}">${owner?icon(owner==='monitoring'?'activity':owner==='network'?'network':owner==='homeassistant'?'layers':'crown'):''}${esc(label)}</span>`).join('');}
+function ntfyOwner(){
+ const owners=vipOwners('xiaozhi');
+ return owners.length===1?owners[0].id:owners.length>1?'Conflict':'Unconfirmed';
+}
+function currentHomeAssistant(n){
+ const info=n.homeassistant,age=Date.now()-Date.parse(info?.observed_at);
+ return fresh(n)&&info&&Number.isFinite(age)&&age>=-5000&&age<15000?info:null;
+}
+function activeNetwork(n){
+ const info=currentNetwork(n);
+ return info?.state==='active'&&info.voter_ready===true;
+}
+function activeHomeAssistant(n){
+ const info=currentHomeAssistant(n);
+ return info!==null&&info.state!=='standby';
+}
+function roles(n,nodes=state.snapshot?.nodes||[]){
+ const entries=[];
+ if(fresh(n)){
+  for(const [key,label,symbol,color,tag] of [
+   ['xiaozhi','Xiaozhi','bot','gold',true],['xiaozhi','NTFY','bell','gold',false],
+   ['dns','DNS','shield','green',true],['vpn','VPN','network','blue',true],
+  ]){
+   if(n.vip[key]===true)entries.push([label,symbol,color,tag,vipOwners(key,nodes).length>1]);
+  }
+  if(activeNetwork(n))entries.push(['Network','wifi','violet',false,nodes.filter(activeNetwork).length>1]);
+  if(monitoringPreferred(nodes)===n.id)entries.push(['Monitor','activity','rose']);
+  if(activeHomeAssistant(n))entries.push(['HA','house','teal',false,nodes.filter(activeHomeAssistant).length>1]);
+  if(!entries.length&&['xiaozhi','dns','vpn'].every(key=>n.vip[key]===false)&&currentNetwork(n)?.state==='standby'){
+   entries.push(['Standby','clock','blue']);
+  }
+ }
+ if(!entries.length)entries.push(['Unconfirmed','alert','']);
+ return entries.map(([label,symbol,color,tag,conflict])=>`<span class="dc-role${color?' dc-'+color:''}"${conflict?' title="Conflicting owners"':''}>${icon(symbol)}<span>${label}${conflict?' !':''}</span>${tag?'<em>VIP</em>':''}</span>`).join('');
+}
 function configSummary(nodes,key){let highest=null;for(const n of nodes){const r=n.configuration[key]?.revision;if(finite(r)&&(highest===null||r>highest))highest=r;}return {ready:nodes.filter(n=>fresh(n)&&highest!==null&&n.configuration[key]?.revision===highest&&n.configuration[key]?.state==='synced').length,revision:highest};}
-function nodeMarkup(n,model){const [symbol,title,subtitle]=task(n);const active=fresh(n)&&['asr','llm','tts'].some(k=>finite(n.activity[k])&&n.activity[k]>0);const [dnsClass,dnsLabel]=dnsEligibility(n,model);return `<article class="dc-node ${fresh(n)?'':'dc-offline'} ${active?'dc-worker-active':''}" data-selected="${state.selected===n.id}"><div class="dc-node-head"><div><div class="dc-node-name">${esc(n.id)}</div><div class="dc-ip">${esc(n.ip)}</div></div><i class="dc-dot" aria-label="${fresh(n)?'Online':'Unavailable'}"></i></div><div class="dc-roles">${roles(n)}</div><div class="dc-activity"><div class="dc-label">Current activity</div><div class="dc-task">${icon(symbol)}${esc(title)}</div><div class="dc-task-meta">${esc(subtitle)}</div></div><div class="dc-metrics">${[['CPU',n.cpu,'%'],['Memory',n.memory,'%'],['Temp',n.temperature,'°C']].map(([label,value,unit])=>`<div class="dc-metric"><small>${label}</small><strong>${metric(value,unit)}</strong>${unit==='%'?`<div class="dc-bar"><i style="width:${finite(value)?Math.min(100,Math.max(0,value)):0}%"></i></div>`:''}</div>`).join('')}</div><div class="dc-node-dns ${dnsClass}">${icon('shield')}${esc(dnsLabel)}</div><button type="button" class="dc-node-button" data-node="${esc(n.id)}" aria-expanded="${state.selected===n.id}" aria-controls="details"><span>View node details</span>${icon('arrow')}</button></article>`;}
+function nodeMarkup(n,nodes){
+ const [symbol,title,subtitle]=task(n),online=fresh(n);
+ const avatar=n.id.match(/^desk(b[1-3])x$/)?.[1]||n.id;
+ const values=[['CPU',n.cpu,'%'],['RAM',n.memory,'%'],['Storage',n.storage,'%'],['Temp',n.temperature,'°C']];
+ const metrics=values.map(([label,value,unit])=>`<div class="dc-metric"><span>${label}<strong>${metric(value,unit)}</strong></span><div class="dc-bar${unit==='°C'?' temp':''}" aria-hidden="true"><i style="width:${finite(value)?Math.min(100,Math.max(0,value)):0}%"></i></div></div>`).join('');
+ return `<article class="dc-node${online?'':' dc-offline'}" data-selected="${state.selected===n.id}">
+  <div class="dc-node-head"><span class="dc-avatar" aria-label="${online?'Online':'Unavailable'}">${esc(avatar)}<i class="dc-dot" aria-hidden="true"></i></span><div><div class="dc-node-name">${esc(n.id)}</div><div class="dc-ip">${esc(n.ip)}</div></div><span class="dc-voice" title="${esc(subtitle)}">${icon(symbol)}${esc(title)}</span></div>
+  <div class="dc-roles">${roles(n,nodes)}</div><div class="dc-metrics">${metrics}</div>
+  <button type="button" class="dc-node-button" data-node="${esc(n.id)}" aria-expanded="${state.selected===n.id}" aria-controls="details">View node details ${icon('arrow')}</button>
+ </article>`;
+}
 function currentNetwork(n){const info=n.network;const age=Date.now()-Date.parse(info?.observed_at);return fresh(n)&&info&&Number.isFinite(age)&&age>=-5000&&age<15000?info:null;}
 function compareNetworkRevision(a,b){return a.term-b.term||a.node.localeCompare(b.node)||a.sequence-b.sequence;}
 function networkDetail(n){
@@ -376,27 +419,29 @@ function detailMarkup(n){
  return `<section class="dc-detail" aria-label="${esc(n.id)} details"><header class="dc-detail-title"><div class="dc-detail-identity"><span class="dc-detail-emblem">${icon('server')}</span><div><h2>${esc(n.id)}</h2><div class="dc-detail-subtitle">Node details · ${online?'telemetry current':'telemetry unavailable'}</div></div></div><div class="dc-detail-actions"><span class="dc-online">${online?'<i class="dc-dot"></i>Online':'Unavailable'}</span><button type="button" class="dc-close" aria-label="Close node details">${icon('x')}</button></div></header><div class="dc-detail-grid"><section class="dc-detail-col"><h3 class="dc-detail-heading">Ownership & connections</h3>${ownerHTML}${placementHTML}${networkScanMarkup(n)}${connections.map(([key,value])=>`<div class="dc-connection-row"><span>${key}</span><b>${esc(value)}</b></div>`).join('')}</section><section class="dc-detail-col"><h3 class="dc-detail-heading">Voice workers</h3>${stages}<div class="dc-work-note">${esc(sessions||'No active core conversation')}<br>${esc(runtime)}</div></section><section class="dc-detail-col"><h3 class="dc-detail-heading">Configuration & health</h3><div class="dc-sync-rows">${configs}<div class="dc-sync-row"><div>VPN<br><small>${n.vip.vpn===true?'VPN owner':n.vip.vpn===false?'Standby candidate':'Ownership unconfirmed'}</small></div><span class="dc-sync-state ${n.vpn_ready===true?'':'unknown'}">${icon(n.vpn_ready===true?'check':'clock')}${n.vpn_ready===true?'Ready':n.vpn_ready===false?'Not eligible':'Unconfirmed'}</span></div>${networkHealth}</div></section></div><footer class="dc-detail-footer"><span>${online?`AdGuard ${healthy?'responding':'unavailable'} · ${protection}`:'Current service health unknown'}</span><div class="dc-detail-links">${networkEnabled?`<a class="dc-detail-link" href="/network/">Open network ${icon('arrow')}</a>`:''}<a class="dc-detail-link" href="/monitor/">Open monitoring ${icon('arrow')}</a>${nodeControlEnabled?((operationState.latest?.node===n.id&&['draining','releasing_vips','maintenance'].includes(operationState.latest.state))?`<button type="button" class="dc-reboot" data-resume="${esc(n.id)}">${icon('sync')}Resume node</button>${operationState.latest.state==='maintenance'?`<button type="button" class="dc-reboot" data-maintained-reboot="${esc(n.id)}">${icon('sync')}Reboot node</button>`:''}`:`<button type="button" class="dc-reboot" data-maintenance="${esc(n.id)}" ${canReboot()?'':'disabled'} title="${canReboot()?'Pause new jobs and safely release VIPs':'Three healthy, synced nodes with maintenance support required'}">${icon('pause')}Maintenance</button><button type="button" class="dc-reboot" data-reboot="${esc(n.id)}" ${canReboot()?'':'disabled'} title="${canReboot()?'Drain jobs, release VIPs, then reboot with confirmation':'Three healthy, synced nodes with maintenance support required'}">${icon('sync')}Reboot node</button>`):''}</div></footer></section>`;
 }
 function render(){
- renderDNS();renderHomeAssistant();renderNtfy();
  const previousFocus=document.activeElement;const focusedNode=previousFocus?.dataset.node;const closeFocused=previousFocus?.classList.contains('dc-close');
  const nodes=(state.snapshot?.nodes||membership.map(blank)).map(live);
- const online=nodes.filter(fresh).length;document.getElementById('online').innerHTML=`<i class="dc-dot"></i>${online} / 3 nodes responding`;
+ const online=nodes.filter(fresh).length;
+ document.getElementById('online').textContent=`${online}/3 online`;
  const sync=configSummary(nodes,'xiaozhi');const dnsReady=nodes.filter(n=>fresh(n)&&n.components.dns==='ready').length;const voice=nodes.reduce((sum,n)=>sum+(finite(n.core)?n.core:0),0);
- document.getElementById('summary').innerHTML=`<span>${icon('shield')}DNS <b>${dnsReady} / 3 responding</b></span><span>${icon('sync')}Config <b>${sync.ready} / 3 applied</b></span><span>${icon('activity')}Voice <b>${voice} conversation${voice===1?'':'s'}</b></span>`;
- renderTopology(nodes);
+ document.getElementById('summary').innerHTML=`<span><b>${online}/3</b> nodes</span><span><b>${dnsReady}/3</b> DNS</span><span><b>${sync.ready}/3</b> config</span><span><b>${voice}</b> voice</span>`;
+ document.getElementById('nodes').innerHTML=nodes.map(n=>nodeMarkup(n,nodes)).join('');
  const detail=document.getElementById('details');detail.hidden=!state.selected;if(state.selected){const n=nodes.find(n=>n.id===state.selected);detail.innerHTML=n?detailMarkup(n):'';}
  if(focusedNode)root.querySelector(`[data-node="${focusedNode}"]`)?.focus({preventScroll:true});else if(closeFocused)root.querySelector('.dc-close')?.focus({preventScroll:true});
- renderClient();renderEvents();const stamp=state.snapshot?.observed_at;document.getElementById('updated').textContent=state.unavailable?'Cluster status unavailable':stamp?`Updated ${new Date(stamp).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'})}`:'Connecting to cluster…';
+ renderServices(nodes);renderClient();renderEvents();
+ const stamp=state.snapshot?.observed_at;
+ document.getElementById('clock').dataset.live=String(online>0);
+ document.getElementById('clock-time').textContent=stamp?new Date(stamp).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):'—';
+ document.getElementById('updated').textContent=state.unavailable?'Cluster status unavailable':stamp?`Updated ${new Date(stamp).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'})}`:'Connecting to cluster…';
 }
 function renderHomeAssistant(){
- const output=document.getElementById('homeassistant-status'),checkpoint=document.getElementById('homeassistant-checkpoint');if(!output)return;
- const snapshots=(state.snapshot?.nodes||[]).filter(n=>fresh(n)&&n.homeassistant).map(n=>n.homeassistant).sort((a,b)=>b.checkpoint_revision-a.checkpoint_revision);
- if(checkpoint&&snapshots.length){const h=snapshots[0],age=Math.max(0,Math.floor((Date.now()-Date.parse(h.checkpoint_at))/60000));checkpoint.textContent=`Checkpoint r${h.checkpoint_revision} · ${age<1?'just now':`${age}m ago`}`;}
- const owners=(state.snapshot?.nodes||[]).filter(n=>fresh(n)&&n.homeassistant&&n.homeassistant.state!=='standby');
- if(owners.length!==1){output.textContent='Core unavailable';return;}
- const n=owners[0],h=n.homeassistant,age=Math.max(0,Math.floor((Date.now()-Date.parse(h.checkpoint_at))/60000));
- output.textContent=`${h.ready?'Ready':h.state==='checkpointing'?'Checkpointing':'Starting'} · ${n.id}`;
- if(checkpoint&&h.pending_disk_changes)checkpoint.textContent+=' · changes pending';
- output.title=`Checkpoint r${h.checkpoint_revision} · ${age}m ago${h.pending_disk_changes?' · changes since checkpoint':''}. Recovery uses the last clean checkpoint.`;
+ const output=document.getElementById('homeassistant-status');if(!output)return;
+ const nodes=state.snapshot?.nodes||[],owners=nodes.filter(activeHomeAssistant);
+ const checkpoints=nodes.map(currentHomeAssistant).filter(Boolean).sort((a,b)=>b.checkpoint_revision-a.checkpoint_revision);
+ const h=owners.length===1?owners[0].homeassistant:checkpoints[0];
+ output.textContent=owners.length>1?'Conflicting owners':owners.length!==1?'Core unavailable':h.ready?'Ready':h.state==='checkpointing'?'Checkpointing':'Starting';
+ const age=h?Math.max(0,Math.floor((Date.now()-Date.parse(h.checkpoint_at))/60000)):null;
+ output.title=h?`${owners.length===1?`${owners[0].id} · `:''}Checkpoint r${h.checkpoint_revision} · ${age<1?'just now':`${age}m ago`}${h.pending_disk_changes?' · changes pending':''}`:'';
 }
 function renderNtfy(){
  const status=document.getElementById('ntfy-status');if(!status)return;
@@ -414,9 +459,9 @@ function renderClient(){
  const firmware=state.snapshot?.firmware;const current=firmware&&!state.unavailable&&Date.now()-Date.parse(firmware.observed_at)<=30000;
  const online=current&&firmware.state==='online';let href=null;
  try{const u=new URL(firmware?.url);if(u.protocol==='http:'&&u.href===firmwareURL&&u.port==='8080'&&u.pathname==='/'&&!u.search&&!u.hash&&!u.username&&!u.password)href=u.href;}catch{}
- const enabled=online&&href!==null;const label=enabled?'Online':current?'Offline':'Unavailable';
- const content=`<div class="dc-service-title">${icon('bot')}Xiaozhi Client</div><p>Desk Robot · Web Control</p><div class="dc-service-bottom"><span>${enabled?esc(new URL(href).host):'Client is off or unreachable'}</span><span class="dc-client-status">${enabled?'<i class="dc-dot"></i>':''}${label}</span></div>`;
- document.getElementById('client-service').innerHTML=enabled?`<a class="dc-service" href="${esc(href)}" target="_blank" rel="noopener">${content}</a>`:`<button type="button" class="dc-service dc-client-disabled" disabled aria-disabled="true">${content}</button>`;
+ const output=document.getElementById('client-service');
+ const markup=online&&href!==null?` · <a class="dc-client-link" href="${esc(href)}" target="_blank" rel="noopener">client ready</a>`:' · client n/a';
+ if(output.innerHTML!==markup)output.innerHTML=markup;
 }
 function dnsCurrent(n){return fresh(n)&&n.dns_health&&Date.now()-Date.parse(n.dns_health.observed_at)<=30000;}
 function dnsProbe(p){return p?.state==='ready'&&finite(p.probe_latency_ms)?`${p.probe_latency_ms.toFixed(1)} ms`:p?.state==='standby'?'Standby':'Unavailable';}
@@ -425,68 +470,38 @@ function renderDNS(){
  const owner=owners.length===1&&dnsCurrent(owners[0])?owners[0]:null;const health=owner?.dns_health;
  const mode={adguard:'AdGuard filtering',fallback:'Fallback · filtering bypassed',unavailable:'No resolver available',unknown:'Status unavailable'}[health?.mode]||'Status unavailable';
  const ready=k=>nodes.filter(n=>dnsCurrent(n)&&n.dns_health[k]?.state==='ready').length;
+ document.getElementById('dns-status').textContent=health?.mode==='adguard'?`${ready('ipv4')}/3 resolving`:mode;
  document.getElementById('dns-health-summary').textContent=mode;
  document.getElementById('dns-health-summary').classList.toggle('dc-dns-warning',health?.mode==='fallback');
  document.getElementById('dns-health-content').innerHTML=`<div class="dc-dns-grid"><div><small>IPv4</small><strong>${ready('ipv4')} / 3 reachable</strong><span>${owner?dnsProbe(health.ipv4):'—'}</span></div><div><small>IPv6</small><strong>${ready('ipv6')} / 3 reachable</strong><span>${owner?dnsProbe(health.ipv6):'—'}</span></div><div><small>Routing</small><strong class="${health?.mode==='fallback'?'dc-dns-warning':''}">${esc(mode)}</strong><span>${health?.mode==='fallback'?esc(health.fallback_resolver||''):esc((health?.eligible_backends||[]).join(' · ')||'No confirmed backends')}</span></div></div><p class="dc-dns-note">Probe latency · sampled every 15 seconds</p>`;
 }
-function topologyModel(nodes){
- const findOwner=key=>{const owners=nodes.filter(n=>fresh(n)&&n.vip[key]===true);return {node:owners.length===1?owners[0]:null,label:owners.length>1?'Conflicting owners':owners.length===1?`Owner · ${owners[0].id}`:'Owner unconfirmed'};};
- const xiaozhi=findOwner('xiaozhi'),dns=findOwner('dns'),vpn=findOwner('vpn');
- const health=dns.node&&dnsCurrent(dns.node)?dns.node.dns_health:null;
- const eligible=new Set(health?.mode==='adguard'?(health.eligible_backends||[]).filter(id=>nodes.some(n=>n.id===id&&fresh(n))):[]);
- const vpnStandby=new Set(vpn.node?nodes.filter(n=>fresh(n)&&n.vip.vpn===false&&n.vpn_ready===true).map(n=>n.id):[]);
- return {xiaozhi,dns,vpn,health,eligible,vpnStandby};
+function vpnStatus(nodes){
+ const owners=vipOwners('vpn',nodes);
+ if(owners.length!==1)return owners.length>1?'Conflicting owners':'Unconfirmed';
+ const owner=owners[0];
+ return owner.vpn_ready===true?'Ready':owner.vpn_ready===false?'Not eligible':'Unconfirmed';
 }
-function dnsEligibility(n,model){
- if(!fresh(n)||!model.health||!['adguard','fallback','unavailable'].includes(model.health.mode))return ['unknown','DNS · Unconfirmed'];
- return model.eligible.has(n.id)?['eligible','DNS · Eligible']:['withdrawn','DNS · Not eligible'];
-}
-let currentTopology=null;
-function renderTopology(nodes){
- const model=topologyModel(nodes);currentTopology={nodes,model};
- document.getElementById('topology-xiaozhi-owner').textContent=model.xiaozhi.label;
- document.getElementById('topology-vpn-owner').textContent=model.vpn.label+(model.vpn.node?(model.vpn.node.vpn_ready===true?' · Ready':model.vpn.node.vpn_ready===false?' · Not eligible':' · Health unconfirmed'):'');
- document.getElementById('topology-dns-owner').classList.toggle('dc-dns-warning',model.health?.mode==='fallback');
- document.getElementById('topology-dns-owner').textContent=model.dns.label+(model.health?.mode==='fallback'?' · Fallback active':'');
- document.querySelectorAll('.dc-endpoint[data-service]').forEach(el=>{el.setAttribute('aria-pressed',String(state.selectedService===el.dataset.service));el.dataset.dimmed=String(!!state.selectedService&&state.selectedService!==el.dataset.service);});
- const poolKey=document.getElementById('topology-pool-key');
- poolKey.hidden=!['dns','vpn'].includes(state.selectedService);
- document.getElementById('topology-pool-label').textContent=state.selectedService==='vpn'?'VPN standby ready':'DNS backend eligible';
- document.getElementById('topology-worker-key').hidden=!nodes.some(n=>fresh(n)&&['asr','llm','tts'].some(k=>finite(n.activity[k])&&n.activity[k]>0));
- const hint=state.selectedService==='dns'?`${model.eligible.size} confirmed DNS backend${model.eligible.size===1?'':'s'}`:state.selectedService==='vpn'?`${model.vpnStandby.size} confirmed standby · local readiness`:state.selectedService==='xiaozhi'?'Control-plane owner · standby readiness not reported':'Select a service to trace its connections';
- document.getElementById('topology-hint').textContent=hint;
- document.getElementById('nodes').innerHTML=nodes.map(n=>nodeMarkup(n,model)).join('');
- drawTopology();
-}
-function drawTopology(){
- if(!currentTopology)return;
- const {nodes,model}=currentTopology,board=document.getElementById('topology'),svg=document.getElementById('topology-links');
- const rect=board.getBoundingClientRect();if(!rect.width||!rect.height)return;
- const cards=[...document.getElementById('nodes').children];
- const endpoint=key=>document.getElementById(`topology-${key}`).getBoundingClientRect();
- const stacked=cards.length>1&&Math.abs(cards[0].getBoundingClientRect().left-cards[1].getBoundingClientRect().left)<1;
- const paths=[],descriptions=[];
- function connect(key,id,kind){
-  const index=nodes.findIndex(n=>n.id===id);if(index<0||!cards[index])return;
-  const from=endpoint(key),to=cards[index].getBoundingClientRect();
-  const offset={xiaozhi:-24,dns:0,vpn:24}[key];
-  const x=from.left-rect.left+from.width/2+offset,y=from.bottom-rect.top;
-  const targetX=to.left-rect.left+to.width/2+offset,targetY=to.top-rect.top;
-  const turn=y+{xiaozhi:18,dns:36,vpn:54}[key];
-  const path=stacked?`M ${from.left-rect.left} ${from.top-rect.top+from.height/2} H ${{xiaozhi:3,dns:10,vpn:17}[key]} V ${targetY+30} H ${to.left-rect.left}`:`M ${x} ${y} V ${turn} H ${targetX} V ${targetY}`;
-  const classes=`dc-wire-${key}${kind==='pool'?' dc-wire-pool':''}`;
-  // A background stroke separates crossings; they are never shared network junctions.
-  paths.push(`<path class="dc-wire-halo" d="${path}"/><path class="${classes}" d="${path}"/>`);
-  descriptions.push(`${key==='dns'?'DNS':key==='vpn'?'VPN':'Xiaozhi'} ${kind==='pool'?(key==='vpn'?'ready standby':'eligible backend'):'VIP owner'} ${id}`);
+function renderServices(nodes){
+ renderDNS();renderHomeAssistant();renderNtfy();
+ const vpn=document.getElementById('vpn-status');
+ if(vpn){
+  vpn.textContent=vpnStatus(nodes);
+  const standbys=vipOwners('vpn',nodes).length===1?nodes.filter(n=>fresh(n)&&n.vip.vpn===false&&n.vpn_ready===true):[];
+  vpn.title=standbys.length?`Ready standby: ${standbys.map(n=>n.id).join(' · ')}`:'';
  }
- if(state.selectedService==='dns')model.eligible.forEach(id=>{if(id!==model.dns.node?.id)connect('dns',id,'pool');});
- if(state.selectedService==='vpn')model.vpnStandby.forEach(id=>connect('vpn',id,'pool'));
- for(const key of ['xiaozhi','dns','vpn'])if((!state.selectedService||state.selectedService===key)&&model[key].node)connect(key,model[key].node.id,'owner');
- svg.setAttribute('viewBox',`0 0 ${rect.width} ${rect.height}`);
- const markup=`<title>Service owners and confirmed backend readiness</title><desc>${esc(descriptions.join('. ')||'Routing unconfirmed; waiting for fresh telemetry')}</desc>${paths.join('')}`;
- if(svg.innerHTML!==markup)svg.innerHTML=markup;
+ const network=document.getElementById('network-status');
+ if(network){
+  const owners=nodes.filter(activeNetwork);
+  network.textContent=owners.length===1?'Active':owners.length>1?'Conflicting owners':'Unconfirmed';
+ }
+ const monitor=document.getElementById('monitoring-status');
+ const preferred=monitoringPreferred(nodes);
+ monitor.title=preferred?`Preferred hub: ${preferred}`:'';
+ if(!document.getElementById('xiaozhi-power-toggle')){
+  const owners=vipOwners('xiaozhi',nodes),core=owners.length===1?owners[0].components.core:null;
+  document.getElementById('xiaozhi-power-status').textContent=core==='paused'?'Off':core==='ready'?'On':'Unconfirmed';
+ }
 }
-
 async function resumeMaintenance(node){
  const op=operationState.latest;if(!op||op.node!==node)return;
  if(!window.confirm(`Resume ${node}? New jobs and VIP eligibility will be restored.`))return;
@@ -619,13 +634,10 @@ function timelineMarkup(group){
 }
 function renderEvents(){
  const groups=clusterTimelineGroups(),rows=state.showAll?groups:groups.slice(0,3);
- const fold=document.getElementById('event-collapse');fold.textContent=state.eventsClosed?'Expand':'Collapse';fold.setAttribute('aria-expanded',String(!state.eventsClosed));
- document.getElementById('event-body').hidden=state.eventsClosed;
- document.getElementById('event-subtitle').textContent=state.unavailable?'Cached observations · telemetry unavailable':'Ownership, maintenance and recovery.';
- const collapsed=document.getElementById('event-latest');collapsed.hidden=!state.eventsClosed;collapsed.textContent=groups.length?`${groups[0].title} · ${timelineTime(groups[0].last)}`:'No recent observations';
+ document.getElementById('event-total').textContent=`${groups.length} event${groups.length===1?'':'s'}`;
  const validGroups=new Set(groups.map(g=>g.id));for(const id of state.openEvents){if(!validGroups.has(id))state.openEvents.delete(id);}
  const button=document.getElementById('event-toggle');button.hidden=groups.length<=3;button.textContent=state.showAll?'Show latest 3':`View all ${groups.length}`;button.setAttribute('aria-expanded',String(state.showAll));
- document.getElementById('event-count').textContent=`${groups.length?`${rows.length} of ${groups.length} groups`:'No changes'} · Observed history`;
+ document.getElementById('event-count').textContent=`${groups.length?`${rows.length} of ${groups.length} groups`:'No changes'} · ${state.unavailable?'Cached observations':'Observed history'}`;
  const el=document.getElementById('events');const scroll=el.scrollTop;
  const focus=document.activeElement?.closest('[data-episode]')?.dataset.episode;
  let previousDay='';const markup=rows.map(group=>{const day=new Date(group.last).toLocaleDateString([],{day:'numeric',month:'short'});const heading=day!==previousDay?`<div class="dc-event-day">${esc(day)}</div>`:'';previousDay=day;return heading+timelineMarkup(group);}).join('')||`<p class="dc-empty">${state.snapshot?'No changes observed in the retained history.':'Waiting for cluster status…'}</p>`;
@@ -633,7 +645,7 @@ function renderEvents(){
 }
 root.addEventListener('toggle',event=>{const el=event.target;if(!el.matches?.('[data-episode]'))return;if(el.open)state.openEvents.add(el.dataset.episode);else state.openEvents.delete(el.dataset.episode);},true);
 
-root.addEventListener('click',event=>{if(event.target.closest('[data-network-scan]')){requestNetworkScan();return;}const service=event.target.closest('.dc-endpoint[data-service]');if(service){state.selectedService=state.selectedService===service.dataset.service?null:service.dataset.service;render();}const button=event.target.closest('[data-node]');if(button){state.selected=state.selected===button.dataset.node?null:button.dataset.node;render();pollNetworkScan();}if(event.target.closest('.dc-close')){const previousSelection=state.selected;state.selected=null;render();if(previousSelection)root.querySelector(`[data-node="${previousSelection}"]`)?.focus();}if(event.target.closest('#event-collapse')){const history=document.getElementById('events');if(!state.eventsClosed)state.eventScroll=history.scrollTop;state.eventsClosed=!state.eventsClosed;renderEvents();if(!state.eventsClosed)history.scrollTop=state.eventScroll||0;}if(event.target.closest('#event-toggle')){state.showAll=!state.showAll;renderEvents();document.getElementById('events').scrollTop=0;}});
+root.addEventListener('click',event=>{if(event.target.closest('[data-network-scan]')){requestNetworkScan();return;}const button=event.target.closest('[data-node]');if(button){state.selected=state.selected===button.dataset.node?null:button.dataset.node;render();pollNetworkScan();}if(event.target.closest('.dc-close')){const previousSelection=state.selected;state.selected=null;render();if(previousSelection)root.querySelector(`[data-node="${previousSelection}"]`)?.focus();}if(event.target.closest('#event-toggle')){state.showAll=!state.showAll;renderEvents();document.getElementById('events').scrollTop=0;}});
 
 document.getElementById('address').textContent=location.host;httpsServiceLinks();root.querySelectorAll('[data-icon]').forEach(el=>{el.innerHTML=icon(el.dataset.icon);});
 let camerasRequest;
@@ -699,9 +711,9 @@ function installXiaozhiPower() {
  function show(value) {
   if (!['on','off'].includes(value.xiaozhi_power)||!['done','partial','failed'].includes(value.result)) throw Error('Invalid power status');
   desired=value.xiaozhi_power;
-  status.textContent=value.result==='done'?(desired==='on'?'On':'Off (Paused)'):
+  status.textContent=value.result==='done'?(desired==='on'?'On':'Off'):
    value.result==='partial'?'Partial':'Failed';
-  button.textContent=desired==='on'?'Turn off':'Turn on';
+  button.setAttribute('aria-checked',String(desired==='on'));
   button.disabled=busy;
  }
  async function poll() {
@@ -721,9 +733,9 @@ function installXiaozhiPower() {
   const label=turningOn?'Turning on…':'Turning off…';
   const activeButton=turningOn?button:confirm;
   activeButton.setAttribute('aria-busy','true');
-  activeButton.textContent=label;
+  button.setAttribute('aria-busy','true');
+  if (!turningOn) confirm.textContent=label;
   button.disabled=true;
-  if (!turningOn) button.textContent=label;
   cancel.disabled=true;
   input.readOnly=true;
   updateConfirmation();
@@ -749,7 +761,7 @@ function installXiaozhiPower() {
   } finally {
    busy=false;
    activeButton.removeAttribute('aria-busy');
-   button.textContent=(desired??(turningOn?'off':'on'))==='on'?'Turn off':'Turn on';
+   button.removeAttribute('aria-busy');
    button.disabled=desired===null;
    confirm.textContent='Turn off';
    input.readOnly=false;
@@ -803,7 +815,6 @@ function installXiaozhiPower() {
 }
 installXiaozhiPower();
 
-new ResizeObserver(drawTopology).observe(document.getElementById('topology'));
 render();poll();
 {% endraw %}
 </script></body></html>
