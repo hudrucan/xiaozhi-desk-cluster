@@ -168,3 +168,138 @@ These are review steps for the operator. Record the deployed revision, VIP owner
 - Rust golden tests compare ARP bytes and owner-only gating to Python and compare Wi-Fi event text, exit/state and heartbeat against the old observer. Both release binaries are static ARM64 ELF. Native rtnetlink self-test used loopback. No raw frames were sent during testing.
 - DNS 112, Wi-Fi 17, Monitoring 52, Smart Devices 110 plus one ownerless-gate test, Camera 202, Network 221 and HTTPS 27 Python tests passed. The Camera/Network suites skipped 27 optional SDK, native-worker and system integration cases. HTTPS skipped three native integration cases. The Caddy executable was then built and validated all three rendered configurations using synthetic credentials. The attempted final socket-suite invocation was rejected before execution by automatic approval review with a context-size HTTP 413.
 - Native HAProxy validated main plus MQTT for all three rendered configurations. Go healthcheck tests and the external B4 three-case test passed. Ansible syntax checks and whitespace checks passed. These tests do not measure failover latency or ARM64 CPU in production.
+
+## Batch C
+
+### Post-A/B measurements
+
+At 21:43:56 ICT on 2026-12-06, three parallel read-only SSH sessions sampled
+`/proc/stat` and cgroup v2 `cpu.stat:usage_usec` every 2 s. The 153 samples span
+at least 303.98 s per node. Host busy excludes idle and iowait. The collector and
+its SSH session were charged 9.25/9.52/8.96 CPU-s, which were subtracted
+interval by interval. The separate, earlier approximately 300 s window gave
+19.50/17.06/16.70% after the same correction. The ranked service deltas use
+cgroups with the same inode at both endpoints. Short-lived or recreated units
+can be missed, and parent slices are omitted from the ranking to avoid double
+counting. Raw samples and the full ranking from this run are under
+`/tmp/task57/final/`.
+
+| Node | Window | Mean | p95 | Peak | Placement at both endpoints |
+|---|---:|---:|---:|---:|---|
+| deskb1x | 304.02 s | 19.67% | 29.50% | 35.94% | Ingress VIP .186 and active NetAlertX, term 334 |
+| deskb2x | 303.98 s | 17.37% | 23.25% | 35.14% | DNS VIP .250 and warm NetAlertX standby |
+| deskb3x | 304.00 s | 16.90% | 21.84% | 33.73% | VPN VIP .254, active HA Core and warm NetAlertX standby |
+
+NetAlertX placement differed from the prior baseline. Camera CPU includes work
+on every node and is not a camera-owner inventory. Xiaozhi was Off at both
+endpoints. Control Plane remains in the measured host total and is excluded
+from Batch C's savings.
+
+Selected services are shown in CPU-seconds and rank among the measured
+service/scope cgroups on each node. For a four-core node, 12.16 CPU-s in this
+window is approximately one host CPU percentage point.
+
+| Service or container | b1 CPU-s / rank | b2 CPU-s / rank | b3 CPU-s / rank |
+|---|---:|---:|---:|
+| NetAlertX container | 26.53 / #1 | 1.70 / #28 | 1.70 / #29 |
+| Camera controller | 21.61 / #2 | 20.64 / #2 | 17.30 / #2 |
+| Smart Devices | 20.86 / #3 | 21.57 / #1 | 21.00 / #1 |
+| HAProxy | 18.24 / #4 | 15.52 / #3 | 15.30 / #3 |
+| Network controller | 13.49 / #5 | 14.79 / #4 | 14.74 / #4 |
+| NATS | 12.00 / #6 | 12.34 / #5 | 3.17 / #18 |
+| Camera relay service | 9.43 / #7 | 7.81 / #9 | 5.67 / #12 |
+| Xiaozhi Control Plane | 8.44 / #8 | 8.32 / #7 | 8.46 / #7 |
+| Front panel | 8.35 / #9 | 8.51 / #6 | 8.34 / #8 |
+| HA agent | 7.67 / #10 | 7.88 / #8 | 11.24 / #6 |
+| HA Core container | — | — | 11.27 / #5 |
+| Caddy | 7.47 / #11 | 7.67 / #10 | 7.97 / #9 |
+| VPN VIP service | 6.97 / #12 | 7.38 / #11 | 7.58 / #10 |
+| NTFY | 4.73 / #15 | 4.81 / #14 | 4.73 / #13 |
+| Thumbnail container | 5.94 / #14 | 4.34 / #15 | 2.29 / #24 |
+| Ingress Keepalived | 2.83 / #23 | 2.75 / #23 | 2.77 / #22 |
+| Beszel config sync | 2.72 / #24 | 2.85 / #22 | 2.74 / #23 |
+| Beszel agent | 0.42 / #38 | 0.47 / #37 | 0.43 / #37 |
+
+### Changes and estimated savings
+
+| Change | Evidence and scope | Estimated host CPU points per node |
+|---|---|---:|
+| C1 · Camera | Reuse the relay's proxy-free HTTP opener. Publish inactive readiness on startup, transition and exit. Repeat readiness probes and heartbeats while a generation is active. The 250 ms permit and active-thumbnail watchdog paths already reuse parsed JSON by file identity. Thumbnail jobs arrive by socket. A local x86 fixture measured 162 µs per opener construction and 34 µs per idle atomic update on tmpfs. Up to three relays avoid roughly 2.4 combined constructions or writes per second at steady state. | 0–0.04 |
+| C3 · Smart Devices | Read the local observation only when locally owned. Public metadata skips the election-status build and still checks peer age and conflicting owners. Ordered replay expiry visits only expired IDs and keeps the 20 s window and 1,024-entry ceiling. A local x86 six-device fixture projected identical output in 41 vs 208 µs. In a 100–300-entry replay fixture, a steady-state cleanup fell from 11–32 µs to less than 1 µs. Actual demand and ARM64 cost of these paths were not measured. | 0–0.10 |
+| Front panel | Use a bounded kernel IPv4 address dump on the existing one-second poll. Keep the previous `ip` query as a fallback. A read-only microbenchmark matched every management address and VIP on all three nodes. Old/new CPU per query in b1/b2/b3 order was 9.78/0.59, 9.99/0.67 and 10.24/0.63 ms. The old timing includes child CPU. | ~0.23–0.24 |
+
+Expected combined saving is **roughly 0.23–0.38 host points per node**. This
+places comparable means around **19.3–19.4%, 17.0–17.1%, and 16.5–16.7%**.
+These are estimates. The b1 sample would need more than 56 CPU-s removed in
+304 s to reach 15%. This batch leaves the target unmet.
+
+**C2.** The 5 s Caddy checks exercise PROXY v2, SNI, certificate chain and
+hostname verification, routing and an HTTP 200 response. A plain TCP/HTTP
+probe would lose coverage of the TLS failures that withdraw one site today.
+The HAProxy and Caddy cgroups together cost 1.91–2.11 host points, including
+traffic and all their checks. That total is an upper bound, not a check-only
+saving. The HAProxy configuration stays as measured.
+
+**C4.** An experimental Network warm-status parse cache saved about 10 µs per
+hit in a local fixture. That was too small to justify a change on a path read
+by the 500 ms fence. The 2 s peer loop, native workload, and fence retain their
+current behavior. Camera reconcile stays at 2 s/5 s. Smart Devices retains the
+5 s device poll, 2 s/5 s reconcile and existing on-demand 250 ms metadata cache.
+NATS serves unrelated traffic. Keepalived and Beszel measurements did not
+justify modifying their timings for this batch.
+
+### Reaction delay
+
+The table compares scheduling and cache bounds. Probe execution and OS
+scheduling affect both versions. Permissions, lease durations, quorum and
+voting, VIP/VRRP timings and check fall/rise counts are unchanged.
+
+| Event | Old bound | New bound | Worst added delay |
+|---|---|---|---:|
+| Camera permit minted, replaced, revoked or expired | Next 250 ms relay pass, subject to existing Podman calls | Same 250 ms pass and existing calls. Startup and generation transitions publish readiness immediately after the existing checks. | 0 s |
+| Camera active readiness changes | Next probe after 1 s, ≤1.25 s of loop scheduling | Same probe timing, timeout, authentication and readiness condition | 0 s |
+| Smart Devices status or owner observation changes | Existing on-demand cache ≤250 ms, existing observation/peer-age gates | Same cache and gates. Projection reads the current local owner state. | 0 s |
+| Smart Devices replay expiry, lease renewal and failover | 20 s replay window. 2 s owner / 5 s standby loop, 10 s permit and 15 s grants. | Same bounds. Replay cleanup still runs on request and rejects retained IDs. | 0 s |
+| Front-panel display notices local VIP gain/loss | Next 1 s status poll plus address lookup. Legacy query timeout 2 s. | Same poll with a bounded 100 ms netlink attempt. On error, the existing 2 s fallback applies. | ≤0.1 s on fallback. The physical panel has no VIP authority. |
+
+### Review-only rollout and rollback
+
+1. **Front panel first.** Use
+   `ansible-playbook -i inventory.ini playbooks/panel/panel.yml --limit deskb3x --step`.
+   Check the local VIP indicators and segment updates. Repeat with
+   `--limit deskb2x`, then `--limit deskb1x`. Revert the panel code and repeat
+   the same limited play for rollback.
+2. **Camera relay.** The stock
+   [camera play](../../playbooks/camera/camera-media.yml) is serial and its
+   preflight requires all three hosts. A one-node `--limit` is rejected.
+   Prefer a reviewed single-node relay-only rollout for this diff, starting on
+   a live-confirmed idle replica, then the other idle replica if available,
+   then any active replica after drain and ready handoff. Restore the previous
+   `runtime.py` with the same safe restart order to roll back. For a full-role
+   rollout use the stock play with `--step` and all three hosts in inventory
+   order. It can also refresh the controller, thumbnail worker and proxy.
+3. **Smart Devices.** Use the
+   [Smart Devices play](../../playbooks/smart_devices/smart-devices.yml)
+   with the existing private vars on each invocation and phases
+   `prepare → start → verify`. The ACL phase is unnecessary for this diff.
+   The whole-cluster preflight also rejects one-node `--limit`. Use a reviewed
+   `--step` run, gate each restart on fresh device owners on the other two
+   voters, and verify the restarted voter after its 17 s quarantine before
+   the next. For a one-host canary, a scoped code-only rollout would need to
+   stage the matching `controller.py` and `transport.py` as a pair. Pick a
+   node with the fewest owned devices, drain its devices before restart, then
+   repeat one node at a time. Roll back with the previous pair and retain the
+   persisted vote files. [Existing device rollout gates](../DESK_SMART_DEVICES.md#deployment-and-rollback)
+4. Repeat a parallel ≥300 s CPU sample with matched ownership and workload.
+   Compare host mean/p95 and the individual cgroups. Verify camera revocation
+   and readiness, Smart Devices freshness and replay rejection, and panel
+   VIP updates. No rollout or service restart was run for this audit.
+
+### Validation
+
+The requested Python runner passed Camera 203, Smart Devices 113, Network 221
+and panel 43 tests. It skipped seven optional Camera SDK cases and 20 Network
+native-worker/systemd cases. All three rollout playbooks passed syntax checks.
+Python 3.11 grammar and whitespace checks passed. A local loopback address
+comparison and the three read-only ARM64 address comparisons matched `ip`.
+No Go or JavaScript sources changed.
