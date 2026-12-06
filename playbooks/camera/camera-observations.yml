@@ -110,7 +110,7 @@
         dest: /etc/desk-camera/recording-policy/observations.json
         mode: '0600'
         backup: true
-      when: "'workers' in ansible_run_tags or 'all' in ansible_run_tags"
+      when: "'workers' in (ansible_run_tags | list) or 'all' in (ansible_run_tags | list)"
     - name: Validate snapshots without exposing raw camera information
       ansible.builtin.command:
         argv:
@@ -224,7 +224,7 @@
             a=json.load(o.open('http://'+ip+':18123/api/desk_cluster/ready',timeout=3))['observation_authority']
             assert a['guarded'] and a['before_native_setup'] and len(a['workloads'])==3 and a['owner_reads']>=3
             print('Owner status polling, early adapter and certified recovery 3/3: PASS')
-      when: "'core' in ansible_run_tags or 'all' in ansible_run_tags"
+      when: "'core' in (ansible_run_tags | list) or 'all' in (ansible_run_tags | list)"
       register: observations_certified
       until: observations_certified.rc == 0
       retries: 90
@@ -243,8 +243,8 @@
     run_once: false
     when: &id001
     - ansible_play_hosts | length == ansible_play_hosts_all | length
-    - ansible_run_tags | difference(['all']) | length == 0
-    - ansible_skip_tags | length == 0
+    - ansible_run_tags | list | difference(['all']) | length == 0
+    - ansible_skip_tags | list | length == 0
     - ansible_failed_task is not defined
     - ansible_play_hosts_all | map('extract', hostvars) | selectattr('ansible_failed_task', 'defined') | list | length == 0
   - name: Retain only recent and newest owned deployment backups

@@ -117,8 +117,8 @@
     run_once: false
     when: &id001
     - ansible_play_hosts | length == ansible_play_hosts_all | length
-    - ansible_run_tags | difference(['all']) | length == 0
-    - ansible_skip_tags | length == 0
+    - ansible_run_tags | list | difference(['all']) | length == 0
+    - ansible_skip_tags | list | length == 0
     - ansible_failed_task is not defined
     - ansible_play_hosts_all | map('extract', hostvars) | selectattr('ansible_failed_task', 'defined') | list | length == 0
   - name: Retain only recent and newest owned deployment backups

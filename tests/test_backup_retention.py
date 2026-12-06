@@ -184,7 +184,7 @@ class Integration(unittest.TestCase):
             self.assertEqual(post[1]['ansible.builtin.include_role']['name'],'desk_backup_retention')
             self.assertFalse(post[1]['run_once']);self.assertFalse(post[1]['ansible.builtin.include_role']['apply']['run_once'])
             self.assertIn('ansible_failed_task is not defined',post[1]['when'])
-            self.assertIn('ansible_skip_tags | length == 0',post[1]['when'])
+            self.assertIn('ansible_skip_tags | list | length == 0',post[1]['when'])
             self.assertTrue(set(post[1]['vars']['desk_backup_retention_scopes'])<=set(CATALOG))
         for spec in CATALOG.values():self.assertNotIn('/var/lib/',json.dumps(spec))
         https=yaml.safe_load((ROOT/'playbooks/https/caddy.yml').read_text())[-1]
