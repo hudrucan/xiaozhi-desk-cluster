@@ -6,11 +6,21 @@ After=desk-dns-sync-agent.service
 [Service]
 LogLevelMax=notice
 SyslogLevel=notice
-Type=oneshot
+Type={{ 'notify' if (desk_dns_pull_daemon_unit | default(false)) else 'oneshot' }}
 User=desk-dns-sync
 Group=desk-dns-sync
 Slice=desk-dnssync.slice
+{% if desk_dns_pull_daemon_unit | default(false) %}
+ExecStart=/usr/bin/python3 -B /usr/local/libexec/desk-dns/desk-dns-pull.py --interval {{ desk_dns_sync_interval }}
+Restart=on-failure
+RestartSec=5s
+NotifyAccess=main
+TimeoutStartSec=155
+TimeoutStopSec=120
+{% else %}
 ExecStart=/usr/bin/python3 /usr/local/libexec/desk-dns/desk-dns-sync.py pull
+TimeoutStartSec=120
+{% endif %}
 StateDirectory=desk-dns-sync
 StateDirectoryMode=0700
 CPUWeight=5
@@ -18,10 +28,14 @@ IOWeight=5
 MemoryMax=96M
 TasksMax=24
 LimitNOFILE=128
-TimeoutStartSec=120
 CapabilityBoundingSet=
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
 RestrictAddressFamilies=AF_UNIX AF_INET AF_NETLINK
+
+{% if desk_dns_pull_daemon_unit | default(false) %}
+[Install]
+WantedBy=multi-user.target
+{% endif %}

@@ -1,0 +1,46 @@
+---
+- name: Switch only the existing DNS pull scheduler
+  hosts: desk_dns
+  become: true
+  gather_facts: false
+  serial: 1
+  any_errors_fatal: true
+  tasks:
+    - name: Require an explicit scheduler selection
+      ansible.builtin.assert:
+        that:
+          - desk_dns_pull_daemon_enabled is defined
+          - desk_dns_pull_daemon_enabled is boolean
+          - desk_dns_sync_interval | default(30) | int >= 30
+
+    - name: Enable the persistent pull scheduler
+      ansible.builtin.include_role:
+        name: desk_dns
+        tasks_from: pull-daemon
+      when: desk_dns_pull_daemon_enabled and not ansible_check_mode
+
+    - name: Restore the legacy timer
+      when: not desk_dns_pull_daemon_enabled and not ansible_check_mode
+      block:
+        - name: Check the daemon unit exists
+          ansible.builtin.stat:
+            path: /etc/systemd/system/desk-dns-sync-pull.service
+          register: desk_dns_pull_installed
+
+        - name: Disable the persistent scheduler
+          ansible.builtin.systemd_service:
+            name: desk-dns-sync-pull.service
+            enabled: false
+            state: stopped
+          when: desk_dns_pull_installed.stat.exists
+
+        - name: Re-enable the normal pull timer
+          ansible.builtin.systemd_service:
+            name: desk-dns-sync.timer
+            enabled: true
+            state: started
+
+        - name: Run the original guarded pull immediately
+          ansible.builtin.systemd_service:
+            name: desk-dns-sync.service
+            state: started

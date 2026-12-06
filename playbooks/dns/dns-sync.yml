@@ -41,13 +41,18 @@
       until: desk_dns_initial_pull is succeeded
       retries: 3
       delay: 3
-      when: not ansible_check_mode
+      when: not ansible_check_mode and not (desk_dns_pull_daemon_enabled | default(false) | bool)
     - name: Enable periodic pull with automatic VIP source selection
       ansible.builtin.systemd_service:
         name: desk-dns-sync.timer
         state: started
         enabled: true
-      when: not ansible_check_mode
+      when: not ansible_check_mode and not (desk_dns_pull_daemon_enabled | default(false) | bool)
+    - name: Refresh the persistent scheduler after updating the policy boundary
+      ansible.builtin.include_role:
+        name: desk_dns
+        tasks_from: pull-daemon
+      when: not ansible_check_mode and (desk_dns_pull_daemon_enabled | default(false) | bool)
     - name: Read safe policy synchronization status
       ansible.builtin.command:
         argv: [/usr/bin/python3, '-c', "import json; s=json.load(open('/var/lib/desk-dns-sync/status.json')); assert s['state'] in ('origin','synced'); print(json.dumps(s))"]

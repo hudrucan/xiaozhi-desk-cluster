@@ -307,5 +307,73 @@ class PullTests(unittest.TestCase):
                 self.assertEqual(sync.legacy_pull(self.config), 1)
 
 
+class PullDaemonTests(unittest.TestCase):
+    def test_golden_requests_and_outcome_match_the_existing_cli(self):
+        import contextlib
+        import http.server
+        import io
+        from subprocess import run
+        import sys
+
+        requests = []
+        applied = []
+        class Policy(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                raw = self.rfile.read(int(self.headers['Content-Length']))
+                requests.append((self.path, self.headers['Authorization'], json.loads(raw)))
+                if self.server.can_apply:
+                    applied.append('certified-policy')
+                self.send_response(200 if self.server.can_apply else 503)
+                self.end_headers()
+                self.wfile.write(b'{}')
+            def log_message(self, *args):
+                pass
+
+        daemon = load('desk_dns_pull')
+        with http.server.HTTPServer(('127.0.0.1', 0), Policy) as server, tempfile.TemporaryDirectory() as tmp:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                cfg = Path(tmp)/'sync.json'
+                cfg.write_text(json.dumps(dict(port=server.server_port,username='synthetic',
+                                               password='fixture',adguard='http://127.0.0.1:1')))
+                for supported in (False, True):
+                    server.can_apply = supported
+                    old = run([sys.executable,'-B',sync.__file__,'pull','--config',str(cfg)],
+                              capture_output=True,text=True,check=False,timeout=5)
+                    old_request = requests.pop()
+                    old_effect = list(applied)
+                    applied.clear()
+                    output = io.StringIO()
+                    with contextlib.redirect_stdout(output):
+                        actual = daemon.pull_once(cfg,sync.pull)
+                    self.assertEqual((actual, output.getvalue()), (old.returncode, old.stdout))
+                    self.assertEqual(requests.pop(), old_request)
+                    self.assertEqual(applied, old_effect)
+                    applied.clear()
+            finally:
+                server.shutdown()
+                thread.join()
+
+    def test_retry_reads_new_config_and_signals_ready_only_after_success(self):
+        daemon = load('desk_dns_pull')
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Path(tmp)/'sync.json'
+            cfg.write_text('{"generation":1}')
+            calls = []
+            delays = []
+            def wait(seconds):
+                delays.append(seconds)
+                if len(delays)==2:
+                    cfg.write_text('{"generation":2}')
+                return len(delays)==3
+            from types import SimpleNamespace
+            daemon.loop(cfg,30,SimpleNamespace(wait=wait),
+                        lambda config: calls.append(config['generation']) or (config['generation']==1),
+                        lambda: calls.append('ready'),jitter=lambda *args:2)
+            self.assertEqual(calls,[1,2,'ready'])
+            self.assertEqual(delays,[0,32,32])
+
+
 if __name__ == '__main__':
     unittest.main()

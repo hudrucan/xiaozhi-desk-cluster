@@ -1,0 +1,81 @@
+---
+- name: Check old timer and current policy boundary
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - /etc/systemd/system/desk-dns-sync.timer
+    - /etc/systemd/system/desk-dns-sync.service
+    - /etc/desk-dns/sync-agent.json
+    - /usr/local/libexec/desk-dns/desk-dns-sync.py
+  register: desk_dns_pull_inputs
+
+- name: Require an existing policy sync installation
+  ansible.builtin.assert:
+    that: item.stat.isreg | default(false)
+  loop: "{{ desk_dns_pull_inputs.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Install the pull scheduler
+  ansible.builtin.copy:
+    src: desk_dns_pull.py
+    dest: /usr/local/libexec/desk-dns/desk-dns-pull.py
+    owner: root
+    group: root
+    mode: '0755'
+  register: desk_dns_pull_scheduler
+
+- name: Install the persistent pull unit using the existing DNS sync sandbox
+  ansible.builtin.template:
+    src: desk-dns-sync.service.j2
+    dest: /etc/systemd/system/desk-dns-sync-pull.service
+    owner: root
+    group: root
+    mode: '0644'
+  vars:
+    desk_dns_pull_daemon_unit: true
+  register: desk_dns_pull_unit
+
+- name: Switch pull schedulers
+  block:
+    - name: Disable the old timer
+      ansible.builtin.systemd_service:
+        name: desk-dns-sync.timer
+        state: stopped
+        enabled: false
+
+    - name: Let the current legacy reconciliation complete before starting the daemon
+      ansible.builtin.command: systemctl show -p ActiveState --value desk-dns-sync.service
+      register: desk_dns_pull_idle
+      until: desk_dns_pull_idle.stdout in ['inactive', 'failed']
+      retries: 65
+      delay: 2
+      changed_when: false
+
+    - name: Enable the persistent pull unit
+      ansible.builtin.systemd_service:
+        name: desk-dns-sync-pull.service
+        enabled: true
+        daemon_reload: true
+        state: "{{ 'restarted' if desk_dns_pull_unit.changed or desk_dns_pull_scheduler.changed or (desk_dns_sync_scripts.changed | default(false)) else 'started' }}"
+
+    - name: Require the pull daemon to remain active
+      ansible.builtin.command: systemctl is-active desk-dns-sync-pull.service
+      changed_when: false
+
+  rescue:
+    - name: Disable the persistent scheduler candidate
+      ansible.builtin.systemd_service:
+        name: desk-dns-sync-pull.service
+        enabled: false
+        state: stopped
+        daemon_reload: true
+
+    - name: Restore the periodic pull timer
+      ansible.builtin.systemd_service:
+        name: desk-dns-sync.timer
+        enabled: true
+        state: started
+
+    - ansible.builtin.fail:
+        msg: Persistent pull activation failed. The legacy timer was restored.
