@@ -112,6 +112,34 @@ class MonitoringTests(unittest.TestCase):
         self.assertEqual(rerun.count('use_backend desk_network '),1)
         self.assertIn('path_beg /dns /monitor /network /vpn',rerun)
 
+    def test_legacy_interleaving_is_normalized_without_hiding_route_drift(self):
+        settings = (
+            'frontend xiaozhi_settings\n'
+            '# BEGIN DESK NETWORK ROUTE\n'
+            '    http-request redirect location /network/ code 302 if { path /network }\n'
+            '    use_backend desk_network if { path_beg /network/ }\n'
+            '# END DESK NETWORK ROUTE\n'
+            '# BEGIN DESK VPN UI ROUTE\n'
+            '    http-request redirect location /vpn/ code 302 if { path /vpn }\n'
+            '    use_backend desk_vpn_ui if { path_beg /vpn/ }\n'
+            '# END DESK VPN UI ROUTE\n'
+            '    default_backend xiaozhi_control_planes\n'
+        )
+        camera_switch = '    use_backend desk_camera_delivery_deskb1x if { path_beg /desk-camera-media/v1/deskb1x/ }\n'
+        camera_deny = '    http-request deny if { path_beg /desk-camera-media/ } !{ path_reg ^/desk-camera-media/v1/ }\n'
+        old = (settings + '# BEGIN DESK HOME ASSISTANT\nfrontend desk_homeassistant_ui\n'
+               + camera_switch + camera_deny + '    default_backend desk_homeassistant_core\n'
+               '# END DESK HOME ASSISTANT\n'
+               '# BEGIN DESK VPN UI BACKEND\nbackend desk_vpn_ui\n# END DESK VPN UI BACKEND\n'
+               '# BEGIN DESK NETWORK BACKEND\nbackend desk_network\n# END DESK NETWORK BACKEND\n')
+        updated = proxy.candidate(old, 'backend desk_monitoring_hubs\n')
+        self.assertLess(updated.index(camera_deny), updated.index(camera_switch))
+        self.assertLess(updated.index('path /vpn }'), updated.index('use_backend desk_network'))
+        self.assertEqual(probe.normalize_config(updated), probe.normalize_config(old))
+        drift = updated.replace('use_backend desk_network if { path_beg /network/ }',
+                                'use_backend desk_network if { path_beg / }')
+        self.assertNotEqual(probe.normalize_config(drift), probe.normalize_config(old))
+
     def test_only_monitoring_haproxy_changes_are_allowed(self):
         snapshot = {'units': {'keepalived': {'MainPID': '1', 'ActiveState': 'active'}}, 'digests': {'/etc/haproxy/haproxy.cfg': 'old', '/etc/resolv.conf': 'same'}, 'haproxy_base': 'same'}
         new = {**snapshot, 'digests': {**snapshot['digests'], '/etc/haproxy/haproxy.cfg': 'new'}}

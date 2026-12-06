@@ -12,6 +12,15 @@ HTTPS_END = '# END DESK HTTPS\n'
 HTTPS_PREPARED = HTTPS_BEGIN + '# Local listeners prepared; public TLS is not enabled.\n' + HTTPS_END
 
 
+def order_camera_request(config):
+    # Migrate the old generated HA fragment when a partial install reuses it.
+    return re.sub(
+        r'((?:    use_backend desk_camera_delivery_[^\n]+\n)+)'
+        r'(    http-request deny if \{ path_beg /desk-camera-media/ \} [^\n]+\n)'
+        r'(?=    default_backend desk_homeassistant_core\n)',
+        r'\2\1', config)
+
+
 def https_fragment(config):
     config = config.rstrip() + '\n'
     blocks = re.findall(r'^# BEGIN DESK HTTPS\n.*?^# END DESK HTTPS\n', config,
@@ -28,7 +37,7 @@ def https_candidate(current, fragment=None):
     clients cannot send PROXY headers to the existing TCP binds. Caddy owns the
     sockets, and the second ntfy hop accepts identity only from cluster peers.
     """
-    current = current.rstrip() + '\n'
+    current = order_camera_request(current.rstrip() + '\n')
     active = https_fragment(current) if fragment is None else fragment.rstrip() + '\n' if fragment else ''
     if active and (https_fragment(active) != active or ('frontend desk_https\n' not in active and active != HTTPS_PREPARED)):
         raise ValueError('Invalid HTTPS fragment')
@@ -89,7 +98,7 @@ def https_candidate(current, fragment=None):
 
 def full_candidate(current, rendered):
     """A full ingress or HA rerun must retain the installed HTTPS activation."""
-    return https_candidate(rendered, https_fragment(current)) if https_fragment(current) else rendered
+    return https_candidate(rendered, https_fragment(current)) if https_fragment(current) else order_camera_request(rendered)
 
 POLL_LOGGING = ('    http-request set-var(txn.desk_poll) bool(true) if { path_beg /api/ } or { path_reg ^/[^/]+/api/ }\n'
                 '    http-response set-log-level silent if { var(txn.desk_poll) -m bool } { status 200:299 }\n')
@@ -153,7 +162,6 @@ def candidate(current, backend, dns_backend=None, dashboard_backend=None, vpn_ba
     if current.count('    default_backend xiaozhi_control_planes\n') != 1:
         raise ValueError('Unexpected Settings frontend')
     anchor = '    default_backend xiaozhi_control_planes\n'
-    # Insert monitoring after an existing DNS block; preserve it on monitoring-only reruns.
     route = ROUTE.replace('    http-request redirect location /monitor/ code 302 if { path /monitor }\n', '') if dns_backend is not None else ROUTE
     dns_route = DNS_ROUTE
     # Capture the original method/path before any backend rewrites. Keep the
@@ -175,7 +183,16 @@ def candidate(current, backend, dns_backend=None, dashboard_backend=None, vpn_ba
         dns_route = dns_route.replace('path_beg /dns /monitor', 'path_beg /dns /monitor /network')
     network_route = ('# BEGIN DESK NETWORK ROUTE\n    http-request redirect location /network/ code 302 if { path /network }\n    use_backend desk_network if { path_beg /network/ }\n# END DESK NETWORK ROUTE\n') if network_backend is not None else ''
     vpn_route = ('# BEGIN DESK VPN UI ROUTE\n    http-request redirect location /vpn/ code 302 if { path /vpn }\n    use_backend desk_vpn_ui if { path_beg /vpn/ }\n# END DESK VPN UI ROUTE\n') if vpn_backend is not None else ''
-    updated = current.replace(anchor, network_route + vpn_route + (dns_route if dns_backend is not None else '') + route + anchor) + (
+    requests, switches = [], []
+    for block in (network_route, vpn_route, dns_route if dns_backend is not None else '', route):
+        if not block:
+            continue
+        begin, *rules, end = block.splitlines(keepends=True)
+        for target, switching in ((requests, False), (switches, True)):
+            lines = [line for line in rules if line.startswith('    use_backend ') == switching]
+            if lines:
+                target.extend((begin, *lines, end))
+    updated = current.replace(anchor, ''.join(requests + switches) + anchor) + (
         '# BEGIN DESK MONITORING BACKEND\n' + backend.rstrip() + '\n# END DESK MONITORING BACKEND\n')
     if dns_backend is not None:
         updated += '# BEGIN DESK DNS UI BACKEND\n' + dns_backend.rstrip() + '\n# END DESK DNS UI BACKEND\n'
@@ -185,7 +202,7 @@ def candidate(current, backend, dns_backend=None, dashboard_backend=None, vpn_ba
         updated += '# BEGIN DESK VPN UI BACKEND\n' + vpn_backend.rstrip() + '\n# END DESK VPN UI BACKEND\n'
     if network_backend is not None:
         updated += '# BEGIN DESK NETWORK BACKEND\n' + network_backend.rstrip() + '\n# END DESK NETWORK BACKEND\n'
-    return https_candidate(updated, https_config) if https_config is not None or https_fragment(updated) else updated
+    return https_candidate(updated, https_config) if https_config is not None or https_fragment(updated) else order_camera_request(updated)
 
 
 def install(backend=None, dns_backend=None, reload_page=False, dashboard_backend=None, vpn_backend=None, network_backend=None, ntfy_config=None, https_config=None, full_config=None, validate_only=False, defer_reload=False):

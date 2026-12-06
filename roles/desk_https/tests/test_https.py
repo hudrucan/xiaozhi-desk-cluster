@@ -27,7 +27,7 @@ ha = load('https_ha_composer', 'roles/desk_homeassistant/files/install_proxy.py'
 probe = load('https_probe', 'roles/desk_https/files/probe.py')
 
 
-def render(node='deskb1x'):
+def render(node='deskb1x', **overrides):
     nodes = ['deskb1x','deskb2x','deskb3x']
     values = yaml.safe_load((ROOT/'roles/desk_https/defaults/main.yml').read_text())
     values.update(yaml.safe_load((ROOT/'group_vars/deskboxes.yml').read_text()))
@@ -36,6 +36,7 @@ def render(node='deskb1x'):
         inventory_hostname=node, desk_repo_root=str(ROOT), cluster_ip=f'10.10.10.{11+nodes.index(node)}',
         desk_https_acme_email='fixture@example.com', xiaozhi_ingress_vip='192.168.1.186', xiaozhi_ingress_port=80,
         xiaozhi_ingress_stats_socket='/run/xiaozhi-haproxy.sock', xiaozhi_ingress_backend_port=8004, desk_dns_vip='192.168.1.250', desk_ntfy_vip='192.168.1.186')
+    values.update(overrides)
     env = jinja2.Environment(undefined=jinja2.StrictUndefined, trim_blocks=True, lstrip_blocks=True, keep_trailing_newline=True)
     env.filters['to_json'] = json.dumps
     env.filters['b64decode'] = lambda v:base64.b64decode(v).decode()
@@ -46,6 +47,28 @@ def render(node='deskb1x'):
 
 
 class HTTPS(unittest.TestCase):
+    def test_requests_precede_backend_switches_in_rendered_and_composed_ingress(self):
+        for unified in (False, True):
+            main, fragment, _ = render(xiaozhi_ingress_unified_ui_enabled=unified,
+                                       xiaozhi_ingress_monitoring_enabled=True,
+                                       desk_network_enabled=True, desk_vpn_ui_enabled=True,
+                                       desk_homeassistant_enabled=True)
+            active = proxy.https_candidate(main, fragment)
+            updated = proxy.candidate(active, 'backend desk_monitoring_hubs\n')
+            self.assertEqual(proxy.candidate(updated, 'backend desk_monitoring_hubs\n'), updated)
+            for cfg in (main, active, updated):
+                switched = False
+                for line in cfg.splitlines():
+                    if line.startswith(('frontend ', 'listen ', 'backend ')):
+                        switched = False
+                    elif line.strip().startswith(('use_backend ', 'default_backend ')):
+                        switched = True
+                    elif line.strip().startswith('http-request '):
+                        self.assertFalse(switched, line)
+            settings = main.split('frontend xiaozhi_settings\n')[1].split('\nbackend ')[0]
+            self.assertIn('    option httplog\n', settings)
+            self.assertNotIn('    option httplog\n', main.split('frontend xiaozhi_settings\n')[0])
+
     def test_local_bindings_keep_source_acls_and_do_not_publish_private_ports(self):
         for node in ['deskb1x','deskb2x','deskb3x']:
             current, fragment, caddy = render(node)

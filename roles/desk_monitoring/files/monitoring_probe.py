@@ -24,7 +24,21 @@ def normalize_config(text):
     for marker in MARKERS:
         text = re.sub(r'^# BEGIN DESK ' + marker + r'\n.*?^# END DESK ' + marker + r'\n', '', text,
                       flags=re.MULTILINE | re.DOTALL)
-    return text
+    # Compare the protected routes in HAProxy's execution order. Network/VPN
+    # rules keep their bytes and relative priority when their markers split.
+    text = re.sub(r'^# (?:BEGIN|END) DESK (?:NETWORK|VPN UI) ROUTE\n', '', text, flags=re.M)
+    anchor = '    default_backend xiaozhi_control_planes\n'
+    switches = r'^    use_backend desk_(?:network|vpn_ui) [^\n]+\n'
+    before, sep, after = text.partition(anchor)
+    if sep:
+        routes = re.findall(switches, before, flags=re.M)
+        text = re.sub(switches, '', before, flags=re.M) + ''.join(routes) + sep + after
+    # The legacy generated camera deny was already evaluated before these switches.
+    return re.sub(
+        r'((?:    use_backend desk_camera_delivery_[^\n]+\n)+)'
+        r'(    http-request deny if \{ path_beg /desk-camera-media/ \} [^\n]+\n)'
+        r'(?=    default_backend desk_homeassistant_core\n)',
+        r'\2\1', text)
 
 
 def voice_is_off():

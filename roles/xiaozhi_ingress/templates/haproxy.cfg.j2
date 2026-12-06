@@ -8,13 +8,13 @@ global
 defaults
     mode http
     log global
-    option httplog
     timeout connect 3s
     timeout client 60s
     timeout server 60s
     timeout check 3s
 
 frontend xiaozhi_settings
+    option httplog
     bind {{ xiaozhi_ingress_vip }}:{{ xiaozhi_ingress_port }}
     # Private encrypted peer operations never traverse the management frontend.
     http-request deny deny_status 404 if { path_beg /internal/ }
@@ -33,6 +33,27 @@ frontend xiaozhi_settings
 {% if xiaozhi_ingress_monitoring_enabled | default(false) %}
     http-request redirect location /monitor/ code 302 if { path /monitor }
 {% endif %}
+# END DESK DNS UI ROUTE
+{% endif %}
+{% if (xiaozhi_ingress_monitoring_enabled | default(false)) and not (xiaozhi_ingress_unified_ui_enabled | default(false)) %}
+# BEGIN DESK MONITORING ROUTE
+    http-request set-var(txn.desk_poll) bool(true) if { path_beg /api/ } or { path_reg ^/[^/]+/api/ }
+    http-response set-log-level silent if { var(txn.desk_poll) -m bool } { status 200:299 }
+    http-request redirect location /monitor/ code 302 if { path /monitor }
+# END DESK MONITORING ROUTE
+{% endif %}
+{% if desk_network_enabled | default(false) %}
+# BEGIN DESK NETWORK ROUTE
+    http-request redirect location /network/ code 302 if { path /network }
+# END DESK NETWORK ROUTE
+{% endif %}
+{% if desk_vpn_ui_enabled | default(false) %}
+# BEGIN DESK VPN UI ROUTE
+    http-request redirect location /vpn/ code 302 if { path /vpn }
+# END DESK VPN UI ROUTE
+{% endif %}
+{% if xiaozhi_ingress_unified_ui_enabled | default(false) %}
+# BEGIN DESK DNS UI ROUTE
 {% if desk_dashboard_enabled | default(false) %}
 {% if desk_node_control_enabled | default(false) %}
     use_backend desk_node_control if { path /api/cluster/operations /api/cluster/operations/prepare /api/cluster/operations/reboot /api/cluster/operations/resume /api/cluster/operations/xiaozhi-power /api/cluster/operations/xiaozhi-power/prepare }
@@ -44,25 +65,16 @@ frontend xiaozhi_settings
 {% endif %}
 {% if xiaozhi_ingress_monitoring_enabled | default(false) %}
 # BEGIN DESK MONITORING ROUTE
-{% if not (xiaozhi_ingress_unified_ui_enabled | default(false)) %}
-    http-request set-var(txn.desk_poll) bool(true) if { path_beg /api/ } or { path_reg ^/[^/]+/api/ }
-    http-response set-log-level silent if { var(txn.desk_poll) -m bool } { status 200:299 }
-{% endif %}
-{% if not (xiaozhi_ingress_unified_ui_enabled | default(false)) %}
-    http-request redirect location /monitor/ code 302 if { path /monitor }
-{% endif %}
     use_backend desk_monitoring_hubs if { path_beg /monitor/ }
 # END DESK MONITORING ROUTE
 {% endif %}
 {% if desk_network_enabled | default(false) %}
 # BEGIN DESK NETWORK ROUTE
-    http-request redirect location /network/ code 302 if { path /network }
     use_backend desk_network if { path_beg /network/ }
 # END DESK NETWORK ROUTE
 {% endif %}
 {% if desk_vpn_ui_enabled | default(false) %}
 # BEGIN DESK VPN UI ROUTE
-    http-request redirect location /vpn/ code 302 if { path /vpn }
     use_backend desk_vpn_ui if { path_beg /vpn/ }
 # END DESK VPN UI ROUTE
 {% endif %}
