@@ -28,6 +28,10 @@ desk_monitoring_sync_source: deskb1x
 
 # Native readiness probes retain the existing checks and VRRP timing.
 desk_healthcheck_native_enabled: true
+# Resident Rust daemons replace short Python timers (Task 55).
+desk_peer_arp_native_enabled: true
+desk_wifi_watch_native_enabled: true
+desk_dns_pull_daemon_enabled: true
 
 # Read-only overview at the shared management VIP; metadata stays in RAM.
 desk_dashboard_enabled: true
