@@ -28,7 +28,7 @@ backend desk_homeassistant_core
     http-request set-timeout server 15m if { path_beg /api/desk_cluster/recording/ }
     timeout tunnel 1h
 {% for node in groups['deskboxes'] | sort %}
-    server {{ node }} {{ hostvars[node].cluster_ip }}:18123 check port 20223 inter 3s fall 2 rise 1
+    server {{ node }} {{ hostvars[node].cluster_ip }}:18123 check port 20223 inter 5s fastinter 1s downinter 3s fall 2 rise 1
 {% endfor %}
 
 {% for node in groups['deskboxes'] | sort %}

@@ -12,6 +12,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -33,6 +34,7 @@ func statsReady(payload []byte, expected []string) bool {
 		wanted[node] = true
 	}
 	reader := csv.NewReader(bytes.NewReader(bytes.TrimPrefix(payload, []byte("# "))))
+	reader.ReuseRecord = true
 	header, err := reader.Read()
 	if err != nil {
 		return false
@@ -322,6 +324,8 @@ func run(args []string) error {
 }
 
 func main() {
+	// The short-lived probes perform one serialized check.
+	runtime.GOMAXPROCS(1)
 	if err := run(os.Args[1:]); err != nil {
 		os.Exit(1)
 	}

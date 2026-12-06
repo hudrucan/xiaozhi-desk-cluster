@@ -183,3 +183,13 @@ func TestCurrentVIPPreference(t *testing.T) {
 		}
 	}
 }
+
+func BenchmarkIngressStats(b *testing.B) {
+	payload := []byte(healthyCSV + strings.Repeat("other_backend,other_node,DOWN\n", 120))
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		if !statsReady(payload, members) {
+			b.Fatal("healthy stats rejected")
+		}
+	}
+}

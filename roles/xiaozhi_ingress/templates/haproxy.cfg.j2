@@ -1,5 +1,6 @@
 # Managed by Ansible; VIP is a deployment snapshot of Cloud desired state.
 global
+    spread-checks 2
     log /dev/log local0
     user haproxy
     group haproxy
@@ -165,7 +166,7 @@ backend desk_network
     http-check expect status 200
     timeout server 60s
 {% for node in groups['deskboxes'] | sort %}
-    server {{ node }} {{ hostvars[node].cluster_ip }}:20213 check inter 3s fall 2 rise 1
+    server {{ node }} {{ hostvars[node].cluster_ip }}:20213 check inter 5s fastinter 1s downinter 3s fall 2 rise 1
 {% endfor %}
 # END DESK NETWORK BACKEND
 {% endif %}

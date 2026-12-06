@@ -17,5 +17,5 @@ backend desk_network
     http-check expect status 200
     timeout server 60s
 {% for node in groups['deskboxes'] | sort %}
-    server {{ node }} {{ hostvars[node].cluster_ip }}:20213 check inter 3s fall 2 rise 1
+    server {{ node }} {{ hostvars[node].cluster_ip }}:20213 check inter 5s fastinter 1s downinter 3s fall 2 rise 1
 {% endfor %}
