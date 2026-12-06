@@ -2,6 +2,19 @@
 - name: Install the optional read-only dashboard on symmetric existing nodes
   when: desk_dashboard_enabled | default(false) | bool and not ansible_check_mode
   block:
+    - name: Require the power boot gate to be staged outside the dashboard rollout
+      when:
+        - desk_node_control_enabled | default(false) | bool
+        - desk_xiaozhi_power_enabled | default(false)
+      block:
+        - name: Inspect the existing voice boot gate
+          ansible.builtin.stat:
+            path: /etc/systemd/system/xiaozhi-worker.service.d/desk-power.conf
+          register: dashboard_power_gate
+        - name: Stop before publishing if controller staging is pending
+          ansible.builtin.assert:
+            that: dashboard_power_gate.stat.isreg | default(false)
+            fail_msg: Stage the three controllers and boot gates with playbooks/dashboard/node-control.yml first.
     - name: Require explicit three-node membership and private bind addresses
       ansible.builtin.assert:
         that:

@@ -68,9 +68,9 @@ the VIP verifies only the selected backend, not every replica.
 
 [ntfy-netalertx.yml](../playbooks/notifications/ntfy-netalertx.yml) verifies the dedicated `desk-netalertx` write-only `desk-events` publisher before applying NetAlertX integration.
 
-`desk-beszel`, `desk-homeassistant` and `desk-smart-devices` each use a separate
+`desk-beszel`, `desk-homeassistant`, `desk-smart-devices` and `desk-xiaozhi-power` each use a separate
 write-only token for `desk-events`, stored in ignored
-`secret/ntfy/publishers.json` under `beszel`, `homeassistant` and `smart_devices`,
+`secret/ntfy/publishers.json` under `beszel`, `homeassistant`, `smart_devices` and `xiaozhi_power`,
 respectively. Issue or revoke them through the administrative quorum API.
 
 ```sh

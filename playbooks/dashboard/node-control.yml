@@ -1,0 +1,71 @@
+---
+# First stage with --skip-tags xiaozhi_power_boot_gate. After all three
+# controllers agree on On, rerun with --tags xiaozhi_power_boot_gate.
+- name: Stage the node action controller independently of dashboard routing
+  hosts: deskboxes
+  become: true
+  gather_facts: false
+  order: inventory
+  serial: 1
+  any_errors_fatal: true
+  pre_tasks:
+    - name: Require the full existing cluster and explicit controller enablement
+      ansible.builtin.assert:
+        that:
+          - ansible_play_hosts_all == ['deskb1x', 'deskb2x', 'deskb3x']
+          - desk_node_control_enabled | default(false) | bool
+          - not ansible_check_mode
+          - >-
+            ('xiaozhi_power_boot_gate' in (ansible_skip_tags | list) and (ansible_run_tags | list) == ['all'])
+            or ((ansible_run_tags | list) == ['xiaozhi_power_boot_gate'] and (ansible_skip_tags | list) == [])
+        fail_msg: Use the full inventory and select controller staging or boot gates as documented.
+      tags: [always]
+    - name: Read the verified Xiaozhi pause marker
+      ansible.builtin.stat:
+        path: /run/desk-node-maintenance/xiaozhi-power-paused
+      register: node_control_xiaozhi_paused
+      tags: [always]
+    - name: Require a healthy existing voice runtime on the target unless Xiaozhi is verified Off
+      ansible.builtin.command:
+        argv: [systemctl, is-active, "{{ item }}"]
+      loop: [xiaozhi-worker, xiaozhi-core, xiaozhi-mqtt-gateway, xiaozhi-runtime-apply]
+      register: node_control_voice_state
+      changed_when: false
+      failed_when: >-
+        node_control_voice_state.stdout != 'active'
+        and not (node_control_xiaozhi_paused.stat.exists and node_control_voice_state.stdout == 'inactive')
+      tags: [always]
+    - name: Read the applied dashboard membership and port
+      ansible.builtin.slurp:
+        src: /etc/desk-dashboard/config.json
+      register: node_control_dashboard
+    - name: Reuse the applied dashboard membership and port
+      ansible.builtin.set_fact:
+        dashboard_members: "{{ (node_control_dashboard.content | b64decode | from_json).members }}"
+        desk_dashboard_port: "{{ (node_control_dashboard.content | b64decode | from_json).port }}"
+    - name: Require converged On before adding the persistent boot gate
+      ansible.builtin.uri:
+        url: "http://{{ cluster_ip }}:{{ desk_node_control_port | default(8011) }}/api/cluster/operations/xiaozhi-power"
+        use_proxy: false
+        follow_redirects: none
+        timeout: 5
+      register: node_control_power
+      until:
+        - node_control_power.status == 200
+        - node_control_power.json.state == 'on'
+        - node_control_power.json.result == 'done'
+        - node_control_power.json.nodes.keys() | sort == groups['deskboxes'] | sort
+      retries: 15
+      delay: 2
+      tags: [never, xiaozhi_power_boot_gate]
+    - name: Require the local admission marker before loading the boot gate
+      ansible.builtin.stat:
+        path: /run/desk-node-maintenance/xiaozhi-power-on
+      register: node_control_admission
+      tags: [never, xiaozhi_power_boot_gate]
+    - name: Stop if local startup admission is absent
+      ansible.builtin.assert:
+        that: node_control_admission.stat.isreg | default(false)
+      tags: [never, xiaozhi_power_boot_gate]
+  roles:
+    - desk_node_control

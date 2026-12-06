@@ -36,6 +36,8 @@ desk_dashboard_client_url: http://192.168.1.128:8080/
 # Explicit same-origin, confirmed per-node reboot actions; telemetry stays read-only.
 desk_node_control_enabled: true
 desk_node_control_port: 8011
+# Shared by the node controller and every cluster dashboard render.
+desk_xiaozhi_power_enabled: true
 
 # Combined workers are deployed; retain activity icons on panel-only reruns.
 xiaozhi_panel_worker_activity_enabled: true

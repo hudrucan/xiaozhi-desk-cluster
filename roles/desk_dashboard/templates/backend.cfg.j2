@@ -23,6 +23,7 @@ backend desk_node_control
     option redispatch
     retry-on conn-failure empty-response 502 503 504
     http-request disable-l7-retry unless METH_GET
+    http-request set-timeout server 60s if METH_POST { path /api/cluster/operations/xiaozhi-power }
     timeout server 25s
     option httpchk
     http-check send meth GET uri /health ver HTTP/1.1 hdr Host localhost

@@ -1,7 +1,10 @@
 import copy
 import importlib.util
+import json
 from pathlib import Path
+import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT=Path(__file__).resolve().parents[1]
 REPO=ROOT.parents[1]
@@ -56,6 +59,76 @@ class UITests(unittest.TestCase):
         guard.guard(before,copy.deepcopy(before))
         for current in ({**before,'dns_policy':'changed'}, {**before,'units':{}}):
             with self.assertRaises(ValueError):guard.guard(before,current)
+
+    def test_guards_accept_clean_voice_off_and_still_freeze_runtime(self):
+        monitoring = load('monitoring_probe', REPO/'roles/desk_monitoring/files/monitoring_probe.py')
+        native = load('rollout_guard', REPO/'roles/desk_healthcheck/files/rollout_guard.py')
+        with tempfile.TemporaryDirectory() as tmp:
+            def local(path):
+                return Path(tmp)/str(path).lstrip('/')
+
+            files = {
+                '/etc/resolv.conf': '',
+                '/etc/xiaozhi-ingress.json': '{"vip":"192.168.1.186"}',
+                '/etc/haproxy/haproxy.cfg': '',
+                '/etc/haproxy/xiaozhi-mqtt.cfg': '',
+                '/etc/keepalived/keepalived.conf': '',
+                '/etc/desk-dns/public.json': '{"vip":"192.168.1.250","nodes":{"b1":{"management":"192.168.1.101"}}}',
+                '/etc/desk-dns/vip.json': '{"vip":"192.168.1.250"}',
+                '/etc/desk-dns/election.json': '{}',
+                '/etc/desk-dns/ui-haproxy.cfg': '    http-request deny unless { src 192.168.1.0/24 127.0.0.1 }\n',
+                '/etc/desk-dns/keepalived.conf': '',
+                '/etc/desk-dns/dnsdist.conf': '',
+                '/var/lib/desk-adguard/adguard-home.yaml': 'dns: {}\n',
+            }
+            for path, content in files.items():
+                local(path).parent.mkdir(parents=True, exist_ok=True)
+                local(path).write_text(content)
+            for module, snapshot in ((guard, guard.state), (monitoring, monitoring.state), (native, native.snapshot)):
+                with self.subTest(module=module.__name__):
+                    marker, journal = local(module.PAUSE_MARKER), local(module.POWER_JOURNAL)
+                    marker.parent.mkdir(parents=True, exist_ok=True)
+                    journal.parent.mkdir(parents=True, exist_ok=True)
+                    states = dict.fromkeys(module.PAUSABLE, ('inactive', '0'))
+                    certified = {'revision': 1, 'value': {'xiaozhi_power': 'off'}, 'accepted': None,
+                                 'certificate': [{'node': 'deskb1x'}, {'node': 'deskb2x'}]}
+
+                    def check_output(command, **kwargs):
+                        if command[0] == 'ip':
+                            return '[]'
+                        state, pid = states.get(command[2], ('active', '42'))
+                        return f'MainPID={pid}\nActiveState={state}\n'
+
+                    with patch.object(module, 'Path', side_effect=local), \
+                         patch.object(module, 'PAUSE_MARKER', marker), \
+                         patch.object(module, 'POWER_JOURNAL', journal), \
+                         patch.object(module.subprocess, 'check_output', side_effect=check_output):
+                        journal.write_text(json.dumps(certified))
+                        with self.assertRaises(ValueError):
+                            snapshot()
+                        marker.touch()
+                        for invalid in ({**certified, 'value': {'xiaozhi_power': 'on'}},
+                                        {**certified, 'accepted': {}}, {**certified, 'certificate': []}):
+                            journal.write_text(json.dumps(invalid))
+                            with self.assertRaises(ValueError):
+                                snapshot()
+                        journal.write_text(json.dumps(certified))
+                        before = snapshot()
+                        for unit in module.PAUSABLE:
+                            self.assertEqual(before['units'][unit], {'ActiveState': 'inactive', 'MainPID': '0'})
+                        if module is not native:
+                            module.guard(before, snapshot())
+                            states['xiaozhi-core'] = ('active', '43')
+                            with self.assertRaises(ValueError):
+                                module.guard(before, snapshot())
+                        for unit, state in (('nats-server', ('inactive', '0')),
+                                            ('xiaozhi-core', ('failed', '0')),
+                                            ('xiaozhi-core', ('inactive', '43'))):
+                            states[unit] = state
+                            with self.assertRaises(ValueError):
+                                snapshot()
+                            states.pop(unit)
+                    marker.unlink()
 
     def test_https_base_excludes_only_suffixed_blocks(self):
         protected='frontend ordinary\n    bind 192.168.1.186:80\n    acl management src 192.168.1.0/24\n'

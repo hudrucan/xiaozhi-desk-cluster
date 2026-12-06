@@ -1,6 +1,10 @@
 """Offline checks for entrypoint, inventory and controller path resolution."""
-import unittest
+import os
 from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
 
 import yaml
 from ansible import constants
@@ -42,6 +46,71 @@ class PlaybookLayoutTests(unittest.TestCase):
             self.assertEqual(values[key], value, key)
         self.assertEqual(values['desk_pi_panel_enabled'], 'true')
         self.assertNotIn('deskboxes', values['group_names'])
+
+    @unittest.skipUnless(shutil.which('ansible-playbook'), 'Ansible required')
+    def test_cluster_inventory_enables_power_for_page_and_controller(self):
+        def render(role, template):
+            path = ROOT / 'roles' / role / 'templates' / template
+            return f'lookup("ansible.builtin.template", "{path}", convert_data=False)'
+
+        page = render('desk_ui', 'index.html.j2')
+        config = render('desk_node_control', 'config.json.j2')
+        service = render('desk_node_control', 'desk-node-control.service.j2')
+        play = {
+            'hosts': 'deskboxes', 'connection': 'local', 'gather_facts': False,
+            'vars': {
+                'dashboard_members': [], 'desk_dashboard_port': 8010,
+                'node_control_key': 'a' * 64,
+                'node_control_public_host': {'stdout': '192.168.1.186'},
+                'xiaozhi_power_publishers': {'xiaozhi_power': 'b' * 32},
+            },
+            'tasks': [{'ansible.builtin.assert': {'that': [
+                'desk_xiaozhi_power_enabled is sameas true',
+                f"""'id="xiaozhi-power-toggle"' in {page}""",
+                f'({config} | from_json).xiaozhi_power_enabled is sameas true',
+                f"'ReadWritePaths=/run/systemd/system' in {service}",
+            ]}}],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = Path(tmp) / 'power.yml'
+            fixture.write_text(yaml.safe_dump([play]))
+            env = dict(os.environ, ANSIBLE_LOCAL_TEMP=str(Path(tmp) / 'ansible'), ANSIBLE_NOCOLOR='1')
+            result = subprocess.run(
+                ['ansible-playbook', '-i', str(ROOT / 'inventory.ini'), str(fixture)],
+                env=env, capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            for host in ('deskb1x', 'deskb2x', 'deskb3x'):
+                self.assertIn(f'ok: [{host}]', result.stdout)
+
+    @unittest.skipUnless(shutil.which('ansible-playbook'), 'Ansible required')
+    def test_node_control_preflight_accepts_only_documented_tag_modes(self):
+        play = yaml.safe_load((ROOT / 'playbooks/dashboard/node-control.yml').read_text())[0]
+        play = dict(play, become=False, pre_tasks=play['pre_tasks'][:1], roles=[])
+        play['vars'] = {'desk_node_control_enabled': True}
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = Path(tmp) / 'tags.yml'
+            fixture.write_text(yaml.safe_dump([play]))
+            inventory = Path(tmp) / 'inventory.ini'
+            inventory.write_text('[deskboxes]\ndeskb1x\ndeskb2x\ndeskb3x\n')
+            env = dict(os.environ, ANSIBLE_LOCAL_TEMP=str(Path(tmp) / 'ansible'), ANSIBLE_NOCOLOR='1')
+            gate = 'xiaozhi_power_boot_gate'
+            for args, allowed in [
+                (['--skip-tags', gate], True),
+                (['--tags', gate], True),
+                ([], False),
+                (['--tags', gate, '--skip-tags', gate], False),
+            ]:
+                with self.subTest(args=args):
+                    result = subprocess.run(
+                        ['ansible-playbook', '-c', 'local', '-i', str(inventory), str(fixture), *args],
+                        env=env, capture_output=True, text=True, timeout=30,
+                    )
+                    output = result.stdout + result.stderr
+                    self.assertEqual(result.returncode == 0, allowed, output)
+                    expected = ('ok: [deskb3x]' if allowed else
+                                play['pre_tasks'][0]['ansible.builtin.assert']['fail_msg'])
+                    self.assertIn(expected, output)
 
     def test_static_imports_and_vault_paths_exist(self):
         def check(value, parent):

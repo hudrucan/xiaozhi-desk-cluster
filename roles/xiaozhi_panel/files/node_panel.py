@@ -23,6 +23,7 @@ from http.client import HTTPConnection, HTTPException
 CONFIG_PATH = "/etc/xiaozhi-node-panel.json"
 DRIVER_PATH = "/usr/libexec/deskbox-front-panel"
 MAX_JSON_BYTES = 65536
+XIAOZHI_PAUSED = Path('/run/desk-node-maintenance/xiaozhi-power-paused')
 GLYPHS = {"-": 0x40, "i": 0x04, "P": 0x73, "n": 0x54, "t": 0x78,
           "C": 0x39, "o": 0x5C, "d": 0x5E, "L": 0x38}
 ROLE_INTERVAL_SECONDS = 1.5
@@ -258,6 +259,8 @@ def activity_icons(driver, *, asr_active=False, llm_active=False,
 
 
 def worker_activity(config):
+    if XIAOZHI_PAUSED.is_file():
+        return {"asr": 0, "llm": 0, "tts": 0}
     path = config.get("worker_activity_path")
     if path is None:
         return {"asr": 0, "llm": 0}  # Legacy panel configuration.

@@ -94,6 +94,8 @@ def dns_ready(host, port):
 
 
 class Control:
+    failure = Failure
+
     def __init__(self, config, state_path, reboot=None):
         self.config = config
         self.node = config['node']
@@ -116,6 +118,11 @@ class Control:
                 raise RuntimeError('Node control state needs review') from None
         self.state['history'] = self.merge_history([self.state['history']])
         self.reboot = reboot or self.system_reboot
+        self.power = None
+        if config.get('xiaozhi_power_enabled'):
+            from xiaozhi_power import Power
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self.power = Power(self)
 
     def merge_history(self, sources):
         """Sanitized display metadata only; never used to authorize an action."""
@@ -218,13 +225,16 @@ class Control:
             result['metadata'] = {k: value.get(k) for k in ('ip', 'vip', 'core', 'mqtt', 'activity', 'connections', 'admission', 'maintenance_supported', 'dns_health', 'vpn_ready', 'homeassistant')}
             result['revisions'] = {k: configs.get(k, {}).get('revision') for k in ('xiaozhi', 'dns', 'monitoring')}
             valid = value.get('id') == self.node and value.get('boot_id') == result['boot_id'] and 0 <= age <= 15
+            paused = self.power is not None and self.power.paused.is_file()
+            required = ('dns',) if paused else ('worker', 'core', 'mqtt', 'dns')
+            result['metadata']['xiaozhi_paused'] = paused
             if valid:
                 result['readiness'] = {
-                    'services':all(components.get(k) == 'ready' for k in ('worker','core','mqtt','dns')),
+                    'services':all(components.get(k) == 'ready' for k in required),
                     'configuration':all(configs.get(k, {}).get('state') == 'synced' for k in ('xiaozhi','dns','monitoring')),
-                    'waiting':[k for k in ('worker','core','mqtt','dns') if components.get(k) != 'ready'] +
+                    'waiting':[k for k in required if components.get(k) != 'ready'] +
                         [k+' config' for k in ('xiaozhi','dns','monitoring') if configs.get(k,{}).get('state') != 'synced']}
-            valid &= all(components.get(k) == 'ready' for k in ('worker', 'core', 'mqtt', 'dns'))
+            valid &= all(components.get(k) == 'ready' for k in required)
             valid &= all(configs.get(k, {}).get('state') == 'synced' for k in ('xiaozhi', 'dns', 'monitoring'))
             if valid:
                 routes = self.get(f"http://{member['private']}:{self.config['nats_port']}/routez")
@@ -261,8 +271,11 @@ class Control:
         headers = {'Content-Type': 'application/json', 'X-Desk-Time': stamp, 'X-Desk-Nonce': nonce,
                    'X-Desk-Signature': self.signature(path, raw, stamp, nonce)}
         url = f"http://{self.members[node]['private']}:{self.config['port']}{path}"
+        timeout = 4
+        if path.startswith('/peer/xiaozhi-power/'):
+            timeout = 14 if path.endswith('/apply') else 2
         try:
-            with self.opener.open(Request(url, data=raw, headers=headers, method='POST'), timeout=4) as response:
+            with self.opener.open(Request(url, data=raw, headers=headers, method='POST'), timeout=timeout) as response:
                 data = response.read(MAX_BODY + 1)
                 if len(data) > MAX_BODY: raise ValueError()
                 return json.loads(data)
@@ -321,17 +334,30 @@ class Control:
             raise Failure(412, 'Deploy maintenance support on worker, core and gateway first')
         payload = {'id': secrets.token_hex(16), 'node': target, 'boot_id': views[target]['boot_id'],
                    'expires': int(time.time()) + CHALLENGE_SECONDS, 'action':value.get('action','reboot'), 'maintenance_id':maintenance_id}
-        raw = encode(payload)
-        token = base64.urlsafe_b64encode(raw).decode().rstrip('=') + '.' + hmac.new(self.key, raw, hashlib.sha256).hexdigest()
+        token = self.sign_token(payload)
         return {'token': token, 'node': target, 'ip': self.members[target]['management'],
                 'metadata': views[target].get('metadata', {}), 'expires': payload['expires'], 'action':payload['action']}
 
-    def validate_token(self, token):
+    def sign_token(self, payload):
+        raw = encode(payload)
+        return base64.urlsafe_b64encode(raw).decode().rstrip('=') + '.' + hmac.new(self.key, raw, hashlib.sha256).hexdigest()
+
+    def decode_token(self, token):
         try:
             text, signature = token.split('.')
             raw = base64.urlsafe_b64decode(text + '=' * (-len(text) % 4))
-            if not hmac.compare_digest(signature, hmac.new(self.key, raw, hashlib.sha256).hexdigest()): raise ValueError()
+            if not hmac.compare_digest(signature, hmac.new(self.key, raw, hashlib.sha256).hexdigest()):
+                raise ValueError()
             payload = json.loads(raw)
+            if not isinstance(payload, dict):
+                raise ValueError()
+            return payload
+        except (ValueError, TypeError, AttributeError):
+            raise Failure(409, 'Confirmation expired or invalid; prepare again') from None
+
+    def validate_token(self, token):
+        payload = self.decode_token(token)
+        try:
             if set(payload) != {'id', 'node', 'boot_id', 'expires', 'action', 'maintenance_id'} or payload['action'] not in ('maintenance','reboot') or payload['node'] not in self.members: raise ValueError()
             if type(payload['expires']) is not int or not time.time() < payload['expires'] <= time.time() + CHALLENGE_SECONDS: raise ValueError()
             if payload['maintenance_id'] is not None and (not isinstance(payload['maintenance_id'],str) or len(payload['maintenance_id'])!=32 or payload['action']!='reboot'): raise ValueError()
@@ -378,6 +404,8 @@ class Control:
         return {'accepted': True, 'id': lease['id'], 'node': target, 'uncertain': uncertain}
 
     def peer_action(self, path, value):
+        if self.power and path.startswith('/peer/xiaozhi-power/'):
+            return self.power.peer(path.removeprefix('/peer/xiaozhi-power/'), value)
         if path == '/peer/state':
             if value != {}: raise Failure(400, 'Invalid state request')
             with self.lock: lease = self.state['lease']
@@ -396,9 +424,7 @@ class Control:
             if not self.matching_ready(views) or not self.dns_survivors(views,self.node,withdrawn=True) or any(views[n].get('lease') != executed for n in self.members if n!=self.node):
                 raise Failure(412, 'Survivor readiness or lease changed')
             meta = views[self.node].get('metadata', {})
-            counts = [meta.get('core'),meta.get('mqtt'),*meta.get('activity',{}).values(),*meta.get('connections',{}).values()]
-            if (len(counts)<7 or not all(type(n) is int and n==0 for n in counts)
-                    or not all(meta.get('admission',{}).get(k) is True for k in ('worker','core','mqtt'))
+            if (not self.voice_drained(meta)
                     or not all(meta.get('vip',{}).get(k) is False for k in self.managed_vips(views))):
                 raise Failure(412, 'Node drain is not complete')
             with self.lock:
@@ -572,6 +598,15 @@ class Control:
                 and len({value.get('checkpoint_revision') for value in statuses.values()}) == 1
                 and sum(value.get('ready') is True for value in peers) == 1)
 
+    @staticmethod
+    def voice_drained(meta):
+        if meta.get('xiaozhi_paused') is True:
+            return True
+        counts = [meta.get('core'), meta.get('mqtt'), *meta.get('activity', {}).values(),
+                  *meta.get('connections', {}).values()]
+        return (len(counts) >= 7 and all(type(n) is int and n == 0 for n in counts)
+                and all(meta.get('admission', {}).get(k) is True for k in ('worker', 'core', 'mqtt')))
+
     def begin_maintenance(self, lease):
         value = {**lease, 'state':'draining', 'services':[]}
         with self.lock:
@@ -593,9 +628,6 @@ class Control:
                     raise Failure(412, 'Survivor readiness changed during drain')
                 local = views.get(self.node, {})
                 meta = local.get('metadata', {})
-                counts = [meta.get('core'), meta.get('mqtt'), *meta.get('activity', {}).values(),
-                          *meta.get('connections', {}).values()]
-                paused = meta.get('admission', {})
                 dns_drained = self.dns_survivors(views,self.node,withdrawn=True)
                 if not dns_drained:
                     dns_withdrawn_at = None
@@ -603,8 +635,7 @@ class Control:
                     dns_withdrawn_at = time.monotonic()
                 dns_quiet = dns_withdrawn_at is not None and time.monotonic()-dns_withdrawn_at >= DNS_QUIET_SECONDS
                 if (dns_quiet and self.homeassistant_drained(views) and self.camera_drained() and local.get('ready') and meta.get('maintenance_supported') is True
-                        and all(paused.get(k) is True for k in ('worker', 'core', 'mqtt'))
-                        and len(counts) >= 7 and all(type(n) is int and n == 0 for n in counts)):
+                        and self.voice_drained(meta)):
                     break
                 time.sleep(1)
             else:
@@ -741,6 +772,12 @@ class Handler(BaseHTTPRequestHandler):
         try:
             allowed = {'127.0.0.1', *(m['private'] for m in control.members.values())}
             if self.client_address[0] not in allowed: raise Failure(403, 'Private cluster peers only')
+            power_path = '/api/cluster/operations/xiaozhi-power'
+            is_power = self.path in (power_path, power_path + '/prepare')
+            if is_power and not control.power:
+                raise Failure(404, 'Xiaozhi power is disabled')
+            if self.path == power_path and self.command == 'GET':
+                self.respond(200, control.power.status()); return
             if self.path == '/health' and self.command == 'GET':
                 self.respond(200, {'ready': True}); return
             if self.path == '/api/cluster/operations' and self.command == 'GET':
@@ -760,12 +797,19 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(value, dict): raise Failure(400, 'Invalid body')
                 self.respond(200, control.peer_action(self.path, value)); return
             host = control.config['public_host']
-            if (not same_origin(self.headers, host)
-                    or self.headers.get('X-Desk-Action') != 'confirm-node-operation'):
+            origin = same_origin(self.headers, host)
+            if is_power:
+                from xiaozhi_power import same_origin as power_origin
+                origin = power_origin(self.headers, host)
+            if not origin or self.headers.get('X-Desk-Action') != 'confirm-node-operation':
                 raise Failure(403, 'Same-origin confirmation required')
             value = json.loads(raw)
             if not isinstance(value, dict): raise Failure(400, 'Invalid body')
-            if self.path == '/api/cluster/operations/prepare':
+            if self.path == power_path:
+                self.respond(200, control.power.set(value))
+            elif self.path == power_path + '/prepare' and value == {}:
+                self.respond(200, control.power.prepare())
+            elif self.path == '/api/cluster/operations/prepare':
                 self.respond(200, control.challenge(value))
             elif self.path == '/api/cluster/operations/reboot' and set(value) == {'token'}:
                 self.respond(202, control.confirm(value['token']))
@@ -780,7 +824,12 @@ class Handler(BaseHTTPRequestHandler):
 
 def load_config(path):
     value = json.loads(Path(path).read_text())
-    if (set(value) != {'node', 'port', 'members', 'key', 'public_host', 'dashboard_port', 'dns_port', 'nats_port'}
+    required = {'node', 'port', 'members', 'key', 'public_host', 'dashboard_port', 'dns_port', 'nats_port'}
+    if (not required <= set(value) <= required | {'xiaozhi_power_enabled', 'power_ntfy_token'}
+            or type(value.get('xiaozhi_power_enabled', False)) is not bool
+            or not isinstance(value.get('power_ntfy_token', ''), str)
+            or (value.get('power_ntfy_token') and (len(value['power_ntfy_token']) != 32
+                or not value['power_ntfy_token'].isascii() or not value['power_ntfy_token'].isalnum()))
             or len(value['members']) != 3 or len(bytes.fromhex(value['key'])) != 32
             or not ipaddress.ip_address(value['public_host']).is_private): raise ValueError('Invalid node operation config')
     members = value['members']
@@ -802,6 +851,8 @@ def main():
     server.daemon_threads = True
     monitor = threading.Thread(target=control.monitor_maintenance, daemon=True)
     monitor.start()
+    if control.power:
+        threading.Thread(target=control.power.monitor, daemon=True).start()
     server.serve_forever(poll_interval=1)
 
 

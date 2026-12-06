@@ -1,4 +1,7 @@
 ---
+- name: Check power before a combined control-plane and runtime-apply deployment
+  ansible.builtin.include_tasks: "{{ role_path }}/../xiaozhi_runtime_apply/tasks/require_power_on.yml"
+  when: xiaozhi_control_plane_runtime_apply
 - name: Require no interrupted or active Settings runtime apply before deployment
   ansible.builtin.include_tasks: "{{ role_path }}/../xiaozhi_runtime_apply/tasks/require_idle.yml"
 

@@ -431,6 +431,7 @@ type Dashboard struct {
 	dnsAt            float64
 	slowAt           time.Time
 	slowConfig       map[string]SyncStatus
+	slowXiaozhi      SyncStatus
 	events           []Event
 	sequence         int
 	started          time.Time
@@ -676,7 +677,7 @@ func desiredSync(cp map[string]any, node string) SyncStatus {
 		at, err := time.Parse(time.RFC3339Nano, last)
 		ready = ok && err == nil && time.Since(at) >= 0 && time.Since(at) < 5*time.Minute
 	}
-	if ready && source["sync_status"] == "synced" && reconciliation["error_code"] == nil {
+	if ready && state.Revision != nil && source["sync_status"] == "synced" && reconciliation["error_code"] == nil {
 		state.State = "synced"
 	} else if reconciliation["error_code"] != nil {
 		state.State = "failed"
@@ -693,6 +694,7 @@ func (d *Dashboard) slow(ctx context.Context) {
 	d.monitorHealthy = values[4]["code"] == float64(200)
 	result := map[string]SyncStatus{}
 	state := desiredSync(values[0], d.config.Node)
+	d.slowXiaozhi = state
 	result["xiaozhi"] = state
 	if values[3]["protocol"] == "xiaozhi-runtime-apply-v1" {
 		rows, _ := values[3]["nodes"].([]any)
@@ -906,17 +908,23 @@ func (d *Dashboard) collect(ctx context.Context) {
 	for key, s := range d.slowConfig {
 		n.Config[key] = s
 	}
-	s := n.Config["xiaozhi"]
-	if n.Components["worker"] != "ready" {
-		s.WorkerRevision = nil
+	if _, err := os.Stat("/run/desk-node-maintenance/xiaozhi-power-paused"); err == nil {
+		applyXiaozhiPause(&n, d.slowXiaozhi,
+			dnsMaintenance["protocol"] == "desk-dns-maintenance-v1" && dnsMaintenance["node"] == n.ID,
+			maintenanceDraining(readJSON("/run/desk-node-maintenance/state.json", 2048), n.ID, n.Boot, time.Now()))
+	} else {
+		s := n.Config["xiaozhi"]
+		if n.Components["worker"] != "ready" {
+			s.WorkerRevision = nil
+		}
+		if n.Components["core"] == "ready" {
+			s.CoreRevision = number(object(core["tts"])["revision"])
+		}
+		if s.State == "synced" && (s.Revision == nil || s.WorkerRevision == nil || s.CoreRevision == nil || *s.Revision != *s.WorkerRevision || *s.Revision != *s.CoreRevision) {
+			s.State = "pending"
+		}
+		n.Config["xiaozhi"] = s
 	}
-	if n.Components["core"] == "ready" {
-		s.CoreRevision = number(object(core["tts"])["revision"])
-	}
-	if s.State == "synced" && (s.Revision == nil || s.WorkerRevision == nil || s.CoreRevision == nil || *s.Revision != *s.WorkerRevision || *s.Revision != *s.CoreRevision) {
-		s.State = "pending"
-	}
-	n.Config["xiaozhi"] = s
 	n.ServiceRoles = map[string]string{}
 	n.MonitoringReady = d.monitorHealthy
 	n.HomeAssistant = homeAssistantMetadata(readJSON("/run/desk-homeassistant/public.json", 4096), d.config.Node, time.Now())
@@ -930,6 +938,29 @@ func (d *Dashboard) collect(ctx context.Context) {
 	d.local = n
 	d.mu.Unlock()
 }
+
+func maintenanceDraining(marker map[string]any, node, boot string, now time.Time) bool {
+	expires, ok := marker["expires"].(float64)
+	return ok && expires > float64(now.Unix()) && boot != "" &&
+		marker["protocol"] == "desk-node-maintenance-v1" && marker["node"] == node && marker["boot_id"] == boot
+}
+
+// The power marker confirms voice is stopped. Only the separate maintenance
+// lease can close node admission while the voice services are off.
+func applyXiaozhiPause(node *Node, config SyncStatus, dnsMaintenance, draining bool) {
+	zero := 0
+	node.Core, node.MQTT = &zero, &zero
+	node.Sessions = map[string]int{}
+	node.Activity = map[string]*int{"asr": &zero, "llm": &zero, "tts": &zero}
+	node.Connections = map[string]*int{"core": &zero, "mqtt": &zero}
+	for _, key := range []string{"worker", "core", "mqtt"} {
+		node.Components[key] = "paused"
+		node.Admission[key] = &draining
+	}
+	node.MaintenanceSupported = dnsMaintenance
+	node.Config["xiaozhi"] = config
+}
+
 func (d *Dashboard) event(n Node, kind, message string) {
 	d.sequence++
 	d.events = append(d.events, Event{ID: fmt.Sprintf("%s-%d-%d", d.config.Node, d.started.UnixNano(), d.sequence), At: time.Now().UTC(), Node: n.ID, Kind: kind, Message: message})
@@ -1214,7 +1245,8 @@ func validateNode(n Node, m Member, now time.Time) bool {
 		if key != "mqtt" && key != "core" && key != "worker" && key != "dns" && key != "vpn" && key != "ntfy" {
 			return false
 		}
-		if value != "ready" && value != "unavailable" && !(key == "vpn" && value == "unknown") {
+		if value != "ready" && value != "unavailable" && !(key == "vpn" && value == "unknown") &&
+			!(value == "paused" && (key == "worker" || key == "core" || key == "mqtt")) {
 			return false
 		}
 	}
@@ -1625,7 +1657,7 @@ func panelSnapshot(snapshot Snapshot, members []Member, now time.Time) Panel {
 				if s := value.Components[key]; s != "" {
 					n.Components[key] = s
 				}
-				if n.Components[key] != "ready" && current {
+				if n.Components[key] != "ready" && n.Components[key] != "paused" && current {
 					p.State = "degraded"
 				}
 			}

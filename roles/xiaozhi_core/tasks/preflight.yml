@@ -1,4 +1,6 @@
 ---
+- name: Check the replicated Xiaozhi power gate
+  ansible.builtin.include_tasks: "{{ role_path }}/../xiaozhi_runtime_apply/tasks/require_power_on.yml"
 - name: Require no interrupted or active Settings runtime apply before deployment
   ansible.builtin.include_tasks: "{{ role_path }}/../xiaozhi_runtime_apply/tasks/require_idle.yml"
 

@@ -15,7 +15,7 @@ StateDirectory=desk-node-control
 StateDirectoryMode=0700
 UMask=0077
 CPUWeight=1
-CPUQuota=3%
+CPUQuota=10%
 Nice=10
 MemoryMax=64M
 TasksMax=32
@@ -24,6 +24,9 @@ CapabilityBoundingSet=
 AmbientCapabilities=
 NoNewPrivileges=true
 ProtectSystem=strict
+{% if desk_xiaozhi_power_enabled | default(false) %}
+ReadWritePaths=/run/systemd/system
+{% endif %}
 ProtectHome=true
 PrivateTmp=true
 PrivateDevices=true

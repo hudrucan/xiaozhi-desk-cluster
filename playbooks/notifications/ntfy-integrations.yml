@@ -18,12 +18,15 @@
       no_log: true
     - ansible.builtin.assert:
         that:
-          - "['beszel','homeassistant','smart_devices'] | difference(ntfy_publishers.keys()) | length == 0"
+          - "['beszel','homeassistant','smart_devices','xiaozhi_power'] | difference(ntfy_publishers.keys()) | length == 0"
           - ntfy_publishers.beszel is match('^[A-Za-z0-9]{32}$')
           - ntfy_publishers.homeassistant is match('^[A-Za-z0-9]{32}$')
           - ntfy_publishers.smart_devices is match('^[A-Za-z0-9]{32}$')
+          - ntfy_publishers.xiaozhi_power is string
+          - ntfy_publishers.xiaozhi_power is match('^[A-Za-z0-9]{32}$')
           - ntfy_publishers.beszel != ntfy_publishers.homeassistant
           - ntfy_publishers.values() | select('equalto', ntfy_publishers.smart_devices) | list | length == 1
+          - ntfy_publishers.values() | select('equalto', ntfy_publishers.xiaozhi_power) | list | length == 1
       no_log: true
     - name: Authenticate each scoped token without publishing a test alert
       ansible.builtin.uri:
@@ -34,7 +37,7 @@
         follow_redirects: none
         return_content: true
         timeout: 5
-      loop: [beszel, homeassistant, smart_devices]
+      loop: [beszel, homeassistant, smart_devices, xiaozhi_power]
       register: ntfy_publisher_accounts
       no_log: true
     - name: Require write-only service users on the shared Events topic
@@ -42,6 +45,7 @@
         that:
           - item.json.role == 'user'
           - item.item != 'smart_devices' or item.json.username == 'desk-smart-devices'
+          - item.item != 'xiaozhi_power' or item.json.username == 'desk-xiaozhi-power'
           - item.json.access | length == 1
           - item.json.access[0].topic == 'desk-events'
           - item.json.access[0].write | bool
@@ -175,8 +179,8 @@
     run_once: false
     when: &id001
     - ansible_play_hosts | length == ansible_play_hosts_all | length
-    - ansible_run_tags | difference(['all']) | length == 0
-    - ansible_skip_tags | length == 0
+    - ansible_run_tags | list | difference(['all']) | length == 0
+    - ansible_skip_tags | list | length == 0
     - ansible_failed_task is not defined
     - ansible_play_hosts_all | map('extract', hostvars) | selectattr('ansible_failed_task', 'defined') | list | length == 0
   - name: Retain only recent and newest owned deployment backups

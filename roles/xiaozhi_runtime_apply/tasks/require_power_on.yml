@@ -1,0 +1,23 @@
+---
+- name: Require certified Xiaozhi On before deploying voice workloads
+  ansible.builtin.command:
+    argv: [/usr/bin/python3, '-']
+    stdin: |
+      import json
+      from pathlib import Path
+
+      journal = Path('/var/lib/desk-node-control/xiaozhi-power.json')
+      units = ('xiaozhi-worker', 'xiaozhi-core', 'xiaozhi-mqtt-gateway', 'xiaozhi-runtime-apply')
+      gates = [Path(f'/etc/systemd/system/{unit}.service.d/desk-power.conf') for unit in units]
+      controller = Path('/etc/desk-node-control/config.json')
+      admission = Path('/run/desk-node-maintenance/xiaozhi-power-on')
+      enabled = controller.is_file() and json.loads(controller.read_bytes()).get('xiaozhi_power_enabled', False)
+      if enabled or any(gate.is_file() for gate in gates):
+          state = json.loads(journal.read_bytes())
+          if state['value'] != {'xiaozhi_power': 'on'} or state['accepted'] or not admission.is_file():
+              raise SystemExit('Turn Xiaozhi On and confirm all nodes before deploying voice workloads')
+  changed_when: false
+  check_mode: false
+  delegate_to: "{{ item }}"
+  loop: "{{ groups['deskboxes'] | sort }}"
+  run_once: true

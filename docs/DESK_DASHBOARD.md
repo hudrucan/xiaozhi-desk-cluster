@@ -309,3 +309,71 @@ Dashboard and node-control health checks use 10-second intervals, 5-second
 transition checks and 10-second down checks (fall/rise 2/2). Initial failure or
 recovery observation can take 5 seconds longer. Control-plane/VIP health gates
 and request retry rules retain their existing settings.
+
+## Xiaozhi power
+
+The Xiaozhi card on the root dashboard can pause the voice runtime across the
+three nodes. Turn off requires typing `OFF` within 60 seconds. Turn on is a
+manual action. Speakers disconnect while paused. The estimated saving is
+580 MB of RAM per node, based on the pre-change measurement. The independent
+node controller CPU ceiling is 10% of one core in either power state.
+
+The power action only operates on `xiaozhi-worker`, `xiaozhi-core`,
+`xiaozhi-mqtt-gateway` and `xiaozhi-runtime-apply`. The control plane, NATS,
+HAProxy and Keepalived continue running. The journal under
+`/var/lib/desk-node-control/xiaozhi-power.json` records intent certified by two
+of three voters. Off removes startup permission, stops the units and runtime
+masks them. On unsets the runtime masks and opens startup permission. A
+systemd drop-in requires that permission on every boot, including for units
+installed in `/etc/systemd/system` where a runtime mask alone may be shadowed.
+A rebooted node needs a reachable quorum before admitting On. A known local
+Off can be applied without a quorum. A node that is already running and
+partitioned may keep running until it learns the new revision.
+
+The card reports Done only after read-back of all four units on all three
+nodes. Partial or Unconfirmed means some work may have taken effect. Read the
+status before taking further action. The controller reconciles on commit
+and every 15 seconds, and the UI checks after an uncertain write. Local
+readiness shows Paused only after all four units are inactive. DNS, NATS
+routing, configuration sync and the control-plane ingress check still apply.
+Voice deployment roles refuse to run while a power change is pending or any
+of the three nodes lacks On admission.
+
+The cluster enables Power through `desk_xiaozhi_power_enabled: true` in
+`group_vars/deskboxes.yml`. The dashboard and node controller use this same
+setting. The panels show observed runtime state.
+Add the dedicated `desk-xiaozhi-power` write-only **desk-events** publisher to
+ignored `secret/ntfy/publishers.json` under `xiaozhi_power`. Verify it with
+`ntfy-integrations.yml --tags ntfy_publishers` before staging controllers.
+An interactive change sends one notification through the applied management VIP
+on a best-effort basis without retries. An interrupted coordinator or
+unreachable publisher can result in no notification.
+Beszel's current `xiaozhi*` systemd monitoring does not see this intent.
+Before first Off, review alerts for these four exact units and suppress only
+their expected down notifications during the pause. Keep monitoring the
+control plane and restore normal voice alerts after On.
+
+For rollout, start with all three voice stacks On and healthy, no maintenance or
+Settings apply in progress, and no existing external runtime masks on the four
+units. Retain backups of the root page, both HAProxy configs, and controller
+unit, config and helpers. Run `playbooks/dashboard/node-control.yml` with
+`--step --skip-tags xiaozhi_power_boot_gate`. After all three controllers report
+On and Done, run the same playbook with `--step --tags xiaozhi_power_boot_gate`.
+Verify the loaded drop-ins and unchanged voice and VIP state after each node.
+Run `dashboard-helpers.yml` and `dashboard-routes.yml` with `--step`, then use
+`dashboard-ui.yml --step` to expose
+the control once the routes have passed validation. The settings
+and packet forwarding paths should keep responding throughout. Apply VPN UI
+and Network scan quotas through their separate guarded rollouts. On the first
+approved Off, check all four unit states on each node and confirm the VIP and
+other apps remain reachable. Verify persistence on one planned reboot before
+relying on it. Then turn On and confirm speaker reconnection.
+
+For rollback while the controllers still agree, request On and require all
+three nodes to report Done. Hide the card and withdraw only its API routes.
+Remove the four owned `desk-power.conf` drop-ins on each node and reload
+systemd before disabling the controller feature or restoring its old unit and
+helpers. Verify the voice units remain active, and retain the certified journal
+for review. If On cannot be certified, stop the rollback and reconcile the
+nodes first. Removing the gates during a partial Off could start voice services
+against the last certified intent.

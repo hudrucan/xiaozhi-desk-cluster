@@ -2,6 +2,29 @@
 - name: Install only explicitly enabled node reboot control
   when: desk_node_control_enabled | default(false) | bool and not ansible_check_mode
   block:
+    - name: Check whether the persistent Xiaozhi boot gate is installed
+      ansible.builtin.stat:
+        path: /etc/systemd/system/xiaozhi-worker.service.d/desk-power.conf
+      register: desk_xiaozhi_power_gate
+    - name: Require explicit rollback before disabling the power controller
+      ansible.builtin.assert:
+        that:
+          - desk_xiaozhi_power_enabled is boolean
+          - desk_xiaozhi_power_enabled or not desk_xiaozhi_power_gate.stat.exists
+    - name: Load the scoped Xiaozhi Power publisher from the ignored publisher file
+      ansible.builtin.set_fact:
+        xiaozhi_power_publishers: "{{ lookup('ansible.builtin.file', desk_repo_root + '/secret/ntfy/publishers.json') | from_json }}"
+      when: desk_xiaozhi_power_enabled
+      no_log: true
+    - name: Require a dedicated Xiaozhi Power token
+      ansible.builtin.assert:
+        that:
+          - xiaozhi_power_publishers.xiaozhi_power is defined
+          - xiaozhi_power_publishers.xiaozhi_power is string
+          - xiaozhi_power_publishers.xiaozhi_power is match('^[A-Za-z0-9]{32}$')
+          - xiaozhi_power_publishers.values() | select('equalto', xiaozhi_power_publishers.xiaozhi_power) | list | length == 1
+      when: desk_xiaozhi_power_enabled
+      no_log: true
     - name: Create ignored controller action-key directory
       ansible.builtin.file:
         path: "{{ desk_repo_root }}/secret"
@@ -36,6 +59,17 @@
         group: root
         mode: '0755'
       register: node_control_source
+    - name: Install the fixed Xiaozhi power action and shared journal
+      ansible.builtin.copy:
+        src: "{{ item.src }}"
+        dest: "/usr/local/libexec/desk-node-control/{{ item.dest }}"
+        owner: root
+        group: root
+        mode: '0644'
+      loop:
+        - {src: xiaozhi_power.py, dest: xiaozhi_power.py}
+        - {src: "{{ role_path }}/../desk_monitoring/files/config_journal.py", dest: config_journal.py}
+      register: node_control_power_source
     - name: Install private peer action credentials
       ansible.builtin.template:
         src: config.json.j2
@@ -56,7 +90,7 @@
         name: desk-node-control
         enabled: true
         daemon_reload: "{{ node_control_unit.changed }}"
-        state: "{{ 'restarted' if node_control_source.changed or node_control_config.changed or node_control_unit.changed else 'started' }}"
+        state: "{{ 'restarted' if node_control_source.changed or node_control_power_source.changed or node_control_config.changed or node_control_unit.changed else 'started' }}"
     - name: Require node action agent readiness without scheduling any action
       ansible.builtin.uri:
         url: "http://{{ cluster_ip }}:{{ desk_node_control_port }}/health"
@@ -67,3 +101,30 @@
       retries: 30
       delay: 2
       changed_when: false
+    - name: Install the boot gate only for the four voice workloads
+      when: desk_xiaozhi_power_enabled
+      tags: [xiaozhi_power_boot_gate]
+      block:
+        - name: Create fixed workload drop-in directories
+          ansible.builtin.file:
+            path: "/etc/systemd/system/{{ item }}.service.d"
+            state: directory
+            owner: root
+            group: root
+            mode: '0755'
+          loop: &power_units [xiaozhi-worker, xiaozhi-core, xiaozhi-mqtt-gateway, xiaozhi-runtime-apply]
+        - name: Require a current boot admission marker before starting voice
+          ansible.builtin.copy:
+            dest: "/etc/systemd/system/{{ item }}.service.d/desk-power.conf"
+            content: |
+              [Unit]
+              ConditionPathExists=/run/desk-node-maintenance/xiaozhi-power-on
+            owner: root
+            group: root
+            mode: '0644'
+          loop: *power_units
+          register: desk_xiaozhi_power_dropins
+        - name: Load the boot gate without restarting the workloads
+          ansible.builtin.systemd_service:
+            daemon_reload: true
+          when: desk_xiaozhi_power_dropins.changed

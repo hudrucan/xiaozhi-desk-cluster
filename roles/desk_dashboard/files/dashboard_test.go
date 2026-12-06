@@ -362,6 +362,47 @@ func panelFixture(now time.Time) (Snapshot, []Member) {
 	}
 	return s, members
 }
+func TestPausedVoicePreservesControlPlaneSyncAndDNS(t *testing.T) {
+	now := time.Now()
+	s, _ := panelFixture(now)
+	n := &s.Nodes[0]
+	yes := true
+	n.Admission = map[string]*bool{"worker": &yes, "core": &yes, "mqtt": &yes}
+	n.MonitoringReady = true
+	sync := SyncStatus{State: "synced"}
+	applyXiaozhiPause(n, sync, true, false)
+	for _, key := range []string{"worker", "core", "mqtt"} {
+		if n.Components[key] != "paused" || n.Admission[key] == nil || *n.Admission[key] {
+			t.Fatalf("%s should be paused with node admission open: %+v", key, n)
+		}
+	}
+	if *n.Core != 0 || *n.MQTT != 0 || *n.Activity["tts"] != 0 ||
+		n.Components["dns"] != "ready" || n.Config["xiaozhi"].State != "synced" || !n.MaintenanceSupported {
+		t.Fatalf("paused node retained stale voice activity or lost independent readiness: %+v", n)
+	}
+	if score, ok := monitorScore(*n, now); !ok || score != *n.CPU+20 {
+		t.Fatalf("paused voice should leave a usable monitoring score with VIP cost: %v, %v", score, ok)
+	}
+
+	marker := map[string]any{"protocol": "desk-node-maintenance-v1", "node": n.ID,
+		"boot_id": "current-boot", "expires": float64(now.Unix() + 30)}
+	if maintenanceDraining(nil, n.ID, "current-boot", now) ||
+		maintenanceDraining(marker, n.ID, "previous-boot", now) ||
+		maintenanceDraining(marker, n.ID, "current-boot", now.Add(30*time.Second)) {
+		t.Fatal("unrelated or expired maintenance marker closed admission")
+	}
+	draining := maintenanceDraining(marker, n.ID, "current-boot", now)
+	applyXiaozhiPause(n, sync, true, draining)
+	for _, key := range []string{"worker", "core", "mqtt"} {
+		if n.Components[key] != "paused" || !*n.Admission[key] {
+			t.Fatalf("paused node must still publish real maintenance for %s", key)
+		}
+	}
+	if _, ok := monitorScore(*n, now); ok {
+		t.Fatal("actual maintenance must exclude the node from monitoring placement")
+	}
+}
+
 func TestPanelUsesCachedBoundedProjectionWithoutPrivateMetadata(t *testing.T) {
 	now := time.Now()
 	s, members := panelFixture(now)
