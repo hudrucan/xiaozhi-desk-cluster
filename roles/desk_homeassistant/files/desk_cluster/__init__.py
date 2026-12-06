@@ -1,5 +1,5 @@
-"""Core readiness and an authenticated, admin-only manual config sync panel."""
-import asyncio,hashlib,json,logging,pathlib
+"""Core readiness and online config sync with an admin-only control panel."""
+import asyncio,hashlib,json,logging,math,pathlib,time
 import probatio
 from aiohttp import web
 from homeassistant.components import backup,panel_custom,websocket_api,persistent_notification,frontend
@@ -10,6 +10,10 @@ from homeassistant.components.http import HomeAssistantView,StaticPathConfig
 _LOGGER=logging.getLogger(__name__)
 DOMAIN='desk_cluster'
 SOCKET='/run/desk-cluster/bridge.sock'
+AUTO_SYNC_POLL=60
+AUTO_SYNC_INTERVAL=20*60
+AUTO_SYNC_PENDING=2*60
+AUTO_SYNC_BACKOFF=5*60
 
 async def bridge(action,**data):
  async with asyncio.timeout(10):
@@ -47,8 +51,9 @@ class Readiness(HomeAssistantView):
   return web.json_response({'ready':ready,'recording_authority':authority,'observation_authority':observations,'command_authority':commands},status=200 if ready else 503)
 
 async def sync_config(hass,state,ticket):
- manager=backup.async_get_manager(hass);created=None;imported=False;terminal=False
+ created=None;imported=False;terminal=False
  try:
+  manager=backup.async_get_manager(hass)
   # Native registry saves are delayed. Do not alter Store internals or fire a
   # shutdown event to flush them. A later disk write remains visibly pending.
   state.update(stage='preparing',error=None)
@@ -69,7 +74,7 @@ async def sync_config(hass,state,ticket):
    if operation.get('state') in ('complete','failed'):
     terminal=True
     if operation['state']=='failed':raise ValueError('Replication failed')
-    state.update(stage='complete',error=None);return
+    state.update(stage='complete',error=None);return True
    await asyncio.sleep(2)
   raise TimeoutError('Replication still pending')
  except Exception:
@@ -78,6 +83,7 @@ async def sync_config(hass,state,ticket):
   if not imported:
    try:await bridge('abort',ticket=ticket)
    except Exception:pass
+  return False
  finally:
   # Only remove the exact backup this operation created, after the importer is
   # finished. Never delete a user backup or a possibly still-open input archive.
@@ -85,6 +91,62 @@ async def sync_config(hass,state,ticket):
    try:await manager.async_delete_backup(created.backup_job_id,agent_ids=['backup.local'])
    except Exception:_LOGGER.warning('Cluster temporary backup cleanup deferred')
   state['task']=None
+
+async def start_sync(hass,state):
+ if not hass.is_running or state['task'] is not None:raise ValueError('Core is busy or not ready')
+ reservation=await bridge('begin')
+ state.update(stage='preparing',error=None)
+ task=hass.async_create_background_task(sync_config(hass,state,reservation['ticket']),'desk_cluster_sync')
+ state['task']=task
+ return task
+
+async def automatic_sync(hass,state):
+ last_success=None
+ started=time.monotonic()
+ retry_at=started
+ pending_since=None
+ pending_epoch=None
+ while True:
+  await asyncio.sleep(AUTO_SYNC_POLL)
+  if not hass.is_running:
+   pending_since=None
+   continue
+  try:
+   status=await bridge('status')
+   now=time.monotonic()
+   if (not hass.is_running or state['task'] is not None
+       or not status.get('node') or status.get('owner')!=status['node']
+       or status.get('state')!='active' or status.get('ready') is not True
+       or status.get('pending_disk_changes') is not True
+       or status.get('operation',{}).get('state') in ('preparing','replicating')):
+    pending_since=None
+    continue
+   epoch=(status['node'],status.get('term'),status.get('checkpoint_revision'))
+   if pending_since is None or pending_epoch!=epoch:
+    pending_since=now
+    pending_epoch=epoch
+   if now<retry_at or now-pending_since<AUTO_SYNC_PENDING:
+    continue
+   checkpoint_at=status.get('checkpoint_at')
+   if type(checkpoint_at) in (int,float) and math.isfinite(checkpoint_at) and checkpoint_at>0:
+    if time.time()-checkpoint_at<AUTO_SYNC_INTERVAL:
+     continue
+   elif last_success is None and now-started<AUTO_SYNC_INTERVAL:
+    continue
+   if last_success is not None and now-last_success<AUTO_SYNC_INTERVAL:
+    continue
+   task=await start_sync(hass,state)
+   # Cancelling the scheduler should not interrupt its shared publication job.
+   if await asyncio.shield(task):
+    last_success=time.monotonic()
+    pending_since=None
+   else:
+    retry_at=time.monotonic()+AUTO_SYNC_BACKOFF  # sync_config already logged the failure.
+  except asyncio.CancelledError:raise
+  except Exception:
+   pending_since=None
+   retry_at=time.monotonic()+AUTO_SYNC_BACKOFF
+   _LOGGER.warning('Automatic Cluster config sync deferred; retry in five minutes')
 
 @websocket_api.websocket_command({probatio.Required('type'):'desk_cluster/recording_session',probatio.Required('value'):dict})
 @websocket_api.async_response
@@ -123,10 +185,7 @@ async def sync_command(hass,connection,msg):
  if state['task'] is not None:
   connection.send_error(msg['id'],'busy','A config sync is already running.');return
  try:
-  if not hass.is_running:raise ValueError('Core is not ready')
-  reservation=await bridge('begin')
-  state.update(stage='preparing',error=None)
-  state['task']=hass.async_create_background_task(sync_config(hass,state,reservation['ticket']),'desk_cluster_sync')
+  await start_sync(hass,state)
   connection.send_result(msg['id'],{'accepted':True})
  except Exception:connection.send_error(msg['id'],'sync_unavailable','Sync unavailable. Check that Core and the cluster are ready.')
 
@@ -166,8 +225,6 @@ async def async_setup(hass,config):
  for pattern in ('www/tapo_control','www/tapo_control/**'):
   if pattern not in EXCLUDE_FROM_BACKUP:EXCLUDE_FROM_BACKUP.append(pattern)
  hass.data[DOMAIN]={'task':None,'stage':'idle','error':None}
- task=hass.async_create_background_task(pending_reminders(hass),'desk_cluster_pending_reminder')
- hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP,lambda _:task.cancel())
  from .camera_recordings import install as install_recordings
  install_recordings(hass)
  from .recording_view import RecordingView,HlsRecordingView
@@ -194,4 +251,8 @@ async def async_setup(hass,config):
  await panel_custom.async_register_panel(hass,frontend_url_path='desk-cluster',
   webcomponent_name='desk-cluster-panel',sidebar_title='Cluster',sidebar_icon='mdi:server-network',
   module_url='/desk-cluster-assets/panel.js?v=1.2.0',require_admin=True)
+ reminder=hass.async_create_background_task(pending_reminders(hass),'desk_cluster_pending_reminder')
+ auto_sync=hass.async_create_background_task(automatic_sync(hass,hass.data[DOMAIN]),'desk_cluster_auto_sync')
+ hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP,lambda _:reminder.cancel())
+ hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP,lambda _:auto_sync.cancel())
  return True
