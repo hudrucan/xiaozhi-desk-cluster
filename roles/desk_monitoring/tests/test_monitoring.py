@@ -1,5 +1,7 @@
+import hashlib
 import importlib.util
 from pathlib import Path
+import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -111,6 +113,46 @@ class MonitoringTests(unittest.TestCase):
         self.assertEqual(updated,rerun)
         self.assertEqual(rerun.count('use_backend desk_network '),1)
         self.assertIn('path_beg /dns /monitor /network /vpn',rerun)
+
+    def test_monitoring_update_preserves_installed_ingress_in_both_layouts(self):
+        fixture = ROOT.parent / 'desk_https/tests/test_https.py'
+        spec = importlib.util.spec_from_file_location('ingress_fixture', fixture)
+        ingress = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ingress)
+        monitor = re.compile(r'^# BEGIN DESK MONITORING BACKEND\n.*?^# END DESK MONITORING BACKEND\n', re.M | re.S)
+        backend = 'backend desk_monitoring_hubs\n    server fixture 10.10.10.11:8091 check\n'
+
+        def snapshot(config):
+            def digest(text):
+                return hashlib.sha256(text.encode()).hexdigest()
+            return {'units': {'haproxy': {'MainPID': '1', 'ActiveState': 'active'}},
+                    'digests': {'/etc/haproxy/haproxy.cfg': digest(config), '/etc/resolv.conf': 'same'},
+                    'haproxy_base': digest(probe.normalize_config(config))}
+
+        for node in NODES:
+            rendered, https, _ = ingress.render(node)
+            # Replay the dashboard-routes invocation with the rendered fragments.
+            dns = re.search(r'# BEGIN DESK DNS UI BACKEND\n(.*?)# END DESK DNS UI BACKEND\n', rendered, re.S)[1]
+            dashboard = re.search(r'# BEGIN DESK DASHBOARD BACKEND\n(.*?)# END DESK DASHBOARD BACKEND\n', rendered, re.S)[1]
+            composed = proxy.candidate(rendered, backend, dns_backend=dns, dashboard_backend=dashboard)
+            self.assertIn('path_beg /dns /monitor /vpn /network', rendered)
+            self.assertIn('path_beg /dns /monitor /network /vpn', composed)
+            for label, config in [('ingress', rendered), ('dashboard', composed)]:
+                for tls in (False, True):
+                    with self.subTest(node=node, layout=label, tls=tls):
+                        before = proxy.https_candidate(config, https) if tls else config
+                        replacement = backend.replace('server fixture ', 'server replacement ')
+                        after = proxy.candidate(before, replacement)
+                        self.assertIn(replacement, after)
+                        self.assertEqual(monitor.sub('', before), monitor.sub('', after))
+                        probe.guard(snapshot(before), snapshot(after), after_proxy=True)
+                        rerun = proxy.candidate(after, replacement)
+                        self.assertEqual(rerun, after)
+                        probe.guard(snapshot(after), snapshot(rerun), after_proxy=True)
+                        drift = after.replace('redirect location /network/ code 302',
+                                              'redirect location /network/ code 301')
+                        with self.assertRaisesRegex(ValueError, 'Protected configuration changed'):
+                            probe.guard(snapshot(before), snapshot(drift), after_proxy=True)
 
     def test_legacy_interleaving_is_normalized_without_hiding_route_drift(self):
         settings = (

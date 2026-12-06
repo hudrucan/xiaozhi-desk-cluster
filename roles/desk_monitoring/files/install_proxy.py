@@ -124,10 +124,37 @@ DNS_ROUTE = r'''# BEGIN DESK DNS UI ROUTE
 '''
 
 
+def update_monitoring_backend(current, backend):
+    """Update an installed mount without recomposing shared UI rules."""
+    anchor = '    default_backend xiaozhi_control_planes\n'
+    settings, separator, rest = current.partition(anchor)
+    # An initial mount still goes through the route composer.
+    if (not separator or anchor in rest
+            or '    use_backend desk_monitoring_hubs if { path_beg /monitor/ }\n' not in settings):
+        return None
+    begin, end = '# BEGIN DESK MONITORING BACKEND\n', '# END DESK MONITORING BACKEND\n'
+    updated, count = re.subn('^' + begin + '.*?^' + end,
+                             lambda _: begin + backend.rstrip() + '\n' + end,
+                             rest, flags=re.M | re.S)
+    if count != 1:
+        return None
+    if POLL_LOGGING not in settings:
+        # Retain the polling log policy on installations predating it. The
+        # first DNS/monitoring route marker begins the request-rule block.
+        marker = ('# BEGIN DESK DNS UI ROUTE\n' if '# BEGIN DESK DNS UI ROUTE\n' in settings
+                  else '# BEGIN DESK MONITORING ROUTE\n')
+        settings = settings.replace(marker, marker + POLL_LOGGING, 1)
+    return settings + separator + updated
+
+
 def candidate(current, backend, dns_backend=None, dashboard_backend=None, vpn_backend=None, network_backend=None, ntfy_config=None, https_config=None):
-    if https_config == HTTPS_PREPARED and https_fragment(current):
-        https_config = https_fragment(current)  # Preparation reruns never withdraw :443.
     retained_https = https_fragment(current)
+    if https_config == HTTPS_PREPARED and retained_https:
+        https_config = None  # Preparation reruns never withdraw :443.
+    if all(fragment is None for fragment in (dns_backend, dashboard_backend, vpn_backend, network_backend, ntfy_config)):
+        updated = update_monitoring_backend(current, backend)
+        if updated is not None:
+            return https_candidate(updated, https_config) if https_config is not None else order_camera_request(updated)
     if retained_https:
         if https_config is None: https_config = retained_https
         current = current.replace(retained_https, '').rstrip() + '\n'

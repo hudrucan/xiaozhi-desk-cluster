@@ -1,0 +1,65 @@
+--- a/main/xiaozhi-server/core/cluster/config_reconciliation.py
++++ b/main/xiaozhi-server/core/cluster/config_reconciliation.py
+@@ -3,6 +3,8 @@
+ import asyncio
+ import copy
+ import logging
++from pathlib import Path
++import stat
+ from datetime import datetime, timezone
+ 
+ from config.cloud_layers import centralized, shared_cluster
+@@ -15,6 +17,9 @@
+ 
+ LOGGER = logging.getLogger("xiaozhi.control_plane")
+ CONTROL_PROTOCOL = "xiaozhi-control-plane-v1"
++POWER_PAUSED = Path("/run/desk-node-maintenance/xiaozhi-power-paused")
++OFF_RECONCILE_SECONDS = 120
++POWER_CHECK_SECONDS = 1
+ CAPABILITIES = {
+     "configuration": True, "config_sync": True, "cluster_status": True,
+     "migration": True, "runtime_status": False, "logs": False,
+@@ -177,19 +182,38 @@
+         self._pending_revision = revision
+         self._wake.set()
+ 
++    @staticmethod
++    def _power_paused():
++        # Created only after the local certified Off operation has stopped voice.
++        # A missing or unreadable marker keeps the normal reconciliation cadence.
++        try:
++            marker = POWER_PAUSED.lstat()
++            return marker.st_uid == 0 and stat.S_ISREG(marker.st_mode)
++        except OSError:
++            return False
++
+     async def _reconcile_loop(self):
++        loop = asyncio.get_running_loop()
++        last = loop.time()
++        paused = self._power_paused()
+         while not self._stop.is_set():
+-            periodic = False
+-            try:
+-                await asyncio.wait_for(self._wake.wait(), self.config.reconcile_interval)
++            interval = OFF_RECONCILE_SECONDS if paused else self.config.reconcile_interval
++            delay = min(POWER_CHECK_SECONDS, max(0, last + interval - loop.time()))
++            try:
++                await asyncio.wait_for(self._wake.wait(), delay)
+             except asyncio.TimeoutError:
+-                periodic = True
++                pass
+             self._wake.clear()
+             target, self._pending_revision = self._pending_revision, 0
+             if self._stop.is_set():
+                 break
+-            if periodic or target > (self.source.get("desired_revision") or 0):
++            current = self._power_paused()
++            interval = OFF_RECONCILE_SECONDS if current else self.config.reconcile_interval
++            if ((paused and not current) or loop.time() >= last + interval
++                    or target > (self.source.get("desired_revision") or 0)):
+                 await self.reconcile()
++                last = loop.time()
++            paused = current
+ 
+     def _committed(self, revision):
+         """Store callback runs in the CAS worker thread; only metadata crosses."""
