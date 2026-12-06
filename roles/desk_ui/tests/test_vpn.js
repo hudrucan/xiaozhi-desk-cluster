@@ -4,7 +4,7 @@ const source=fs.readFileSync(path.join(__dirname,'../templates/index.html.j2'),'
 const code=source.slice(source.indexOf('function blank'),source.indexOf('function configSummary'))+source.slice(source.indexOf('function topologyModel'),source.indexOf('let currentTopology'));
 const context=vm.createContext({state:{unavailable:false},Date,Set,Number,String,icon:()=>'',esc:String,dnsCurrent:()=>false});
 vm.runInContext(code,context);
-const node=(id,owner=true)=>({id,ip:'192.168.1.101',online:true,observed_at:new Date().toISOString(),vip:{xiaozhi:false,dns:false,vpn:owner},activity:{},mqtt:0,core:0});
+const node=(id,owner=true)=>({id,ip:'192.168.1.101',online:true,observed_at:new Date().toISOString(),vip:{xiaozhi:false,dns:false,vpn:owner},activity:{},components:{},mqtt:0,core:0});
 assert.match(context.roles(node('deskb1x')),/VPN VIP/);
 assert.doesNotMatch(context.roles(node('deskb2x',false)),/VPN VIP/);
 assert.equal(context.topologyModel([node('deskb1x')]).vpn.node.id,'deskb1x');

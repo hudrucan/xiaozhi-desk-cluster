@@ -14,6 +14,9 @@ UNITS = ('nats-server', 'haproxy', 'keepalived', 'xiaozhi-control-plane',
          'xiaozhi-worker', 'xiaozhi-core', 'xiaozhi-mqtt-gateway',
          'xiaozhi-runtime-apply', 'deskbox-front-panel', 'desk-adguard',
          'desk-dnsdist', 'desk-dns-ui', 'desk-dns-vip', 'desk-dns-sync-agent')
+PAUSABLE = frozenset(('xiaozhi-core', 'xiaozhi-worker', 'xiaozhi-mqtt-gateway', 'xiaozhi-runtime-apply'))
+PAUSE_MARKER = Path('/run/desk-node-maintenance/xiaozhi-power-paused')
+POWER_JOURNAL = Path('/var/lib/desk-node-control/xiaozhi-power.json')
 MARKERS = ('MONITORING ROUTE', 'MONITORING BACKEND', 'DNS UI ROUTE', 'DNS UI BACKEND')
 
 
@@ -24,13 +27,27 @@ def normalize_config(text):
     return text
 
 
+def voice_is_off():
+    if not PAUSE_MARKER.is_file():
+        return False
+    try:
+        state = json.loads(POWER_JOURNAL.read_bytes())
+    except (OSError, ValueError):
+        return False
+    return (isinstance(state, dict) and type(state.get('revision')) is int
+            and state['revision'] > 0 and state.get('value') == {'xiaozhi_power': 'off'}
+            and 'accepted' in state and state['accepted'] is None
+            and isinstance(state.get('certificate'), list) and len(state['certificate']) >= 2)
+
 def state():
     units = {}
+    voice_off = voice_is_off()
     for unit in UNITS:
         result = subprocess.check_output(['systemctl', 'show', unit,
                                           '--property=MainPID,ActiveState'], text=True, timeout=5)
         units[unit] = dict(line.split('=', 1) for line in result.splitlines())
-        if unit != 'desk-dns-vip' and (units[unit]['ActiveState'] != 'active' or units[unit]['MainPID'] == '0'):
+        expected_off = voice_off and unit in PAUSABLE and units[unit] == {'ActiveState': 'inactive', 'MainPID': '0'}
+        if unit != 'desk-dns-vip' and not expected_off and (units[unit]['ActiveState'] != 'active' or units[unit]['MainPID'] == '0'):
             raise ValueError('Protected service unavailable')
     paths = {Path('/etc/resolv.conf'), Path('/etc/xiaozhi-ingress.json')}
     for directory in ('/etc/haproxy', '/etc/keepalived', '/etc/desk-dns', '/etc/systemd/system'):

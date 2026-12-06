@@ -14,6 +14,9 @@ UNITS = ('nats-server', 'haproxy', 'keepalived', 'xiaozhi-control-plane',
          'xiaozhi-worker', 'xiaozhi-core', 'xiaozhi-mqtt-gateway',
          'xiaozhi-runtime-apply', 'deskbox-front-panel', 'desk-dnsdist',
          'desk-dns-ui', 'desk-dns-vip', 'desk-dns-activity')
+PAUSABLE = frozenset(('xiaozhi-core', 'xiaozhi-worker', 'xiaozhi-mqtt-gateway', 'xiaozhi-runtime-apply'))
+PAUSE_MARKER = Path('/run/desk-node-maintenance/xiaozhi-power-paused')
+POWER_JOURNAL = Path('/var/lib/desk-node-control/xiaozhi-power.json')
 
 class DriftError(ValueError):
     pass
@@ -36,12 +39,26 @@ def ui_base(text, peers):
     if len(matches)!=1:raise ValueError('Unexpected dedicated UI access rule')
     return text.replace(matches[0], '    # requested internal-only UI access rule')
 
+def voice_is_off():
+    if not PAUSE_MARKER.is_file():
+        return False
+    try:
+        state = json.loads(POWER_JOURNAL.read_bytes())
+    except (OSError, ValueError):
+        return False
+    return (isinstance(state, dict) and type(state.get('revision')) is int
+            and state['revision'] > 0 and state.get('value') == {'xiaozhi_power': 'off'}
+            and 'accepted' in state and state['accepted'] is None
+            and isinstance(state.get('certificate'), list) and len(state['certificate']) >= 2)
+
 def state():
     result={'units':{},'digests':{}}
+    voice_off = voice_is_off()
     for unit in UNITS:
         raw=subprocess.check_output(['systemctl','show',unit,'--property=MainPID,ActiveState'],text=True,timeout=5)
         value=dict(line.split('=',1) for line in raw.splitlines())
-        if unit != 'desk-dns-vip' and (value['ActiveState']!='active' or value['MainPID']=='0'):
+        expected_off = voice_off and unit in PAUSABLE and value == {'ActiveState': 'inactive', 'MainPID': '0'}
+        if unit != 'desk-dns-vip' and not expected_off and (value['ActiveState']!='active' or value['MainPID']=='0'):
             raise ValueError('Protected unit unavailable')
         if unit == 'desk-dns-ui':
             value.pop('MainPID')  # Its requested access restriction needs a dedicated restart.

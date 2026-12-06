@@ -12,6 +12,17 @@ guard = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(guard)
 
 class RolloutTests(unittest.TestCase):
+    def test_only_inactive_voice_units_can_be_intentionally_paused(self):
+        self.assertEqual(guard.PAUSABLE, {
+            'xiaozhi-worker', 'xiaozhi-core', 'xiaozhi-mqtt-gateway', 'xiaozhi-runtime-apply',
+        })
+        for unit in guard.UNITS:
+            with self.subTest(unit=unit):
+                self.assertTrue(guard.service_available(unit, 'active', False))
+                self.assertFalse(guard.service_available(unit, 'failed', True))
+                self.assertFalse(guard.service_available(unit, 'inactive', False))
+                self.assertEqual(guard.service_available(unit, 'inactive', True), unit in guard.PAUSABLE)
+
     def test_templates_change_only_probe_commands(self):
         values = {
             'inventory_hostname': 'deskb2x', 'ansible_host': '192.168.1.102',

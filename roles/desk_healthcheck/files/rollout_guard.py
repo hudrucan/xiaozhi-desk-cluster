@@ -11,6 +11,9 @@ UNITS=('keepalived','desk-dns-vip','haproxy','nats-server','xiaozhi-control-plan
        'xiaozhi-core','xiaozhi-worker','xiaozhi-mqtt-gateway','xiaozhi-runtime-apply',
        'deskbox-front-panel','desk-dnsdist','desk-adguard','desk-dns-backend',
        'desk-dns-sync-agent','beszel-hub','beszel-agent','beszel-config-sync')
+PAUSABLE = frozenset(('xiaozhi-core', 'xiaozhi-worker', 'xiaozhi-mqtt-gateway', 'xiaozhi-runtime-apply'))
+PAUSE_MARKER = Path('/run/desk-node-maintenance/xiaozhi-power-paused')
+POWER_JOURNAL = Path('/var/lib/desk-node-control/xiaozhi-power.json')
 PATHS=('/etc/keepalived/keepalived.conf','/etc/desk-dns/keepalived.conf')
 
 def normalize(text):
@@ -20,12 +23,28 @@ def normalize(text):
     text=re.sub(r'^    script "(?:/usr/bin/python3 /usr/local/libexec/desk-dns/dns-probe.py prefer --config /etc/desk-dns/public.json|/usr/local/libexec/desk-healthcheck prefer --state /etc/xiaozhi-ingress.json)"$', '    script DNS_PREFERENCE',text,flags=re.M)
     return text
 
+def service_available(unit, state, paused):
+    return state == 'active' or (paused and unit in PAUSABLE and state == 'inactive')
+
+def voice_is_off():
+    if not PAUSE_MARKER.is_file():
+        return False
+    try:
+        state = json.loads(POWER_JOURNAL.read_bytes())
+    except (OSError, ValueError):
+        return False
+    return (isinstance(state, dict) and type(state.get('revision')) is int
+            and state['revision'] > 0 and state.get('value') == {'xiaozhi_power': 'off'}
+            and 'accepted' in state and state['accepted'] is None
+            and isinstance(state.get('certificate'), list) and len(state['certificate']) >= 2)
+
 def snapshot():
     units={}
+    paused = voice_is_off()
     for unit in UNITS:
         raw=subprocess.check_output(['systemctl','show',unit,'--property=MainPID,ActiveState'],text=True,timeout=4)
         units[unit]=dict(line.split('=',1) for line in raw.splitlines())
-        if unit not in ('keepalived','desk-dns-vip') and units[unit]['ActiveState']!='active':
+        if unit not in ('keepalived','desk-dns-vip') and not service_available(unit, units[unit]['ActiveState'], paused and units[unit]['MainPID'] == '0'):
             raise ValueError('Protected service unavailable')
     addresses=json.loads(subprocess.check_output(['ip','-j','addr','show'],text=True,timeout=3))
     # Read deployed IPv4 state and IPv6 addresses from the installed DNS VRRP config.

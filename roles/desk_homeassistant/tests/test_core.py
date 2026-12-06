@@ -107,6 +107,17 @@ class Control(unittest.IsolatedAsyncioTestCase):
  async def test_stale_admission_blocks_candidate(self):
   a=object.__new__(agent.Agent);a.cooldown=0;a.local_at=agent.clock()-20;a.local={'online':True,'memory_available_mib':2500,'admission':{}};a.owned=lambda:False
   self.assertFalse(a.eligible());a.local_at=agent.clock();self.assertTrue(a.eligible());a.local['admission']={'worker':True};self.assertFalse(a.eligible())
+ async def test_voice_off_keeps_ha_eligible_but_real_maintenance_drains(self):
+  a=object.__new__(agent.Agent)
+  a.cooldown=0;a.local_at=agent.clock()
+  a.local={'online':True,'memory_available_mib':2500,
+           'components':dict.fromkeys(('worker','core','mqtt'),'paused'),
+           'admission':dict.fromkeys(('worker','core','mqtt'),False)}
+  for owned in (False,True):
+   a.owned=lambda:owned
+   self.assertTrue(a.eligible());self.assertFalse(a.draining())
+  a.local['admission']['worker']=True
+  self.assertFalse(a.eligible());self.assertTrue(a.draining())
 class DNSAccess(unittest.TestCase):
  def test_acl_only_adds_private_bridge_and_is_idempotent(self):
   import dns_access

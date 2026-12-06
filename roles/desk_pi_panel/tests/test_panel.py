@@ -251,6 +251,20 @@ class PanelTests(unittest.TestCase):
         self.assertNotIn('Monitor',r.overview_roles(v['nodes'][2],v,True,0))
         v['nodes'][0]['age_ms']=1000;v['nodes'][2]['monitoring_ready']=False
         self.assertNotIn('Monitor',r.overview_roles(v['nodes'][2],v,True,0))
+    def test_overview_distinguishes_voice_off_from_node_maintenance(self):
+        value=fixture()
+        value['nodes'][0]['components']['worker']='paused'
+        value['nodes'][0]['admission_paused']['worker']=False
+        value['nodes'][1]['admission_paused']['worker']=True
+        renderer=panel.Renderer.__new__(panel.Renderer)
+        renderer.fonts={11:None}
+        renderer.text=Mock()
+        renderer.right_text=Mock()
+        drawing=Mock()
+        drawing.textlength.return_value=0
+        renderer.overview(drawing,value,True,0)
+        activity=[call.args[2] for call in renderer.text.call_args_list if call.args[1][1]==92]
+        self.assertEqual(activity,['Paused','Draining','Voice idle'])
     def test_monitor_preference_and_readiness_are_validated(self):
         v=fixture();v['monitoring_preferred']='unknown'
         with self.assertRaises(ValueError):panel.validate(v)

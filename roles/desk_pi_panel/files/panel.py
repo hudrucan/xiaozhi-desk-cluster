@@ -563,7 +563,14 @@ class Renderer:
                 self.text(d,(x+12,191),'Unconfirmed',11,MUTED)
             else:
                 jobs=n['jobs'];busy=[label for key,label in (('asr','ASR'),('llm_vlm','LLM/VLM'),('tts','TTS')) if finite(jobs.get(key)) and jobs[key]>0]
-                activity=' + '.join(busy) if busy else 'Paused' if any(v is True for v in n['admission_paused'].values()) else 'Voice idle' if all(jobs.get(k)==0 for k in ('asr','llm_vlm','tts')) else 'Voice unknown'
+                if busy:
+                    activity=' + '.join(busy)
+                elif any(v is True for v in n['admission_paused'].values()):
+                    activity='Draining'
+                elif n['components'].get('worker') == 'paused':
+                    activity='Paused'
+                else:
+                    activity='Voice idle' if all(jobs.get(k)==0 for k in ('asr','llm_vlm','tts')) else 'Voice unknown'
                 self.text(d,(x+12,92),activity,12,GOLD if busy else MUTED,width=118)
                 cpu=n.get('cpu_percent');temp=n.get('temperature_c');mem=n.get('memory_percent')
                 self.text(d,(x+12,117),f'{cpu:.0f}% CPU' if finite(cpu) else 'CPU —',16,TEXT,True)
@@ -661,7 +668,7 @@ class Renderer:
             state=n['components'].get(key) if key!='vpn' else 'ready' if n.get('vpn_ready') is True else 'unavailable' if n.get('vpn_ready') is False else None
             ready=state=='ready'
             self.text(d,(box[0]+12,182),label,11,MUTED)
-            self.text(d,(box[0]+12,199),'Ready' if ready else 'Unknown' if state is None else 'Not ready',11,GREEN if ready else RED,width=box[2]-box[0]-24)
+            self.text(d,(box[0]+12,199),'Ready' if ready else 'Paused' if state=='paused' else 'Unknown' if state is None else 'Not ready',11,GREEN if ready else MUTED if state=='paused' else RED,width=box[2]-box[0]-24)
         boxes=self.columns(d,(14,227,466,268),3)
         for box,(label,key) in zip(boxes,(('Xiaozhi','xiaozhi'),('DNS','dns'),('Monitor','monitoring'))):
             cfg=n['configuration'].get(key,{})
