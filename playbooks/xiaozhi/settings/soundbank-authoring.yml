@@ -40,7 +40,7 @@
   serial: 1
   any_errors_fatal: true
   vars:
-    soundbank_source: 773cdee74463f6b888bff90c6f84e498a3e0fa21
+    soundbank_source: 8f8feedd0896224635c790a884b0fd7bb00b3847
   tasks:
     - name: Freeze unrelated service processes, credentials, runtime and DNS policy
       ansible.builtin.command:
