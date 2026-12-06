@@ -28,6 +28,10 @@ class PanelFixtures(unittest.TestCase):
             "cluster_interface": "end0",
             "ingress_state_file": str(self.state),
         }
+        self.ipv4_addresses = panel.ipv4_addresses
+        native = patch.object(panel, "ipv4_addresses", side_effect=OSError("fixture fallback"))
+        native.start()
+        self.addCleanup(native.stop)
 
     def driver(self):
         return SimpleNamespace(
@@ -125,6 +129,36 @@ class PanelFixtures(unittest.TestCase):
                 self.assertFalse(panel.local_vip_owner(self.config))
         with patch.object(panel.subprocess, "run", side_effect=panel.subprocess.TimeoutExpired("ip", 2)):
             self.assertFalse(panel.local_vip_owner(self.config))
+
+    def test_native_snapshot_is_shared_and_next_poll_sees_removal(self):
+        with patch.object(panel, "ipv4_addresses", side_effect=[
+            ["192.168.1.101", "192.168.1.186"], ["192.168.1.101"]
+        ]) as query, patch.object(panel.subprocess, "run") as legacy:
+            first = panel.management_addresses(self.config)
+            self.assertTrue(panel.local_vip_owner(self.config, interfaces=first))
+            self.assertTrue(panel.local_vip_owner(self.config, interfaces=first))
+            self.assertFalse(panel.local_vip_owner(self.config))
+            self.assertEqual([call.args for call in query.call_args_list], [("wlan0",), ("wlan0",)])
+            legacy.assert_not_called()
+
+    def test_ipv4_dump_reads_secondary_vip_and_rejects_interrupted_dump(self):
+        def message(kind, data=b"", flags=2):
+            return panel.struct.pack("=IHHII", 16 + len(data), kind, flags, 1, 0) + data
+
+        def address(index, ip):
+            return message(20, panel.struct.pack("=BBBBIHH", panel.socket.AF_INET, 24, 0, 0,
+                                                  index, 8, 2) + panel.socket.inet_aton(ip))
+
+        payload = (address(2, "192.168.1.101") + address(3, "192.168.1.250")
+                   + address(2, "192.168.1.186"))
+        with patch.object(panel.socket, "if_nametoindex", return_value=2), \
+             patch.object(panel.socket, "socket") as create:
+            route = create.return_value.__enter__.return_value
+            route.recvmsg.return_value = (payload + message(3), [], 0, (0, 0))
+            self.assertEqual(self.ipv4_addresses("wlan0"), ["192.168.1.101", "192.168.1.186"])
+            route.recvmsg.return_value = (payload + message(3, flags=0x12), [], 0, (0, 0))
+            with self.assertRaises(OSError):
+                self.ipv4_addresses("wlan0")
 
     def test_colon_clock_off_connectivity_icons_preserved(self):
         driver = self.driver()

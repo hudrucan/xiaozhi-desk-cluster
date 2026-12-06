@@ -41,7 +41,8 @@ class DnsPanelTests(unittest.TestCase):
         for address, expected in (('192.168.1.102', False), ('192.168.1.186', False), ('192.168.1.250', True)):
             result = SimpleNamespace(returncode=0, stdout=json.dumps([{'ifname': 'wlan0',
                                      'addr_info': [{'family': 'inet', 'local': address}]}]))
-            with patch.object(panel.subprocess, 'run', return_value=result):
+            with patch.object(panel, 'ipv4_addresses', side_effect=OSError('fixture fallback')), \
+                 patch.object(panel.subprocess, 'run', return_value=result):
                 self.assertEqual(panel.local_vip_owner(settings, 'dns_state_file'), expected)
         state.unlink()
         self.assertFalse(panel.local_vip_owner(settings, 'dns_state_file'))
@@ -117,7 +118,8 @@ class DnsPanelTests(unittest.TestCase):
         state.write_text('{"vip":"192.168.1.254"}')
         settings = {**self.config, 'vpn_state_file': str(state)}
         result = SimpleNamespace(returncode=0, stdout=json.dumps([{'ifname':'wlan0', 'addr_info':[{'family':'inet','local':'192.168.1.254'}]}]))
-        with patch.object(panel.subprocess, 'run', return_value=result) as query:
+        with patch.object(panel, 'ipv4_addresses', side_effect=OSError('fixture fallback')), \
+             patch.object(panel.subprocess, 'run', return_value=result) as query:
             addresses = panel.management_addresses(settings)
             self.assertTrue(panel.local_vip_owner(settings, 'vpn_state_file', addresses))
             self.assertFalse(panel.local_vip_owner(settings, interfaces=addresses))

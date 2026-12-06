@@ -14,6 +14,8 @@ import os
 from pathlib import Path
 import re
 import signal
+import socket
+import struct
 import subprocess
 import threading
 import time
@@ -137,12 +139,73 @@ def load_config(path):
     return config
 
 
+def ipv4_addresses(interface):
+    """Query the kernel IPv4 address list, including secondary VIPs."""
+    index = socket.if_nametoindex(interface)
+    header = struct.Struct("=IHHII")  # struct nlmsghdr
+    address = struct.Struct("=BBBBI")  # struct ifaddrmsg
+    attr = struct.Struct("=HH")  # struct rtattr
+    sequence = 1
+    request = header.pack(header.size + address.size, 22, 0x301, sequence, 0)
+    request += address.pack(socket.AF_INET, 0, 0, 0, 0)  # RTM_GETADDR, REQUEST|DUMP
+    addresses = []
+    deadline = time.monotonic() + .1
+    with socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, socket.NETLINK_ROUTE) as route:
+        route.settimeout(.1)
+        route.sendto(request, (0, 0))
+        while (remaining := deadline - time.monotonic()) > 0:
+            route.settimeout(remaining)
+            data, _, flags, peer = route.recvmsg(MAX_JSON_BYTES)
+            if not data or flags & socket.MSG_TRUNC or peer != (0, 0):
+                raise OSError("Incomplete route address dump")
+            offset = 0
+            while offset + header.size <= len(data):
+                length, kind, flags, reply, _ = header.unpack_from(data, offset)
+                end = offset + length
+                if length < header.size or end > len(data) or reply != sequence or flags & 0x10:
+                    raise OSError("Invalid or interrupted route address dump")
+                first = offset + header.size
+                if kind == 3:  # NLMSG_DONE
+                    if data[first:end] not in (b"", bytes(4)):
+                        raise OSError("Route address dump failed")
+                    return addresses
+                if kind != 20 or first + address.size > end:  # RTM_NEWADDR
+                    raise OSError("Unexpected route address message")
+                family, _, _, _, ifindex = address.unpack_from(data, first)
+                if family == socket.AF_INET and ifindex == index:
+                    pos = first + address.size
+                    local = peer_address = None
+                    while pos + attr.size <= end:
+                        size, field = attr.unpack_from(data, pos)
+                        if size < attr.size or pos + size > end:
+                            raise OSError("Invalid route address attribute")
+                        if size == 8:
+                            if field == 2:  # IFA_LOCAL
+                                local = data[pos + attr.size:pos + size]
+                            elif field == 1:  # IFA_ADDRESS
+                                peer_address = data[pos + attr.size:pos + size]
+                        pos += (size + 3) & ~3
+                    if (packed := local or peer_address) is not None:
+                        addresses.append(socket.inet_ntoa(packed))
+                offset += (length + 3) & ~3
+    raise TimeoutError("Route address dump timed out")
+
+
 def management_addresses(config):
     """One bounded local address snapshot for every role in a poll."""
     try:
+        name = config["management_interface"]
+        try:
+            addresses = ipv4_addresses(name)
+        except (AttributeError, OSError):
+            pass  # Keep the ip query on systems where the native lookup fails.
+        else:
+            return [{"ifname": name, "addr_info": [
+                {"family": "inet", "local": address} for address in addresses
+            ]}]
         result = subprocess.run(
             ["/usr/sbin/ip", "-j", "-4", "address", "show", "dev",
-             config["management_interface"]],
+             name],
             capture_output=True,
             text=True,
             timeout=2,
