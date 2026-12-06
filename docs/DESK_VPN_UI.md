@@ -34,7 +34,7 @@ The build pins upstream commit `2dc8ba779216929c10c1998341d36963fe0eca7a`, appli
 
 Keep ignored `secret/vpn-ui/` and the existing ignored tunnel credentials backed up. Shared encryption/session identity must survive a rebuild. Journal state is under `/var/lib/desk-vpn-ui-sync/`; native SQLite is under `/var/lib/desk-vpn-ui/`. Foundation `playbooks/vpn/vpn-ha.yml` retains UI-managed peers instead of restoring the original one-peer seed.
 
-`playbooks/vpn/vpn-ui.yml` preserves protected Xiaozhi/DNS runtime state and validates both HTTP and MQTT HAProxy fragments before a graceful reload. Other UI deployments retain the VPN route. CPU quotas cap native UI at 35% of one CPU and the adapter at 20%; the existing idle workers retain priority. Credential namespaces are excluded from dashboard and node-control metadata services.
+`playbooks/vpn/vpn-ui.yml` preserves protected Xiaozhi/DNS runtime state and validates both HTTP and MQTT HAProxy fragments before a graceful reload. Other UI deployments retain the VPN route. CPU quotas cap native UI at 60% of one CPU and the adapter at 20%. CPU weight and process priority are unchanged. Credential namespaces are excluded from dashboard and node-control metadata services.
 
 Rolling upgrades stage the full hashed asset set on every replica before restarting any application. The adapter serves staged assets directly, retaining hashes used by existing browser sessions; UI affinity reduces cross-version requests. HAProxy retries failed reads on another replica, while Save/CRUD methods disable layer-seven retries to avoid duplicate mutations.
 

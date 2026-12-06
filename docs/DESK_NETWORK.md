@@ -207,7 +207,7 @@ state continue to use the existing quorum lease and certified checkpoints; NATS
 is only the execution transport.
 
 The worker runs as a separate non-root user with only CAP_NET_RAW for arp-scan, with
-CPUQuota=15%, MemoryMax=64 MiB, TasksMax=16 and a RAM-only runtime directory.
+CPUQuota=25%, MemoryMax=64 MiB, TasksMax=16 and a RAM-only runtime directory.
 The dedicated venv pins SHA256-verified nats-py 2.13.1 and dnspython 2.8.0 wheels.
 Existing native container CPU/RAM limits are unchanged. Both mDNS and ARPSCAN
 are owner-routed over the same NATS transport. ARP always scans only

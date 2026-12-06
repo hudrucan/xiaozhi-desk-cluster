@@ -6,4 +6,4 @@
   any_errors_fatal: true
   serial: 1
   tasks:
-    - ansible.builtin.include_tasks: roles/desk_network/tasks/distributed.yml
+    - ansible.builtin.include_tasks: "{{ desk_repo_root }}/roles/desk_network/tasks/distributed.yml"
