@@ -70,6 +70,10 @@ def status(database,native_root,dispatch,owner,term,minutes,queued_at=0,now=None
    if native.get('state')=='ready':
     result['phase']='complete' if plugin=='mdns' or data.get('imported_at',0) is not None and (data.get('imported_at') or 0)>=int(finished) else 'importing'
     if plugin=='mdns' and native.get('queried')==0:result['phase']='cached'
+    if plugin=='arp' and native.get('unchanged') is True:
+     result['phase']='complete'
+     data['verified_at']=finished
+     if now-finished<(max(180,minutes*180) if minutes else 900):data['state']='fresh'
     if result['phase']=='importing' and now-finished>120:result.update(phase='failed',message='Native import is taking longer than expected')
    else:result['phase']='failed'
   if plugin=='arp' and queued_at and result.get('started_at',0)<queued_at-1:

@@ -3,6 +3,7 @@
 import asyncio,datetime,json,math,os,pathlib,secrets,socket,time,urllib.request
 import nats
 from arp import scan as arp_scan
+from passive_discovery import Sightings,capture_macs,probe,valid_sighting
 from mdns import resolve,interface_address,save_json
 from scan_protocol import NODES,MAX_BYTES,Unavailable,encoded,pack,unpack,validate_job,validate_result
 
@@ -10,6 +11,9 @@ class Service:
  def __init__(self,c):
   self.c=c;self.node=c['node'];self.key=c['key'];self.bus=None;self.worker_bus=None
   self.scan_states={};self.busy=False;self.dispatch_busy=False;self.seen={};self.tasks=set();self.errors=0
+  self.passive=c.get('passive') is True
+  self.sightings=Sightings() if self.passive else None
+  self.capture_ready=False
   self.opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
  def fetch(self,url):
   with self.opener.open(url,timeout=.7) as r:
@@ -46,22 +50,25 @@ class Service:
   try:
    value=unpack(msg.data,self.key);node=value['owner']
    if msg.reply.split('.')[:4]!=['desk','network','reply',node] or node not in NODES:return
-   await msg.respond(pack({'id':value['id'],'node':self.node,'busy':self.busy,'plugins':['mdns','arp'],'at':time.time()},self.key))
+   await msg.respond(pack({'id':value['id'],'node':self.node,'busy':self.busy,'plugins':['mdns','arp']+(['probe'] if self.passive else []),'at':time.time()},self.key))
   except Exception:pass
  async def execute(self,msg):
   job=None
   try:
    job=validate_job(unpack(msg.data,self.key),self.node)
    if msg.reply.split('.')[:4]!=['desk','network','reply',job['owner']]:return
+   if job['plugin']=='probe' and not self.passive:raise Unavailable('Targeted scans are disabled')
    now=time.time();self.seen={k:v for k,v in self.seen.items() if v>now}
    if self.busy or len(self.seen)>=128 or job['id'] in self.seen:raise Unavailable('Worker busy or duplicate')
    # Mark busy before awaits, so different callbacks cannot overlap scans.
    self.busy=True;self.seen[job['id']]=job['deadline']+30
    try:
     await self.owner(job['owner'],job['term']);await self.telemetry(self.node)
-    if job['deadline']-time.time()<(13 if job['plugin']=='arp' else 5.3):raise Unavailable('Too little job budget')
+    if job['deadline']-time.time()<{'arp':13,'mdns':5.3,'probe':4}[job['plugin']]:raise Unavailable('Too little job budget')
     started=time.monotonic();cpu=time.process_time()
-    found,stats=await asyncio.to_thread(arp_scan) if job['plugin']=='arp' else await asyncio.to_thread(resolve,job['targets'],interface_address())
+    if job['plugin']=='arp':found,stats=await asyncio.to_thread(arp_scan)
+    elif job['plugin']=='probe':found,stats=await asyncio.to_thread(probe,job['targets'])
+    else:found,stats=await asyncio.to_thread(resolve,job['targets'],interface_address())
     await self.owner(job['owner'],job['term']);await self.telemetry(self.node)
     if time.time()>=job['deadline']:raise Unavailable('Deadline elapsed')
     stats.update(plugin=job['plugin'],wall_seconds=round(time.monotonic()-started,3),cpu_seconds=round(time.process_time()-cpu,4))
@@ -96,30 +103,33 @@ class Service:
   except OSError:pass # Telemetry storage must never fail an otherwise valid scan.
  async def dispatch(self,targets,plugin="mdns"):
   term=await self.owner(self.node)
-  self.record(plugin,term,'selecting')
+  if plugin!='probe':self.record(plugin,term,'selecting')
   replies=await asyncio.gather(*(self.worker_status(n,plugin) for n in NODES),return_exceptions=True)
   workers=sorted(v for v in replies if isinstance(v,tuple))
   if not workers:
-   self.record(plugin,term,'failed',reason='no_eligible_workers');raise Unavailable('no_eligible_workers')
-  for _,node in workers[:2]:
+   if plugin!='probe':self.record(plugin,term,'failed',reason='no_eligible_workers')
+   raise Unavailable('no_eligible_workers')
+  for _,node in workers[:1 if plugin=='probe' else 2]:
    await self.owner(self.node,term)
    job={'id':secrets.token_hex(16),'owner':self.node,'term':term,'worker':node,'plugin':plugin,'targets':targets,'deadline':time.time()+(18 if plugin=='arp' else 8)}
    validate_job(job,node)
-   self.record(plugin,term,'running',worker=node,job_id=job['id'])
+   if plugin!='probe':self.record(plugin,term,'running',worker=node,job_id=job['id'])
    try:
     result=await self.request(node,job,'scan',18.1 if plugin=='arp' else 8.1)
     await self.owner(self.node,term)
     found,stats=validate_result(result,job)
-    save_json(pathlib.Path('/run/desk-network-scan/last-dispatch.json'),dict(stats,owner=self.node,term=term,targets=len(targets)))
-    self.record(plugin,term,'completed',**{k:v for k,v in stats.items() if k in ('worker','job_id','wall_seconds','scan_seconds','received','resolved')})
+    if plugin!='probe':
+     save_json(pathlib.Path('/run/desk-network-scan/last-dispatch.json'),dict(stats,owner=self.node,term=term,targets=len(targets)))
+     self.record(plugin,term,'completed',**{k:v for k,v in stats.items() if k in ('worker','job_id','wall_seconds','scan_seconds','received','resolved')})
     return {'state':'ready','found':found,'stats':stats}
    except Exception:
     # A busy/rejected worker can reply immediately; a timed-out attempt gets
     # no concurrent retry before its deadline. No local hidden fallback.
+    if plugin=='probe':break
     self.record(plugin,term,'retrying',worker=node,reason='workers_unavailable')
     remaining=job['deadline']-time.time()
     if remaining>0:await asyncio.sleep(remaining)
-  self.record(plugin,term,'failed',reason='workers_unavailable')
+  if plugin!='probe':self.record(plugin,term,'failed',reason='workers_unavailable')
   raise Unavailable('workers_unavailable')
  async def local(self,reader,writer):
   accepted=False
@@ -128,12 +138,18 @@ class Service:
    if len(raw)>MAX_BYTES:raise ValueError('Local request too large')
    value=json.loads(raw)
    if value=={'health':True}:
-    response={'state':'ready' if self.bus.is_connected and self.worker_bus.is_connected else 'unavailable'}
+    response={'state':'ready' if self.bus.is_connected and self.worker_bus.is_connected else 'unavailable',
+              'passive':self.capture_ready}
+   elif isinstance(value,dict) and set(value)=={'sightings','cursor'} and self.passive:
+    epoch,cursor=value['sightings'],value['cursor']
+    if not isinstance(epoch,str) or len(epoch)>16 or type(cursor) is not int or cursor<0:raise ValueError('Invalid sightings cursor')
+    response=self.sightings.page(epoch,cursor,time.time())
    else:
     if self.dispatch_busy:raise Unavailable('dispatcher_busy')
     self.dispatch_busy=True;accepted=True
     if set(value) not in ({'targets'},{'targets','plugin'}):raise ValueError('Invalid local request')
     plugin=value.get('plugin','mdns')
+    if plugin=='probe' and not self.passive:raise ValueError('Targeted scans are disabled')
     # Reuse strict validation before telemetry or NATS publication.
     validate_job({'id':'0'*32,'owner':self.node,'term':[1,self.node],'worker':self.node,'plugin':plugin,'deadline':time.time()+(18 if plugin=='arp' else 8),'targets':value['targets']},self.node)
     response=await asyncio.wait_for(self.dispatch(value['targets'],plugin),43 if plugin=='arp' else 21)
@@ -145,6 +161,34 @@ class Service:
    if accepted:self.dispatch_busy=False
   try:writer.write(encoded(response)+b'\n');await writer.drain()
   finally:writer.close();await writer.wait_closed()
+ async def seen_sighting(self,msg):
+  try:
+   value=unpack(msg.data,self.key);node=msg.subject.rsplit('.',1)[-1]
+   if valid_sighting(value,node,time.time()):self.sightings.add(value)
+  except (ValueError,TypeError,KeyError):pass
+ async def capture(self,macs):
+  while True:
+   child=await asyncio.create_subprocess_exec('/usr/local/libexec/desk-peer-arp','--observe-lan',*macs,
+         stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.DEVNULL,limit=512)
+   try:
+    ready=await asyncio.wait_for(child.stdout.readline(),3)
+    if ready!=b'ready\n':raise ValueError('Passive capture failed to bind')
+    self.capture_ready=True
+    subject='desk.network.sighting.'+self.node
+    while (raw:=await child.stdout.readline()):
+     now=time.time()
+     value=dict(json.loads(raw),node=self.node,at=now)
+     if valid_sighting(value,self.node,now):
+      self.sightings.add(value)
+      if self.worker_bus.is_connected:await self.worker_bus.publish(subject,pack(value,self.key))
+   except (OSError,ValueError,TimeoutError,nats.errors.Error):pass
+   finally:
+    self.capture_ready=False
+    if child.returncode is None:
+     try:child.terminate()
+     except ProcessLookupError:pass
+    await child.wait()
+   await asyncio.sleep(5)
  async def start(self):
   async def error(_):self.errors+=1  # Do not log server exception text/credentials.
   kwargs=dict(servers=self.c['servers'],connect_timeout=1,reconnect_time_wait=1,max_reconnect_attempts=-1,error_cb=error,ping_interval=10,max_outstanding_pings=2)
@@ -153,10 +197,21 @@ class Service:
   async def scan(msg):self.enqueue(msg)
   await self.worker_bus.subscribe('desk.network.scan.'+self.node,cb=scan,pending_msgs_limit=4,pending_bytes_limit=131072)
   await self.worker_bus.subscribe('desk.network.status.'+self.node,cb=self.status,pending_msgs_limit=8,pending_bytes_limit=65536)
+  capture=None
+  if self.passive:
+   macs=capture_macs()
+   await self.bus.subscribe('desk.network.sighting.*',cb=self.seen_sighting,pending_msgs_limit=128,pending_bytes_limit=65536)
+   await self.bus.flush(timeout=1)
+   capture=asyncio.create_task(self.capture(macs))
   await self.worker_bus.flush(timeout=1)
   path='/run/desk-network-scan/dispatch.sock';pathlib.Path(path).unlink(missing_ok=True)
   server=await asyncio.start_unix_server(self.local,path=path,limit=MAX_BYTES+1);os.chmod(path,0o660)
-  async with server:await server.serve_forever()
+  try:
+   async with server:await server.serve_forever()
+  finally:
+   if capture:
+    capture.cancel()
+    await asyncio.gather(capture,return_exceptions=True)
 
 async def main():
  c=json.loads((pathlib.Path(os.environ['CREDENTIALS_DIRECTORY'])/'config.json').read_text())

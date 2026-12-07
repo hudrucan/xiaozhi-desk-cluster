@@ -108,6 +108,9 @@ def preload():
  import api
  from api_read_cache import install
  install(api)
+ if os.getenv('DESK_NETWORK_PASSIVE_DISCOVERY')=='1':
+  from passive_discovery import install as install_discovery
+  return install_discovery(native,request)
  return native.main
 
 def live_group(group,proc=pathlib.Path('/proc')):

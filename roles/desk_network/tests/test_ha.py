@@ -224,7 +224,7 @@ class Checks(unittest.TestCase):
   saved=ha.apply_policy(conf,'test-token')
   self.assertEqual(ha.scan_schedule(saved),('*/1 * * * *',1))
   self.assertNotIn('ARPSCAN_RUN_SCHD',ha.POLICY)
-  self.assertEqual(ha.scan_schedule(ha.apply_policy(b'', 'test-token')),('*/5 * * * *',5))
+  self.assertEqual(ha.scan_schedule(ha.apply_policy(b'', 'test-token')),('*/15 * * * *',15))
   self.assertEqual(ha.scan_schedule(b"ARPSCAN_RUN_SCHD='0 3 * * *'\n"),('0 3 * * *',0))
   self.assertEqual(ha.scan_schedule(b"ARPSCAN_RUN_SCHD=__import__('os').system('false')\n"),('',0))
  def test_saved_cron_survives_certified_checkpoint_and_restore(self):

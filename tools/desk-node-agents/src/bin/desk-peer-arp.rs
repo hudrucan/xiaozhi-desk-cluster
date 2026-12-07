@@ -10,6 +10,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "../lan_observe.rs"]
+mod lan_observe;
+
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 #[derive(Deserialize)]
@@ -379,6 +382,9 @@ fn announce(config_path: &str, snapshot_path: &str) -> Result<()> {
 
 fn run() -> Result<()> {
     let mut args: Vec<_> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|arg| arg == "--observe-lan") {
+        return lan_observe::run(&args[1..]);
+    }
     if args == ["--self-test"] {
         // Read-only probe of the real kernel route socket; never open AF_PACKET.
         return link("lo").map(|_| ());

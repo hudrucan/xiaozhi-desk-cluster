@@ -3,7 +3,7 @@ set -euo pipefail
 source_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 root=${1:?Controller build root required}
 target=aarch64-unknown-linux-musl
-key=$(cd "$source_dir" && sha256sum build-arm64.sh Cargo.{toml,lock} src/bin/*.rs | sha256sum)
+key=$(cd "$source_dir" && sha256sum build-arm64.sh Cargo.{toml,lock} src/bin/*.rs src/lan_observe.rs | sha256sum)
 artifact="$root/desk-node-agents-build/${key%% *}"
 mkdir -p "$artifact"
 exec 9>"$artifact/.lock"

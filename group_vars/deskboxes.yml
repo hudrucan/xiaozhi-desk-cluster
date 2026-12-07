@@ -75,6 +75,8 @@ desk_camera_command_workloads:
 
 # Owner selects a lightweight scan worker through node-specific Core NATS subjects.
 desk_network_scan_enabled: true
+# Passive observations and targeted confirmation require the warm collector.
+desk_network_passive_discovery_enabled: true
 # All replicas retain imports while standby; only the leased owner runs native jobs.
 desk_network_warm_nodes: [deskb1x, deskb2x, deskb3x]
 

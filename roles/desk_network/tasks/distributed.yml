@@ -3,6 +3,13 @@
   ansible.builtin.set_fact:
     network_scan_secret: "{{ lookup('file',desk_repo_root+'/secret/network/scan-nats.json') | from_json }}"
   no_log: true
+- name: Install the bounded passive capture mode
+  ansible.builtin.include_role:
+    name: desk_node_agents
+    tasks_from: build
+  vars:
+    desk_node_agent: desk-peer-arp
+  when: desk_network_passive_discovery_enabled | default(false) | bool
 - name: Install Python isolated runtime support
   ansible.builtin.apt:
     name: [python3-venv, arp-scan]
@@ -29,7 +36,7 @@
     dest: '/usr/local/libexec/desk-network/{{ item }}'
     mode: '0755'
     validate: /usr/bin/python3 -c "import ast,sys; ast.parse(open(sys.argv[1]).read())" %s
-  loop: [mdns.py, arp.py, discovery.py, bootstrap.py, scan_protocol.py, scan_service.py, install_nats_scan.py]
+  loop: [mdns.py, arp.py, passive_discovery.py, discovery.py, bootstrap.py, scan_protocol.py, scan_service.py, install_nats_scan.py]
   register: scan_helpers
 - name: Install hash-pinned Python requirements
   ansible.builtin.copy:
@@ -51,14 +58,14 @@
   no_log: true
 - name: Install only this node's worker and coordinator credentials
   ansible.builtin.copy:
-    content: "{{ {'node':inventory_hostname,'key':network_scan_secret.key,'members':{'deskb1x':hostvars['deskb1x'].cluster_ip,'deskb2x':hostvars['deskb2x'].cluster_ip,'deskb3x':hostvars['deskb3x'].cluster_ip},'servers':groups['deskboxes'] | map('extract',hostvars,'cluster_ip') | map('regex_replace','^(.*)$','nats://\\1:4222') | list,'worker':network_scan_secret.workers[inventory_hostname],'coordinator':network_scan_secret.coordinators[inventory_hostname]} | to_nice_json }}"
+    content: "{{ {'node':inventory_hostname,'passive':desk_network_passive_discovery_enabled | default(false) | bool,'key':network_scan_secret.key,'members':{'deskb1x':hostvars['deskb1x'].cluster_ip,'deskb2x':hostvars['deskb2x'].cluster_ip,'deskb3x':hostvars['deskb3x'].cluster_ip},'servers':groups['deskboxes'] | map('extract',hostvars,'cluster_ip') | map('regex_replace','^(.*)$','nats://\\1:4222') | list,'worker':network_scan_secret.workers[inventory_hostname],'coordinator':network_scan_secret.coordinators[inventory_hostname]} | to_nice_json }}"
     dest: /etc/desk-network-scan/config.json
     mode: '0600'
   register: scan_credentials
   no_log: true
 - name: Add validated NATS users by config reload without service restart
   ansible.builtin.command:
-    argv: [python3, /usr/local/libexec/desk-network/install_nats_scan.py, --secret, /etc/nats-network-scan.json]
+    argv: "{{ ['python3','/usr/local/libexec/desk-network/install_nats_scan.py','--secret','/etc/nats-network-scan.json'] + (['--passive'] if (desk_network_passive_discovery_enabled | default(false) | bool) else []) }}"
   register: scan_nats
   changed_when: scan_nats.stdout == 'changed'
   no_log: true
@@ -71,7 +78,7 @@
 - name: Start or refresh scan worker only when changed
   ansible.builtin.systemd_service:
     name: desk-network-scan
-    state: "{{ 'restarted' if scan_helpers.changed or scan_packages.changed or scan_credentials.changed or scan_unit.changed else 'started' }}"
+    state: "{{ 'restarted' if scan_helpers.changed or scan_packages.changed or scan_credentials.changed or scan_unit.changed or (desk_node_agent_binary.changed | default(false)) else 'started' }}"
     enabled: true
     daemon_reload: true
 
@@ -80,7 +87,8 @@
     argv:
       - python3
       - -c
-      - "import socket,json; s=socket.socket(socket.AF_UNIX); s.settimeout(2); s.connect('/run/desk-network-scan/dispatch.sock'); s.sendall(b'{\"health\":true}\\n'); v=json.loads(s.recv(1024)); s.close(); assert v['state']=='ready'; print('Scan transport ready')"
+      - "import socket,json,sys; s=socket.socket(socket.AF_UNIX); s.settimeout(2); s.connect('/run/desk-network-scan/dispatch.sock'); s.sendall(b'{\"health\":true}\\n'); v=json.loads(s.recv(1024)); s.close(); assert v['state']=='ready' and (sys.argv[1]!='true' or v['passive'] is True); print('Scan transport ready')"
+      - "{{ desk_network_passive_discovery_enabled | default(false) | bool | ternary('true','false') }}"
   register: scan_transport_ready
   until: scan_transport_ready.rc == 0
   retries: 20

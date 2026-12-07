@@ -303,3 +303,138 @@ native-worker/systemd cases. All three rollout playbooks passed syntax checks.
 Python 3.11 grammar and whitespace checks passed. A local loopback address
 comparison and the three read-only ARM64 address comparisons matched `ip`.
 No Go or JavaScript sources changed.
+
+## Network discovery
+
+Task 58 changes the Network owner's discovery to a passive-first model. New
+configurations run a full ARP scan every **15 minutes**. This is the shortest
+interval in the requested range and limits the wait for quiet devices that the
+Wi-Fi interface cannot see. The native ARPSCAN cron remains editable and
+replicated. AVAHISCAN stays at five minutes.
+
+- The existing `desk-peer-arp` binary has a separate `--observe-lan` mode.
+  A kernel filter on each node's `wlan0` passes ARP and client DHCP. The mode
+  accepts ARP requests, replies and gratuitous sender addresses, and DHCP
+  Discover/Request hostnames. A DHCP requested IP alone does not establish
+  presence. The observer ignores management MACs, VIPs, zero/link-local
+  addresses and non-unicast source MACs. It remembers up to 512 MACs and emits
+  at most 32 records per second per listener. A MAC normally emits once per
+  60 seconds, with exceptions for an IP change or the first hostname.
+- The existing non-root scan worker publishes compact HMAC-signed sightings
+  under its own `desk.network.sighting.<node>` subject. Every coordinator
+  maintains a bounded RAM cache. The fenced native child on the lease owner
+  reads it through the existing local socket on the native five-second loop.
+  Wi-Fi managed mode sees broadcast and traffic delivered to the station.
+  It does not capture arbitrary unicast traffic between other clients.
+- At eight minutes without evidence, the owner submits one batch of stale
+  MAC/IP pairs to an eligible worker. Checks repeat every 30 seconds while
+  stale. The worker tries unicast ARP first, then broadcasts only for missed
+  target IPs to cover devices that ignore unicast requests. Absence requires
+  two recent completed misses, a responding gateway in each batch, and ten
+  minutes since the last positive observation. Failed transport, lost lease,
+  active voice, maintenance or missing gateway do not count as misses.
+  A fresh sighting or an exact targeted response clears the misses. A fresh
+  claim on an IP displaces the older conflicting entry, as with active ARP.
+- The image-pinned native hook submits the whole current presence projection
+  through NetAlertX's `process_plugin_events` and `process_scan`, including
+  DHCP names where native naming rules allow them. NetAlertX updates
+  `devPresentLastScan` from the presence-asserting rows in `CurrentScan` on
+  import and clears `CurrentScan` afterward. It does not expire the flag by
+  elapsed time. Identical projections skip the result-file replacement and
+  presence pipeline. No keepalive import is needed. If another native plugin
+  requests a scan, the full ARP projection still accompanies that import.
+  `devLastConnection` and `Online_History` now advance on imports, which are
+  less frequent during quiet periods. A successful unchanged full scan
+  reports verification separately from the last native import.
+- Quorum, leases, the warm permit and process fencing use the existing paths.
+  A new owner starts with certified current presence, checks stale rows
+  promptly, and reads recent sightings available in its coordinator. Scan
+  pause holds automatic probes and imports. The observer may still collect
+  evidence while paused.
+
+| Event | Previous 1-minute configuration | Passive-first with 15-minute full scan |
+| --- | --- | --- |
+| New device with visible ARP or DHCP with a usable IP | Next successful full scan, usually within about 1 minute plus scan/import time | Next native loop, normally within about 5 seconds of accepted evidence plus import time |
+| New, silent or unobservable device that answers an active scan | Same full-scan bound | Next full scan, up to about 15 minutes plus scheduler/scan/import time |
+| Known online device with no passive traffic | Refreshed by each successful full scan | Targeted check starts at 8 minutes since last evidence, normally within another 30 seconds |
+| Known device goes offline (last positive evidence close to departure) | 10-minute grace, then next successful minute cycle and import | 10-minute grace, then typically up to 30 seconds for the next stale batch and one native tick |
+| Missing worker, gateway, broker or eligible owner | Last-known presence retained if no successful scan | Last-known presence retained until evidence returns. No finite offline bound during an outage or a user pause |
+
+These are healthy-path estimates. Active full scans share the existing dispatch
+lane and may delay a concurrent targeted check by a scan cycle. Native work may
+also delay a tick. A DHCP name without an address waits for usable ARP/DHCP
+evidence or the full scan. Neither generation guarantees visibility of devices
+that never answer ARP.
+
+### CPU and WAL evidence
+
+The owner baseline provided for Task 58 was 8 CPU seconds per 120 seconds in
+the NetAlertX container, 5 in `desk-network.service`, and 0.8 in checkpoint work.
+On four cores those are about 1.67, 1.04 and 0.17 host percentage points,
+respectively. The full-scan count falls from 1,440 to 96 per day, **93.3% fewer**
+scheduled launches. Passive capture, signed messages and targeted traffic add
+some work, and the controller, checkpoint cadence, mDNS and native maintenance
+remain. For scale, if half of the observed container CPU is attributable to
+the old full-scan/import path, the cadence change avoids about **0.78 host
+points** before new overhead. The workload share and resulting cluster CPU
+are unmeasured.
+
+An x86-64 offline fixture used the pinned plugin promotion and presence update
+functions, a 64-device SQLite WAL database, and 120 identical cycles after the
+first import. Forced repeated imports took 333.52 ms of process CPU and added
+3,460,800 WAL bytes. Deduplication took 1.85 ms and added 0 bytes. All 64 devices
+stayed present after identical cycles. A later changed projection marked the
+removed device offline. The fixture models only the plugin/SQL path, without
+native API, notifications, cron, AP forwarding, or eMMC accounting. Live
+NetAlertX container CPU and WAL savings require a production canary.
+
+### Rollout
+
+1. Recheck actual ownership and ready voters. With b1 still owner, canary
+   `playbooks/network/network-scan-workers.yml --limit deskb3x`, then b2, then
+   b1. This installs the ARM64 listener and reloads the scoped NATS ACLs.
+   Confirm transport and passive capture readiness on all three, and wait for
+   a real sighting from each subject on the owner coordinator. Keep the
+   existing Network owner running during this worker phase.
+2. Run `playbooks/network/network-warm.yml --step` with all three hosts.
+   It stages matched helpers/config, refreshes one standby at a time and
+   checks its inactive warm cache, synchronization and recovered voter before
+   touching the original owner. Confirm the target and current owner before
+   each restart. The play captures its original owner dynamically and rejects
+   a partial `--limit`. Do not advance after a failed standby or invalid
+   image-source check.
+3. On the healthy owner open native **Settings → ARPSCAN → Schedule** and
+   change the existing `*/1 * * * *` to `*/15 * * * *` once. Save through the
+   existing replicated Settings path and verify the certified config and
+   reported `scan_minutes=15`. Preserve subsequent schedule edits. Check a
+   visible new device, a quiet known device, a deliberate offline test and
+   an unchanged full scan. Inspect native presence, result-file age and scan
+   status, then compare equal-workload CPU/WAL windows with the baseline.
+4. To roll back, set `desk_network_passive_discovery_enabled=false`. Run the
+   guarded warm play first so the owner stops depending on sightings and
+   targeted probes. Then run the worker play serially to stop listeners and
+   remove their extra NATS permissions. Restore `*/1 * * * *` through native
+   Settings if one-minute active discovery is desired. Preserve certified
+   checkpoints, device history and grants.
+
+### Validation
+
+Network regression passed 232 tests with the existing 20 optional
+native-checkpoint/systemd cases skipped. All six Rust node-agent tests passed,
+including three new ARP/DHCP parser and limiter tests. The ARM64 release build,
+four Network playbook syntax checks, Python 3.11 grammar and whitespace
+checks passed. Capture visibility, real NATS routing, sleep-mode ARP timing
+and end-to-end ingestion on the ARM64 cluster remain canary checks. The live
+schedule was inspected read-only. This task did not change node files or
+restart services.
+
+### Changed files
+
+| Directory | Files |
+| --- | --- |
+| `tools/desk-node-agents` | `src/lan_observe.rs`, `src/bin/desk-peer-arp.rs`, `build-arm64.sh` |
+| `roles/desk_network/files` | `passive_discovery.py`, `ha.py`, `warm_runtime.py`, `discovery.py`, `scan_service.py`, `scan_protocol.py`, `install_nats_scan.py` |
+| `roles/desk_network` | `tasks/distributed.yml`, `tasks/main.yml`, `templates/config.json.j2`, `tests/test_passive_discovery.py`, `tests/test_discovery.py`, `tests/test_ha.py` |
+| `playbooks/network` | `network-helpers.yml`, `network-warm.yml` |
+| `group_vars` | `deskboxes.yml` |
+| `docs` | `DESK_NETWORK.md`, `audits/cpu-baseline-2026-12.md` |

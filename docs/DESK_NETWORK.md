@@ -50,8 +50,10 @@ is added. API tokens, device lists and peer keys are not logged.
 
 ## Discovery and UI
 
-ARP discovery defaults to every five minutes. The native Settings scan cron
-(`ARPSCAN_RUN_SCHD`) is user-editable and replicated with configuration.
+New configurations default to a full ARP scan every 15 minutes. The native
+Settings scan cron (`ARPSCAN_RUN_SCHD`) is user-editable and replicated with
+configuration. See the [Network discovery audit](audits/cpu-baseline-2026-12.md#network-discovery)
+for the one-time schedule change and passive listener rollout.
 `Scan now` queues only ARPSCAN. Native mDNS name resolution runs every five minutes.
 Other name-lookup scans, private-subnet scans and WireGuard-subnet scans are excluded.
 LAN scope, service addresses, enabled scan engines/arguments and resource limits
@@ -193,8 +195,8 @@ rejects stale/offline/missing-admission, maintenance and active voice nodes, the
 selects the lowest CPU/role-cost score with a preference for off-owner work. It
 publishes to that node's exact subject, without queue-group selection. Workers
 recheck the live owner lease and their own admission before and after scanning.
-They run only the mDNS and fixed LAN ARP allowlist entries, at most one job per node, and have no
-access to the NetAlertX database or modem credentials.
+They run only the mDNS, fixed LAN ARP and opt-in targeted ARP jobs, at most one
+job per node, and have no access to the NetAlertX database or modem credentials.
 
 A failed attempt may be retried on one other eligible node after the first
 attempt deadline, preventing overlapping retries. Replies from the old term,
@@ -214,7 +216,7 @@ are owner-routed over the same NATS transport. ARP always scans only
 192.168.1.0/24 on wlan0, using three retries, 128 kbit/s bandwidth and a
 12-second subprocess timeout. Host vendor files are deliberately skipped; the
 native VNDRPDT cached MAC lookup still enriches vendors after import. No worker accepts arbitrary command arguments.
-The native ARPSCAN CMD adapter retains the user schedule and imports the same
+With passive discovery disabled, the ARPSCAN CMD adapter retains the user schedule and imports the same
 Plugin_Objects / CurrentScan format. It clears the previous result before dispatch.
 A failed worker, malformed result or scan missing gateway 192.168.1.1 produces
 no rows, so the pinned native execute_plugin skips CurrentScan promotion rather
@@ -280,9 +282,10 @@ timestamp. It never refreshes presence by itself.
 
 Scan now returns 202 with a request timestamp and suppresses overlapping requests.
 Progress distinguishes Queued, Selecting worker, Scanning, Retrying, Importing
-and Complete. Complete requires native history to confirm import, not just a
-worker response. New-device/IP-change counts compare the observation to the
-owner's inventory read-only; they are shown as results after native import.
+and Complete. A changed result requires native history to confirm import.
+An unchanged passive-mode full scan records its verification separately,
+without adding a native history sample. Full ARP scans compare new-device
+and IP-change counts to the owner's inventory before native import.
 Native presence processing can finish after the worker scan because it follows
 the upstream scheduler. Polling pauses when hidden and uses request deadlines.
 

@@ -197,7 +197,7 @@ def managed_settings_error(path,body,token):
  return None
 def apply_policy(conf,token):
  text=conf.decode();items=dict(POLICY,API_TOKEN=token)
- if not re.search(r"^ARPSCAN_RUN_SCHD[ \t]*=",text,flags=re.M):text+="\nARPSCAN_RUN_SCHD='*/5 * * * *'\n"
+ if not re.search(r"^ARPSCAN_RUN_SCHD[ \t]*=",text,flags=re.M):text+="\nARPSCAN_RUN_SCHD='*/15 * * * *'\n"
  for key,value in items.items():
   text=re.sub(r'^'+re.escape(key)+r'\s*=.*\n?', '',text,flags=re.M)
   text+='\n'+key+'='+repr(value)+'\n'
@@ -430,6 +430,8 @@ class Cluster:
   return False
  def start_container(self,preload=False):
   with self.oplock:
+   if self.c.get('passive_discovery') is True and (not self.warm or not self.c.get('scan_distributed')):
+    raise Unavailable('Passive discovery requires the warm distributed scanner')
    self.require_db_entrypoint()
    if not preload and clock()>=self.until:return
    if self.running:
@@ -445,6 +447,9 @@ class Cluster:
    if self.c.get('db_tmpfs',False):cmd+=['-v',str(self.root/'data/db')+':/data/db:rw','-v',str(DB_MOUNTS_CHECK)+':/entrypoint.d/15-mounts.py:ro']
    if self.c.get('scan_distributed'):
     cmd+=['-v','/run/desk-network-scan:/run/desk-network-scan:ro','-e','DESK_NETWORK_DISTRIBUTED=1','-e','DESK_NETWORK_ARP_GRACE_SECONDS='+str(self.c.get('arp_grace_seconds',600))]
+   if self.c.get('passive_discovery') is True:
+    cmd+=['-v','/usr/local/libexec/desk-network/scan_protocol.py:/app/desk_network/scan_protocol.py:ro']
+    cmd+=['-v','/usr/local/libexec/desk-network/passive_discovery.py:/app/desk_network/passive_discovery.py:ro','-e','DESK_NETWORK_PASSIVE_DISCOVERY=1']
    for cap in ('NET_ADMIN','NET_RAW','NET_BIND_SERVICE','CHOWN','SETUID','SETGID'):cmd+=['--cap-add='+cap]
    if self.warm:
     cmd+=['-v','/usr/local/libexec/desk-network/api_read_cache.py:/app/desk_network/api_read_cache.py:ro','-v',str(self.warm_path)+':/run/desk-network-warm:ro','-v','/usr/local/libexec/desk-network/warm_runtime.py:/app/desk_network/warm_runtime.py:ro','-v','/usr/local/libexec/desk-network/warm-backend.sh:/services/start-backend.sh:ro','-v','/usr/local/libexec/desk-network/warm-idle.sh:/services/start-php-fpm.sh:ro','-v','/usr/local/libexec/desk-network/warm-idle.sh:/services/start-cron.sh:ro']

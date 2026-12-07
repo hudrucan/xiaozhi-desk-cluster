@@ -34,6 +34,14 @@ class Discovery(unittest.TestCase):
    self.assertEqual(discovery.status(db,None,p,NODE,TERM,1,now=NOW)['scans']['arp']['phase'],'idle')
    p.write_text(json.dumps({'owner':NODE,'term':TERM,'scans':{'arp':{'phase':'running','at':NOW-60,'started_at':NOW-60}}}))
    v=discovery.status(db,None,p,NODE,TERM,1,now=NOW)['scans']['arp'];self.assertEqual(v['phase'],'failed')
+ def test_unchanged_full_scan_reports_verification_without_import(self):
+  with tempfile.TemporaryDirectory() as td:
+   root=pathlib.Path(td);db=self.fixture(root,ago=3600)
+   (root/'desk-arp-status.json').write_text(json.dumps({'state':'ready','unchanged':True,'started_at':NOW-9,'finished_at':NOW-1}))
+   v=discovery.status(db,root,root/'missing',NODE,TERM,15,now=NOW)
+   self.assertEqual(v['scans']['arp']['phase'],'complete')
+   self.assertEqual(v['inventory']['verified_at'],NOW-1);self.assertEqual(v['inventory']['imported_at'],NOW-3600)
+   self.assertEqual(v['inventory']['state'],'fresh')
  def test_queued_scan_ignores_earlier_result_and_reports_timeout(self):
   with tempfile.TemporaryDirectory() as td:
    root=pathlib.Path(td);db=self.fixture(root);(root/'desk-arp-status.json').write_text(json.dumps({'state':'ready','started_at':NOW-60,'finished_at':NOW-55}))

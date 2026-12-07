@@ -11,6 +11,7 @@
       ansible.builtin.assert:
         that:
           - ansible_play_hosts_all | sort == ['deskb1x', 'deskb2x', 'deskb3x']
+          - not (desk_network_passive_discovery_enabled | default(false) | bool) or (desk_network_scan_enabled | default(false) | bool)
           - desk_network_warm_nodes | sort == ['deskb1x', 'deskb2x', 'deskb3x']
     - name: Read current Network state
       ansible.builtin.uri:
@@ -47,6 +48,7 @@
         - /etc/desk-network/config.json
         - /usr/local/libexec/desk-network/ha.py
         - /usr/local/libexec/desk-network/warm_runtime.py
+        - /usr/local/libexec/desk-network/passive_discovery.py
         - /usr/local/libexec/desk-network/warm-backend.sh
         - /usr/local/libexec/desk-network/warm-idle.sh
       register: warm_originals
@@ -74,7 +76,7 @@
         src: "{{ desk_repo_root }}/roles/desk_network/files/{{ item }}"
         dest: '/usr/local/libexec/desk-network/{{ item }}'
         mode: '0755'
-      loop: [api_read_cache.py, checkpoint_budget.py, checkpoint_source.py, peer_http.py, ha.py, warm_runtime.py, warm-backend.sh, warm-idle.sh]
+      loop: [api_read_cache.py, checkpoint_budget.py, checkpoint_source.py, peer_http.py, ha.py, warm_runtime.py, passive_discovery.py, warm-backend.sh, warm-idle.sh]
       register: warm_helpers
     - name: Install Save progress and result feedback
       ansible.builtin.copy:
@@ -86,7 +88,21 @@
         argv:
           - python3
           - -c
-          - "import json,pathlib,os; p=pathlib.Path('/etc/desk-network/config.json'); c=json.loads(p.read_text()); changed=c.get('warm_standby') is not True; c['warm_standby']=True; t=p.with_suffix('.tmp'); t.write_text(json.dumps(c)) if changed else None; os.chmod(t,0o600) if changed else None; os.replace(t,p) if changed else None; print('changed' if changed else 'unchanged')"
+          - >-
+            import json,pathlib,os,sys;
+            p=pathlib.Path('/etc/desk-network/config.json');
+            c=json.loads(p.read_text());
+            required={'warm_standby':True,'passive_discovery':sys.argv[1]=='true'};
+            assert not required['passive_discovery'] or c.get('scan_distributed') is True;
+            changed=any(c.get(k) is not v for k,v in required.items());
+            c.update(required);
+            t=p.with_suffix('.tmp');
+            t.write_text(json.dumps(c)) if changed else None;
+            os.chmod(t,0o600) if changed else None;
+            os.replace(t,p) if changed else None;
+            print('changed' if changed else 'unchanged')
+          - "{{ desk_network_passive_discovery_enabled | default(false) | bool | ternary('true','false') }}"
+          # Preserve the existing node identity, credentials, and scan settings.
       register: warm_config
       changed_when: warm_config.stdout == 'changed'
       no_log: true

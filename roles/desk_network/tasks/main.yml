@@ -156,7 +156,7 @@
     src: '{{ item }}'
     dest: '/usr/local/libexec/desk-network/{{ item }}'
     mode: '0755'
-  loop: [warm_runtime.py, warm-backend.sh, warm-idle.sh]
+  loop: [warm_runtime.py, passive_discovery.py, warm-backend.sh, warm-idle.sh]
   register: network_warm_helpers
 
 - name: Install bounded cluster configuration
