@@ -32,6 +32,8 @@ def settings(rows, token, base_url):
         'NTFY_URL_QUERY_STRING': '', 'NTFY_CUSTOM_HEADERS': [],
         'NTFPRCS_INCLUDED_SECTIONS': ['new_devices', 'down_devices'],
         'NTFPRCS_alert_down_time': 5,
+        # Plugin imports alone take ~8s on the Pi; 10s killed every publish.
+        'NTFY_RUN_TIMEOUT': 60,
     }
     current = {r['setKey']: value(r) for r in rows if not r['setKey'].endswith('__metadata')}
     if not desired.keys() <= current.keys() or 'NTFY' not in current['LOADED_PLUGINS']:

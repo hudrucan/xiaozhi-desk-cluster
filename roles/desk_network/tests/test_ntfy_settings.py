@@ -23,6 +23,7 @@ def fixture():
             + [row('NTFY_CUSTOM_HEADERS','array','[]'),
                row('NTFPRCS_INCLUDED_SECTIONS','array',"['events']"),
                row('NTFPRCS_alert_down_time','integer','0'),
+               row('NTFY_RUN_TIMEOUT','integer','10'),
                row('LOADED_PLUGINS','array',"['ARPSCAN','NTFY']"),
                row('ARPSCAN_RUN_SCHD','string','*/1 * * * *'),
                row('NTFPRCS_sleep_time','integer','30'),
@@ -36,6 +37,7 @@ class NativeSettings(unittest.TestCase):
         saved = {r[1]:r[3] for r in payload}
         self.assertEqual(saved['NTFPRCS_INCLUDED_SECTIONS'],['new_devices','down_devices'])
         self.assertEqual(saved['NTFPRCS_alert_down_time'],5)
+        self.assertEqual(saved['NTFY_RUN_TIMEOUT'],60)
         self.assertEqual(saved['NTFY_TOKEN'],'t'*32)
         self.assertEqual(saved['NTFY_RUN'],'on_notification')
         self.assertEqual(saved['NTFY_CUSTOM_HEADERS'],[])
