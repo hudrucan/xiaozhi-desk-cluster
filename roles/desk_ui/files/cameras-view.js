@@ -19,7 +19,6 @@ class CameraVideo extends VideoRTC {
         super.oninit();
         this.video.controls = false;
         this.video.muted = true;
-        this.video.disablePictureInPicture = true;
         this.video.setAttribute('aria-hidden', 'true');
     }
 
@@ -237,7 +236,17 @@ class CameraFeed {
     }
 
     start(id, quality, muted = true, mseOnly = false) {
-        this.stop();
+        // A reconnect, camera or quality change must not close an open Picture-in-Picture window:
+        // keep the old video playing there until the new one has a frame, then hand the window over.
+        if (this.inPip()) {
+            this.held?.remove();
+            this.held = this.player;
+            this.held.style.display = 'none';
+            this.zoom.setVideo(null);
+            this.held.video.cancelVideoFrameCallback?.(this.frameCallback);
+            this.player = null;
+        }
+        this.stop(Boolean(this.held));
         this.id = id;
         this.quality = quality;
         this.muted = muted;
@@ -260,10 +269,35 @@ class CameraFeed {
             this.frameCallback = video.requestVideoFrameCallback(frame);
         };
         if (video.requestVideoFrameCallback) this.frameCallback = video.requestVideoFrameCallback(frame);
+        // Installed Chrome apps enter Picture-in-Picture automatically when the user switches away.
+        if (this.liveBadge) video.autoPictureInPicture = true;
+        else video.disablePictureInPicture = true;
+        video.addEventListener?.('enterpictureinpicture', showPip);
+        video.addEventListener?.('leavepictureinpicture', () => leftPip(this, player));
+        const held = this.held;
+        if (held) video.addEventListener?.('loadeddata', () => {
+            if (this.held !== held || this.player !== player) return;
+            const release = () => {
+                if (this.held === held) this.held = null;
+                held.remove();
+            };
+            if (document.pictureInPictureElement === held.video) {
+                video.requestPictureInPicture().catch(() => {}).finally(release);
+            } else release();
+        }, {once: true});
         player.src = '/cameras/api/ws?src=' + cameras[id].stream + '_' + quality;
     }
 
-    stop() {
+    inPip() {
+        const pip = document.pictureInPictureElement;
+        return Boolean(pip) && (pip === this.player?.video || pip === this.held?.video);
+    }
+
+    stop(keepPip = false) {
+        if (!keepPip && this.held) {
+            this.held.remove();
+            this.held = null;
+        }
         if (this.player) {
             this.zoom.setVideo(null);
             this.player.video.cancelVideoFrameCallback?.(this.frameCallback);
@@ -404,8 +438,12 @@ function selectView() {
 }
 
 function startVisible() {
-    live.zoom.reset();
-    live.stop();
+    // A camera in Picture-in-Picture keeps streaming while the page is hidden or shows the grid.
+    const pip = live.inPip();
+    if (!pip) {
+        live.zoom.reset();
+        live.stop();
+    }
     for (const tile of Object.values(tiles)) {
         tile.zoom.reset();
         tile.stop();
@@ -416,10 +454,20 @@ function startVisible() {
     }
     if (section === 'all') {
         for (const id of ids) tiles[id].start(id, quality);
-    } else {
+    } else if (!pip || !live.player || live.id !== selected || live.quality !== quality) {
         live.start(selected, quality, muted);
     }
     update();
+}
+
+function showPip() {
+    pipButton.setAttribute('aria-pressed', live.inPip());
+}
+
+function leftPip(feed, player) {
+    showPip();
+    // Closing the window from another app or the grid stops the stream it was keeping alive.
+    if (feed === live && feed.player === player && (document.hidden || section === 'all')) startVisible();
 }
 
 function selectCamera(id) {
@@ -601,6 +649,17 @@ for (const button of document.querySelectorAll('[data-fullscreen]')) button.addE
     } catch {
         // Orientation lock and fullscreen depend on device support.
     }
+});
+const pipButton = document.querySelector('#pip');
+pipButton.hidden = !document.pictureInPictureEnabled;
+pipButton.addEventListener('click', async () => {
+    try {
+        if (document.pictureInPictureElement) await document.exitPictureInPicture();
+        else await live.player?.video.requestPictureInPicture();
+    } catch {
+        // The browser may refuse before the stream has a frame.
+    }
+    showPip();
 });
 sound.addEventListener('click', () => {
     muted = !muted;
