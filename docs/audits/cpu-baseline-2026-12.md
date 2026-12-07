@@ -316,7 +316,11 @@ replicated. AVAHISCAN stays at five minutes.
   A kernel filter on each node's `wlan0` passes ARP and client DHCP. The mode
   accepts ARP requests, replies and gratuitous sender addresses, and DHCP
   Discover/Request hostnames. A DHCP requested IP alone does not establish
-  presence. The observer ignores management MACs, VIPs, zero/link-local
+  presence. On the current home router this DHCP path receives nothing: a
+  240-second capture of UDP 67/68 on all three nodes during a client Wi-Fi
+  reconnect on 2026-12-07 saw zero frames, so the AP does not forward other
+  stations' DHCP broadcasts. The parser stays in place at no runtime cost;
+  names come from mDNS or manual entry, and the router exposes no lease table. The observer ignores management MACs, VIPs, zero/link-local
   addresses and non-unicast source MACs. It remembers up to 512 MACs and emits
   at most 32 records per second per listener. A MAC normally emits once per
   60 seconds, with exceptions for an IP change or the first hostname.
