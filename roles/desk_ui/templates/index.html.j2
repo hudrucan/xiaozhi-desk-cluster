@@ -35,7 +35,8 @@ body{padding:0}
  #desk-cluster h1{font-size:36px}
 }
 #desk-cluster .dc-nodes{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
-@media(min-width:1000px){ #desk-cluster .dc-nodes{grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}}
+@media(min-width:700px) and (max-width:1199px){ #desk-cluster .dc-metrics{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(min-width:1200px){ #desk-cluster .dc-nodes{grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}}
 #desk-cluster .dc-node{min-width:0;display:grid;grid-template-rows:auto 1fr auto auto;gap:12px;padding:14px;background:var(--dc-surface);border:1px solid var(--dc-border);border-radius:14px}
 #desk-cluster .dc-node[data-selected="true"]{border-color:var(--dc-muted)}
 #desk-cluster .dc-node-head{display:flex;align-items:center;gap:10px;min-width:0}
@@ -98,7 +99,7 @@ body{padding:0}
 #desk-cluster .dc-detail-link svg{width:13px;height:13px}
 @media(max-width:760px){ #desk-cluster .dc-detail-grid{grid-template-columns:1fr 1fr;gap:20px}#desk-cluster .dc-detail-col:last-child{grid-column:1/-1;border-left:0;border-top:1px solid var(--dc-border);padding:18px 0 0}#desk-cluster .dc-detail-col:last-child .dc-sync-rows{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}#desk-cluster .dc-sync-row{flex-wrap:wrap;gap:4px}}
 @media(max-width:540px){ #desk-cluster .dc-detail-title{padding:15px}#desk-cluster .dc-detail-actions .dc-online{display:none}#desk-cluster .dc-detail-grid{grid-template-columns:1fr;padding:20px 15px;gap:20px}#desk-cluster .dc-detail-col+.dc-detail-col{border-left:0;border-top:1px solid var(--dc-border);padding:18px 0 0}#desk-cluster .dc-detail-col:last-child .dc-sync-rows{display:block}#desk-cluster .dc-sync-row{flex-wrap:nowrap}#desk-cluster .dc-detail-footer{padding:12px 15px}}
-#desk-cluster .dc-services{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:8px}
+#desk-cluster .dc-services{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 #desk-cluster .dc-service{--accent:var(--dc-gold);display:grid;align-content:center;gap:5px;min-width:0;padding:10px 12px;background:var(--dc-surface);border:1px solid var(--dc-border);border-radius:12px;color:var(--dc-text);text-decoration:none}
 #desk-cluster .dc-service:hover{background:var(--dc-hover);border-color:color-mix(in srgb,var(--dc-border) 60%,var(--dc-muted))}
 #desk-cluster .dc-service-title{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:650}
