@@ -27,6 +27,7 @@ func TestPublicUIAssets(t *testing.T) {
 	for path, contentType := range map[string]string{
 		"/manifest.webmanifest": "application/manifest+json",
 		"/favicon.svg":          "image/svg+xml", "/icon-square.svg": "image/svg+xml",
+		"/favicon-aqua.svg":     "image/svg+xml",
 		"/favicon.ico":          "image/vnd.microsoft.icon",
 		"/apple-touch-icon.png": "image/png", "/icon-192.png": "image/png", "/icon-512.png": "image/png",
 	} {

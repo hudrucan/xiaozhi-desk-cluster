@@ -1746,7 +1746,7 @@ func serveUIAsset(w http.ResponseWriter, r *http.Request, directory string) bool
 	case "/manifest.webmanifest":
 		contentType = "application/manifest+json"
 		cache = "public, max-age=300"
-	case "/favicon.svg", "/icon-square.svg":
+	case "/favicon.svg", "/favicon-aqua.svg", "/icon-square.svg":
 		contentType = "image/svg+xml"
 	case "/favicon.ico":
 		contentType = "image/vnd.microsoft.icon"

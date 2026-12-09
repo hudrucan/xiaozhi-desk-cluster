@@ -19,7 +19,7 @@ EXPECTED_ROUTES = [
     '/cameras/api/status', '/api/cluster/aquarium', '/api/cluster/aquarium/toggle',
     '/api/cluster/aquarium/feeder', '/api/cluster/aquarium/water',
     '/api/cluster/status', '/api/cluster/panel', '/favicon.ico', '/favicon.svg',
-    '/manifest.webmanifest', '/apple-touch-icon.png', '/icon-192.png',
+    '/favicon-aqua.svg', '/manifest.webmanifest', '/apple-touch-icon.png', '/icon-192.png',
     '/icon-512.png', '/icon-square.svg',
 ]
 

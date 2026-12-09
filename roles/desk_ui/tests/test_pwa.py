@@ -44,6 +44,8 @@ class PWATests(unittest.TestCase):
                 ]:
                     self.assertIn(link, head.links)
                     self.assertTrue((ASSETS / link['href'][1:]).is_file())
+                tab_icons = [link['href'] for link in head.links if link['rel'] == 'icon']
+                self.assertEqual(tab_icons, ['/favicon.ico', '/favicon.svg'])
                 for name, value in {
                     'theme-color': '#100d08', 'apple-mobile-web-app-capable': 'yes',
                     'apple-mobile-web-app-title': 'Desk Cluster',

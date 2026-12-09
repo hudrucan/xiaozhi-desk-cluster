@@ -81,7 +81,7 @@ class HTTPS(unittest.TestCase):
             self.assertIn(
                 'use_backend desk_dashboard if { path / /aquarium /aquarium-view.js /cameras /cameras-view.js '
                 '/api/cluster/aquarium /api/cluster/aquarium/toggle /api/cluster/aquarium/feeder /api/cluster/aquarium/water /api/cluster/status /api/cluster/panel /favicon.ico '
-                '/favicon.svg /manifest.webmanifest /apple-touch-icon.png /icon-192.png '
+                '/favicon.svg /favicon-aqua.svg /manifest.webmanifest /apple-touch-icon.png /icon-192.png '
                 '/icon-512.png /icon-square.svg } or { path_beg /cameras/api/ /cameras/vendor/ /api/cluster/aquarium/water/ }',
                 updated,
             )
