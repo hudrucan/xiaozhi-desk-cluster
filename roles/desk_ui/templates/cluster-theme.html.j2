@@ -7,14 +7,20 @@
 (() => {
   const root = document.documentElement;
   const meta = document.querySelector('meta[name="theme-color"]');
-  const icon = document.querySelector('link[rel="icon"][type="image/svg+xml"]');
+  let icon = document.querySelector('link[rel="icon"][type="image/svg+xml"]');
   const key = 'desk-cluster-theme';
 
   function applyTheme(theme) {
     root.dataset.theme = theme;
     meta.content = getComputedStyle(root).getPropertyValue('--dc-bg').trim();
     const favicon = theme === 'aqua' ? '/favicon-aqua.svg' : '/favicon.svg';
-    if (icon.getAttribute('href') !== favicon) icon.href = favicon;
+    if (icon.getAttribute('href') !== favicon) {
+      // Replace the node: Chrome does not always re-read a mutated icon href.
+      const next = icon.cloneNode();
+      next.href = favicon;
+      icon.replaceWith(next);
+      icon = next;
+    }
     for (const button of document.querySelectorAll('[data-dc-theme]')) {
       button.setAttribute('aria-pressed', String(button.dataset.dcTheme === theme));
     }
