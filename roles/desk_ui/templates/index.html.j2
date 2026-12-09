@@ -1,11 +1,12 @@
+{% from 'cluster-theme.html.j2' import theme_meta, theme_script, theme_picker -%}
 {% if desk_dashboard_enabled | default(false) %}
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><title>Desk Cluster</title>
+<html lang="en" class="dc-overview" data-theme="bronze"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><title>Desk Cluster</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="manifest" href="/manifest.webmanifest">
-<meta name="theme-color" content="#100d08">
+{{ theme_meta('#100d08') }}
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Desk Cluster">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -13,9 +14,11 @@
 <style>
 {% include 'cluster-shell.css.j2' %}
 
-body{padding:0}
-#desk-cluster.dc-app{--dc-surface:light-dark(#fffdf7,#18140d);--dc-hover:light-dark(#f2ebdd,#201a11);--dc-border:light-dark(#e0d5c3,#2f2719);--dc-gold:light-dark(#896019,#e3a94c);--dc-violet:light-dark(#7046a2,#b391e3);--dc-teal:light-dark(#23796c,#63c3b5);width:100%;max-width:1180px;min-height:0;padding:20px 16px 40px}
+.dc-overview body{padding:0}
+#desk-cluster.dc-app{width:100%;max-width:1180px;min-height:0;padding:20px 16px 40px}
 #desk-cluster .dc-top{flex-direction:row;align-items:center;gap:12px;padding:0;border:0}
+#desk-cluster .dc-top-actions{display:flex;align-items:center;gap:8px;flex:none}
+#desk-cluster .dc-top-actions .dc-theme-picker{height:24px}
 #desk-cluster .dc-brand-group{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 10px;min-width:0}
 #desk-cluster .dc-address{overflow-wrap:anywhere}
 #desk-cluster .dc-online{display:inline-flex;align-items:center;gap:7px;white-space:nowrap;color:var(--dc-green);font-size:12px}
@@ -40,13 +43,13 @@ body{padding:0}
 #desk-cluster .dc-node{min-width:0;display:grid;grid-template-rows:auto 1fr auto auto;gap:12px;padding:14px;background:var(--dc-surface);border:1px solid var(--dc-border);border-radius:14px}
 #desk-cluster .dc-node[data-selected="true"]{border-color:var(--dc-muted)}
 #desk-cluster .dc-node-head{display:flex;align-items:center;gap:10px;min-width:0}
-#desk-cluster .dc-avatar{width:34px;height:34px;position:relative;display:grid;place-items:center;flex:none;border-radius:10px;border:1px solid var(--dc-border);background:var(--dc-hover);color:var(--dc-gold);font:600 12px ui-monospace,monospace}
+#desk-cluster .dc-avatar{width:34px;height:34px;position:relative;display:grid;place-items:center;flex:none;border-radius:10px;border:1px solid var(--dc-border);background:var(--dc-hover);color:var(--dc-accent);font:600 12px ui-monospace,monospace}
 #desk-cluster .dc-avatar .dc-dot{position:absolute;bottom:-3px;right:-3px;width:10px;height:10px;border:2px solid var(--dc-surface)}
 #desk-cluster .dc-offline .dc-dot{background:var(--dc-red)}
 #desk-cluster .dc-node-name{font-size:15px;font-weight:650;overflow-wrap:anywhere}
 #desk-cluster .dc-ip{color:var(--dc-faint);font:11.5px ui-monospace,monospace}
 #desk-cluster .dc-voice{display:flex;align-items:center;justify-content:flex-end;gap:5px;margin-inline-start:auto;text-align:right;font-size:11.5px;color:var(--dc-muted)}
-#desk-cluster .dc-voice svg{width:12px;height:12px;color:var(--dc-gold);flex:none}
+#desk-cluster .dc-voice svg{width:12px;height:12px;color:var(--dc-accent);flex:none}
 #desk-cluster .dc-roles{display:flex;flex-wrap:wrap;align-content:start;gap:5px}
 #desk-cluster .dc-role{--accent:var(--dc-faint);gap:5px;padding:3px 8px;font-size:11.5px;font-weight:600;color:var(--dc-text);border:1px solid color-mix(in srgb,var(--accent) 30%,transparent);background:color-mix(in srgb,var(--accent) 11%,var(--dc-surface))}
 #desk-cluster .dc-role svg{width:12px;height:12px;color:var(--accent)}
@@ -56,7 +59,7 @@ body{padding:0}
 #desk-cluster .dc-metric strong{color:var(--dc-text);font:500 12px ui-monospace,monospace;text-transform:none;letter-spacing:0}
 #desk-cluster .dc-bar{height:4px;background:var(--dc-hover);border-radius:3px;margin-top:5px;overflow:hidden}
 #desk-cluster .dc-bar i{display:block;height:100%;border-radius:inherit;background:var(--dc-green)}
-#desk-cluster .dc-bar.temp i{background:var(--dc-gold)}
+#desk-cluster .dc-bar.temp i{background:var(--dc-accent)}
 #desk-cluster .dc-node-button{font:inherit;font-size:11.5px;color:var(--dc-muted);background:transparent;border:0;display:flex;align-items:center;gap:7px;justify-self:start;padding:0;min-height:28px}
 #desk-cluster .dc-node-button:hover{color:var(--dc-text)}
 #desk-cluster .dc-node-button svg{width:12px;height:12px}
@@ -64,7 +67,7 @@ body{padding:0}
 #desk-cluster .dc-detail[hidden]{display:none}
 #desk-cluster .dc-detail-title{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:19px 22px;border-bottom:1px solid var(--dc-border)}
 #desk-cluster .dc-detail-identity{display:flex;align-items:center;gap:12px;min-width:0}
-#desk-cluster .dc-detail-emblem{display:flex;align-items:center;justify-content:center;width:38px;height:38px;border-radius:11px;background:var(--dc-soft);color:var(--dc-gold);flex-shrink:0}
+#desk-cluster .dc-detail-emblem{display:flex;align-items:center;justify-content:center;width:38px;height:38px;border-radius:11px;background:var(--dc-soft);color:var(--dc-accent);flex-shrink:0}
 #desk-cluster .dc-detail-identity h2{font-size:16px;font-weight:600;margin:0;letter-spacing:-.3px}
 #desk-cluster .dc-detail-subtitle{color:var(--dc-muted);font-size:12px;margin-top:2px}
 #desk-cluster .dc-detail-actions{display:flex;align-items:center;gap:13px}
@@ -75,7 +78,7 @@ body{padding:0}
 #desk-cluster .dc-detail-col+.dc-detail-col{border-left:1px solid var(--dc-border);padding-left:23px}
 #desk-cluster .dc-detail-heading{font-size:11px;letter-spacing:1.2px;text-transform:uppercase;color:var(--dc-faint);font-weight:600;margin:0 0 16px}
 #desk-cluster .dc-detail-role{display:flex;align-items:flex-start;gap:10px;margin-bottom:17px}
-#desk-cluster .dc-detail-role>svg{width:16px;height:16px;margin-top:2px;color:var(--dc-gold);flex-shrink:0}
+#desk-cluster .dc-detail-role>svg{width:16px;height:16px;margin-top:2px;color:var(--dc-accent);flex-shrink:0}
 #desk-cluster .dc-detail-role strong{font-weight:500;font-size:13px;display:block}
 #desk-cluster .dc-detail-role small{display:block;color:var(--dc-muted);font-size:12px;margin-top:3px;overflow-wrap:anywhere}
 #desk-cluster .dc-connection-row{display:flex;justify-content:space-between;gap:12px;margin-top:9px;font-size:12px;color:var(--dc-muted)}
@@ -83,9 +86,9 @@ body{padding:0}
 #desk-cluster .dc-stage{position:relative;display:grid;grid-template-columns:20px 1fr auto;gap:8px;align-items:center;padding:8px 0;font-size:12px;color:var(--dc-muted)}
 #desk-cluster .dc-stage>svg{width:15px;height:15px}
 #desk-cluster .dc-stage.active{color:var(--dc-text)}
-#desk-cluster .dc-stage.active>svg{color:var(--dc-gold)}
+#desk-cluster .dc-stage.active>svg{color:var(--dc-accent)}
 #desk-cluster .dc-stage-status{font-size:11px;color:var(--dc-faint)}
-#desk-cluster .dc-stage.active .dc-stage-status{color:var(--dc-gold)}
+#desk-cluster .dc-stage.active .dc-stage-status{color:var(--dc-accent)}
 #desk-cluster .dc-work-note{margin-top:10px;font-size:12px;color:var(--dc-muted)}
 #desk-cluster .dc-work-note strong{color:var(--dc-text);font-weight:500}
 #desk-cluster .dc-sync-row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 0;font-size:12px}
@@ -94,33 +97,33 @@ body{padding:0}
 #desk-cluster .dc-sync-state svg{width:13px;height:13px}
 #desk-cluster .dc-sync-state.unknown{color:var(--dc-faint)}
 #desk-cluster .dc-detail-footer{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;padding:13px 22px;background:var(--dc-hover);font-size:11px;color:var(--dc-faint)}
-#desk-cluster .dc-detail-link{display:flex;align-items:center;gap:7px;color:var(--dc-gold);text-decoration:none;min-height:32px;font-size:12px}
+#desk-cluster .dc-detail-link{display:flex;align-items:center;gap:7px;color:var(--dc-accent);text-decoration:none;min-height:32px;font-size:12px}
 #desk-cluster .dc-detail-link:hover{text-decoration:underline}
 #desk-cluster .dc-detail-link svg{width:13px;height:13px}
 @media(max-width:760px){ #desk-cluster .dc-detail-grid{grid-template-columns:1fr 1fr;gap:20px}#desk-cluster .dc-detail-col:last-child{grid-column:1/-1;border-left:0;border-top:1px solid var(--dc-border);padding:18px 0 0}#desk-cluster .dc-detail-col:last-child .dc-sync-rows{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}#desk-cluster .dc-sync-row{flex-wrap:wrap;gap:4px}}
 @media(max-width:540px){ #desk-cluster .dc-detail-title{padding:15px}#desk-cluster .dc-detail-actions .dc-online{display:none}#desk-cluster .dc-detail-grid{grid-template-columns:1fr;padding:20px 15px;gap:20px}#desk-cluster .dc-detail-col+.dc-detail-col{border-left:0;border-top:1px solid var(--dc-border);padding:18px 0 0}#desk-cluster .dc-detail-col:last-child .dc-sync-rows{display:block}#desk-cluster .dc-sync-row{flex-wrap:nowrap}#desk-cluster .dc-detail-footer{padding:12px 15px}}
 #desk-cluster .dc-services{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
-#desk-cluster .dc-service{--accent:var(--dc-gold);display:grid;align-content:center;gap:5px;min-width:0;padding:10px 12px;background:var(--dc-surface);border:1px solid var(--dc-border);border-radius:12px;color:var(--dc-text);text-decoration:none}
+#desk-cluster .dc-service{--accent:var(--dc-accent);display:grid;align-content:center;gap:5px;min-width:0;padding:10px 12px;background:var(--dc-surface);border:1px solid var(--dc-border);border-radius:12px;color:var(--dc-text);text-decoration:none}
 #desk-cluster .dc-service:hover{background:var(--dc-hover);border-color:color-mix(in srgb,var(--dc-border) 60%,var(--dc-muted))}
 #desk-cluster .dc-service-title{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:650}
 #desk-cluster .dc-service-title>[data-icon]{display:flex;flex:none;color:var(--accent)}
 #desk-cluster .dc-service-status{min-width:0;margin-inline-start:24px;color:var(--dc-muted);font-size:13px;font-weight:400;overflow-wrap:anywhere}
-#desk-cluster .dc-gold{--accent:var(--dc-gold)}
+#desk-cluster .dc-gold{--accent:var(--dc-accent)}
 #desk-cluster .dc-green{--accent:var(--dc-green)}
 #desk-cluster .dc-blue{--accent:var(--dc-vpn)}
 #desk-cluster .dc-violet{--accent:var(--dc-violet)}
-#desk-cluster .dc-teal{--accent:var(--dc-teal)}
+#desk-cluster .dc-teal{--accent:var(--dc-secondary)}
 #desk-cluster .dc-rose{--accent:var(--dc-red)}
 #desk-cluster .dc-power-card{position:relative;isolation:isolate}
 #desk-cluster .dc-power-card:has(.sw){padding-inline-end:62px}
 #desk-cluster .dc-power-link{color:inherit;text-decoration:none}
 #desk-cluster .dc-power-link::after{content:"";position:absolute;inset:0;border-radius:12px;z-index:1}
-#desk-cluster .dc-power-card:has(.dc-power-link:focus-visible){outline:2px solid var(--dc-gold);outline-offset:3px}
+#desk-cluster .dc-power-card:has(.dc-power-link:focus-visible){outline:2px solid var(--dc-accent);outline-offset:3px}
 #desk-cluster .dc-client-link{position:relative;z-index:2;color:inherit;text-underline-offset:2px}
 #desk-cluster .sw{position:absolute;right:9px;top:50%;transform:translateY(-50%);z-index:2;width:44px;height:44px;padding:0;background:transparent;border:0;border-radius:9px;color:var(--dc-muted)}
 #desk-cluster .sw::before{content:"";position:absolute;inset:11px 3px;border:1px solid var(--dc-border);border-radius:11px;background:var(--dc-hover)}
 #desk-cluster .sw::after{content:"";position:absolute;top:14px;left:6px;width:16px;height:16px;border-radius:50%;background:var(--dc-muted);transition:transform .2s}
-#desk-cluster .sw[aria-checked="true"]::before{background:var(--dc-gold);border-color:var(--dc-gold)}
+#desk-cluster .sw[aria-checked="true"]::before{background:var(--dc-accent);border-color:var(--dc-accent)}
 #desk-cluster .sw[aria-checked="true"]::after{transform:translateX(16px);background:var(--dc-bg)}
 #desk-cluster .sw:disabled{opacity:.6;cursor:default}
 #desk-cluster .sw[aria-busy="true"]{cursor:progress}
@@ -134,7 +137,7 @@ body{padding:0}
 #desk-cluster #xiaozhi-power-dialog p{color:var(--dc-muted)}
 #desk-cluster #xiaozhi-power-dialog label{display:block;margin-top:16px;font-weight:600}
 #desk-cluster #xiaozhi-power-confirmation{display:block;box-sizing:border-box;width:100%;min-height:44px;margin-top:10px;padding:0 14px;background:var(--dc-bg);color:var(--dc-text);border:1px solid var(--dc-border);border-radius:10px;font:inherit;font-size:16px}
-#desk-cluster #xiaozhi-power-confirmation:focus{border-color:var(--dc-gold);outline:2px solid var(--dc-gold);outline-offset:2px}
+#desk-cluster #xiaozhi-power-confirmation:focus{border-color:var(--dc-accent);outline:2px solid var(--dc-accent);outline-offset:2px}
 #desk-cluster #xiaozhi-power-dialog .dc-confirm-actions{flex-wrap:wrap;margin-top:16px}
 #desk-cluster #xiaozhi-power-dialog button{min-height:44px}
 #desk-cluster #xiaozhi-power-dialog .dc-confirm-primary:hover:not(:disabled){color:var(--dc-bg)}
@@ -144,7 +147,7 @@ body{padding:0}
 @media(prefers-reduced-motion:reduce){ #desk-cluster .dc-power-action[aria-busy="true"]::before{animation:none}}
 #desk-cluster .dc-foot{display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-top:28px;color:var(--dc-faint);font-size:11px}
 #desk-cluster button{cursor:pointer}
-#desk-cluster :is(a,button,summary):focus-visible{outline:2px solid var(--dc-gold);outline-offset:3px}
+#desk-cluster :is(a,button,summary):focus-visible{outline:2px solid var(--dc-accent);outline-offset:3px}
 #desk-cluster .dc-power-link:focus-visible{outline:none}
 #desk-cluster .dc-timeline{background:var(--dc-surface);border:1px solid var(--dc-border);border-radius:14px}
 #desk-cluster .dc-timeline>summary{display:flex;justify-content:space-between;gap:12px;list-style:none;cursor:pointer;padding:12px 14px;font-size:13px;font-weight:550}
@@ -152,19 +155,19 @@ body{padding:0}
 #desk-cluster .dc-timeline>summary span{font-size:12px;color:var(--dc-muted);font-weight:400}
 #desk-cluster .dc-timeline[open]>summary{border-bottom:1px solid var(--dc-border)}
 #desk-cluster .dc-timeline:not([open]) .dc-log-hide,#desk-cluster .dc-timeline[open] .dc-log-show{display:none}
-#desk-cluster .dc-events-toggle{font:inherit;font-size:12px;color:var(--dc-gold);border:0;background:transparent;padding:10px 0;min-height:44px}
-#desk-cluster .dc-event-icon{display:flex;color:var(--dc-gold);flex:none}
+#desk-cluster .dc-events-toggle{font:inherit;font-size:12px;color:var(--dc-accent);border:0;background:transparent;padding:10px 0;min-height:44px}
+#desk-cluster .dc-event-icon{display:flex;color:var(--dc-accent);flex:none}
 #desk-cluster .dc-event-content{min-width:0;flex:1;font-size:13px;overflow-wrap:anywhere}
 #desk-cluster .dc-event-content small{display:block;color:var(--dc-faint);font-size:11px;margin-top:3px}
 #desk-cluster .dc-empty{padding:16px 14px;font-size:12px}
 #desk-cluster .dc-detail-heading{overflow-wrap:anywhere}
 #desk-cluster .dc-detail-link{min-height:44px}
-#desk-cluster .dc-reboot{display:inline-flex;align-items:center;gap:7px;min-height:38px;padding:7px 11px;border:1px solid var(--dc-border);border-radius:8px;background:transparent;color:var(--dc-muted);font:inherit;font-size:12px;cursor:pointer}#desk-cluster .dc-reboot:hover:not(:disabled){border-color:var(--dc-gold);color:var(--dc-text)}#desk-cluster .dc-reboot:disabled{opacity:.45;cursor:not-allowed}#desk-cluster .dc-detail-links{display:flex;align-items:center;gap:15px;flex-wrap:wrap}#desk-cluster .dc-operation{margin:14px 0 0;padding:12px 15px;background:var(--dc-surface);border:1px solid var(--dc-border);border-radius:12px;font-size:12px;color:var(--dc-muted)}#desk-cluster .dc-operation strong{color:var(--dc-text)}#desk-cluster dialog{width:min(440px,calc(100% - 32px));max-height:calc(100% - 32px);overflow:auto;background:var(--dc-surface);color:var(--dc-text);border:1px solid var(--dc-border);border-radius:16px;padding:23px;font:14px/1.5 Inter,ui-sans-serif,system-ui,sans-serif}#desk-cluster dialog::backdrop{background:rgba(0,0,0,.6)}#desk-cluster dialog h2{margin:0 0 10px;font-size:19px}#desk-cluster dialog p{margin:8px 0}#desk-cluster .dc-confirm-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:22px}#desk-cluster .dc-confirm-primary{background:var(--dc-gold);color:var(--dc-bg);border-color:var(--dc-gold)}#desk-cluster .dc-confirm-note{font-size:12px;color:var(--dc-faint)}
+#desk-cluster .dc-reboot{display:inline-flex;align-items:center;gap:7px;min-height:38px;padding:7px 11px;border:1px solid var(--dc-border);border-radius:8px;background:transparent;color:var(--dc-muted);font:inherit;font-size:12px;cursor:pointer}#desk-cluster .dc-reboot:hover:not(:disabled){border-color:var(--dc-accent);color:var(--dc-text)}#desk-cluster .dc-reboot:disabled{opacity:.45;cursor:not-allowed}#desk-cluster .dc-detail-links{display:flex;align-items:center;gap:15px;flex-wrap:wrap}#desk-cluster .dc-operation{margin:14px 0 0;padding:12px 15px;background:var(--dc-surface);border:1px solid var(--dc-border);border-radius:12px;font-size:12px;color:var(--dc-muted)}#desk-cluster .dc-operation strong{color:var(--dc-text)}#desk-cluster dialog{width:min(440px,calc(100% - 32px));max-height:calc(100% - 32px);overflow:auto;background:var(--dc-surface);color:var(--dc-text);border:1px solid var(--dc-border);border-radius:16px;padding:23px;font:14px/1.5 Inter,ui-sans-serif,system-ui,sans-serif}#desk-cluster dialog::backdrop{background:rgba(0,0,0,.6)}#desk-cluster dialog h2{margin:0 0 10px;font-size:19px}#desk-cluster dialog p{margin:8px 0}#desk-cluster .dc-confirm-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:22px}#desk-cluster .dc-confirm-primary{background:var(--dc-accent);color:var(--dc-bg);border-color:var(--dc-accent)}#desk-cluster .dc-confirm-note{font-size:12px;color:var(--dc-faint)}
 #desk-cluster .dc-dns{margin:18px 0;border:1px solid var(--dc-border);border-radius:17px;background:var(--dc-surface);overflow:hidden}#desk-cluster .dc-dns-head{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:16px 20px;border-bottom:1px solid var(--dc-border)}#desk-cluster .dc-dns-head h2{font-size:15px;margin:0 0 3px}#desk-cluster .dc-dns-head p{font-size:12px;margin:0}#desk-cluster .dc-dns-grid{display:grid;grid-template-columns:1fr 1fr 2fr;gap:20px;padding:16px 20px}#desk-cluster .dc-dns-grid small,#desk-cluster .dc-dns-grid span{display:block;color:var(--dc-faint);font-size:12px}#desk-cluster .dc-dns-grid strong{display:block;font-size:13px;margin:5px 0}#desk-cluster .dc-dns-warning{color:var(--dc-red)}#desk-cluster .dc-detail-links{flex-wrap:wrap}@media(max-width:540px){ #desk-cluster .dc-dns-grid{grid-template-columns:1fr 1fr;gap:14px}#desk-cluster .dc-dns-grid>div:last-child{grid-column:1/-1}#desk-cluster .dc-dns-head{align-items:flex-start;flex-direction:column}}
 #desk-cluster .dc-dns summary{padding:13px 18px;display:flex;justify-content:space-between;align-items:center;gap:12px;list-style:none;cursor:pointer;font-size:12px}
 #desk-cluster .dc-dns summary::-webkit-details-marker{display:none}
 #desk-cluster .dc-dns summary>span:first-child{display:flex;gap:8px;align-items:center;color:var(--dc-text)}
-#desk-cluster .dc-dns summary svg{width:14px;height:14px;color:var(--dc-gold)}
+#desk-cluster .dc-dns summary svg{width:14px;height:14px;color:var(--dc-accent)}
 #desk-cluster .dc-dns[open] summary{border-bottom:1px solid var(--dc-border)}
 #desk-cluster .dc-dns[open] summary svg{transform:rotate(90deg)}
 #desk-cluster .dc-dns-note{padding:0 20px 15px;font-size:11px;color:var(--dc-faint)}
@@ -201,7 +204,7 @@ body{padding:0}
 
 #desk-cluster .dc-ha-stages{display:flex;align-items:center;flex-wrap:wrap;gap:7px;padding:10px 0 8px}
 #desk-cluster .dc-ha-stage{display:inline-flex;align-items:center;gap:4px;font-size:11px;color:var(--dc-faint)}
-#desk-cluster .dc-ha-stage.done{color:var(--dc-green)}#desk-cluster .dc-ha-stage.current{color:var(--dc-gold)}
+#desk-cluster .dc-ha-stage.done{color:var(--dc-green)}#desk-cluster .dc-ha-stage.current{color:var(--dc-accent)}
 #desk-cluster .dc-ha-stage svg{width:12px;height:12px}#desk-cluster .dc-ha-separator{color:var(--dc-faint);opacity:.6}
 #desk-cluster .dc-ha-milestones{list-style:none;margin:0;padding:0}
 #desk-cluster .dc-ha-milestones li{display:grid;grid-template-columns:72px 1fr;gap:12px;padding:7px 0;font-size:12px;overflow-wrap:anywhere}
@@ -214,10 +217,12 @@ body{padding:0}
 #desk-cluster .dc-ha-owners>svg{width:14px;height:14px;transform:rotate(45deg)}
 #desk-cluster .dc-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 #desk-cluster .dc-network-scan{margin:14px 0;padding:13px;border:1px solid var(--dc-border);border-radius:10px;font-size:12px;line-height:1.5}#desk-cluster .dc-network-scan-heading,#desk-cluster .dc-network-scan-row{display:flex;align-items:center;justify-content:space-between;gap:12px}#desk-cluster .dc-network-scan-heading{margin-bottom:9px}#desk-cluster .dc-network-scan-heading>span{color:var(--dc-green)}#desk-cluster .dc-network-scan-heading .dc-scan-muted{color:var(--dc-muted)}#desk-cluster .dc-network-scan-row b{font-size:12px;text-align:right}#desk-cluster .dc-network-scan small{display:block;overflow-wrap:anywhere;color:var(--dc-muted);margin:4px 0 8px}#desk-cluster .dc-network-data-age{border-top:1px solid var(--dc-border);padding-top:8px}#desk-cluster .dc-network-scan button{margin-top:3px;max-width:100%;white-space:normal}
-</style></head><body><main id="desk-cluster" class="dc-app">
+</style>
+{{ theme_script() }}
+</head><body><main id="desk-cluster" class="dc-app">
 <header class="dc-top">
  <div class="dc-brand-group"><a class="dc-brand" href="/" aria-label="Desk Cluster home"><span class="dc-mark" data-icon="layers"></span>Desk Cluster</a><span class="dc-address" id="address"></span></div>
- <span class="dc-online dc-clock" id="clock" data-live="false"><i class="dc-dot" aria-hidden="true"></i><time id="clock-time">—</time></span>
+ <div class="dc-top-actions"><span class="dc-online dc-clock" id="clock" data-live="false"><i class="dc-dot" aria-hidden="true"></i><time id="clock-time">—</time></span>{{ theme_picker() }}</div>
 </header>
 <div class="dc-intro">
  <div class="dc-eyebrow">Cluster overview</div><h1>Three nodes. One home.</h1>
@@ -821,16 +826,19 @@ render();poll();
 </script></body></html>
 
 {% else %}
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Desk Cluster</title>
+<!doctype html><html lang="en" data-theme="bronze"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Desk Cluster</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="manifest" href="/manifest.webmanifest">
-<meta name="theme-color" content="#100d08">
+{{ theme_meta('#100d08') }}
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Desk Cluster">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <style>
-:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;background:#100d08;color:#f3ead8;font:16px system-ui,sans-serif;min-height:100vh;display:grid;place-items:center}main{width:min(850px,100%);padding:32px}small{color:#d5a85e;letter-spacing:.15em;text-transform:uppercase}h1{font-size:clamp(30px,5vw,44px);margin:12px 0}p{color:#b9ac95;line-height:1.6}nav{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px;margin-top:28px}a{display:block;border:1px solid #40321f;border-radius:18px;padding:24px;background:#1b160e;color:inherit;text-decoration:none}a:hover,a:focus-visible{border-color:#d5a85e;background:#251e12}h2{margin:0 0 12px;font-size:22px}a p{margin:0;font-size:14px}</style></head><body><main><small>Desk Cluster</small><h1>Cluster services</h1><p>Xiaozhi, DNS and monitoring.</p><nav><a href="/xiaozhi/"><h2>Xiaozhi</h2><p>Shared settings, providers, memory and voice logs.</p></a><a href="/dns/"><h2>DNS</h2><p>AdGuard Home · Filtering policies and query logs.</p></a><a href="/monitor/"><h2>Monitoring</h2><p>Beszel · CPU, memory, temperature and service health across three nodes.</p></a></nav><p>Trusted LAN access · no sign-in required</p></main></body></html>
+{% include 'cluster-shell.css.j2' %}
+*{box-sizing:border-box}body{margin:0;background:var(--dc-bg);color:var(--dc-text);font:16px system-ui,sans-serif;min-height:100vh;display:grid;place-items:center}main{width:min(850px,100%);padding:32px}.dc-landing-top{position:relative}.dc-landing-top .dc-theme-picker{position:absolute;inset-inline-end:0;top:50%;transform:translateY(-50%)}small{color:var(--dc-accent);letter-spacing:.15em;text-transform:uppercase}h1{font-size:clamp(30px,5vw,44px);margin:12px 0}p{color:var(--dc-muted);line-height:1.6}nav{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px;margin-top:28px}a{display:block;border:1px solid var(--dc-border);border-radius:18px;padding:24px;background:var(--dc-surface);color:inherit;text-decoration:none}a:hover,a:focus-visible{border-color:var(--dc-accent);background:var(--dc-hover)}h2{margin:0 0 12px;font-size:22px}a p{margin:0;font-size:14px}</style>
+{{ theme_script() }}
+</head><body><main><header class="dc-landing-top"><small>Desk Cluster</small>{{ theme_picker() }}</header><h1>Cluster services</h1><p>Xiaozhi, DNS and monitoring.</p><nav><a href="/xiaozhi/"><h2>Xiaozhi</h2><p>Shared settings, providers, memory and voice logs.</p></a><a href="/dns/"><h2>DNS</h2><p>AdGuard Home · Filtering policies and query logs.</p></a><a href="/monitor/"><h2>Monitoring</h2><p>Beszel · CPU, memory, temperature and service health across three nodes.</p></a></nav><p>Trusted LAN access · no sign-in required</p></main></body></html>
 
 {% endif %}

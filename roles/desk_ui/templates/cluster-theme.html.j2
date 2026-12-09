@@ -1,0 +1,46 @@
+{% macro theme_meta(background) -%}
+<meta name="theme-color" content="{{ background }}">
+{%- endmacro %}
+
+{% macro theme_script() -%}
+<script>
+(() => {
+  const root = document.documentElement;
+  const meta = document.querySelector('meta[name="theme-color"]');
+  const key = 'desk-cluster-theme';
+
+  function applyTheme(theme) {
+    root.dataset.theme = theme;
+    meta.content = getComputedStyle(root).getPropertyValue('--dc-bg').trim();
+    for (const button of document.querySelectorAll('[data-dc-theme]')) {
+      button.setAttribute('aria-pressed', String(button.dataset.dcTheme === theme));
+    }
+  }
+
+  function restoreTheme() {
+    let saved;
+    try { saved = localStorage.getItem(key); } catch {}
+    if (saved === 'aqua' || saved === 'bronze') applyTheme(saved);
+  }
+
+  restoreTheme();
+  document.addEventListener('DOMContentLoaded', () => applyTheme(root.dataset.theme));
+  document.addEventListener('click', event => {
+    const button = event.target.closest('button[data-dc-theme]');
+    if (!button) return;
+    applyTheme(button.dataset.dcTheme);
+    try { localStorage.setItem(key, root.dataset.theme); } catch {}
+  });
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) restoreTheme();
+  });
+})();
+</script>
+{%- endmacro %}
+
+{% macro theme_picker() -%}
+<div class="dc-theme-picker" role="group" aria-label="Color theme">
+  <button type="button" data-dc-theme="bronze" aria-label="Bronze theme" title="Bronze theme" aria-pressed="true"></button>
+  <button type="button" data-dc-theme="aqua" aria-label="Aqua theme" title="Aqua theme" aria-pressed="false"></button>
+</div>
+{%- endmacro %}
