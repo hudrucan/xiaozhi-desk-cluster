@@ -87,6 +87,7 @@ button, select { cursor: pointer; }
   box-shadow: inset 0 1px rgba(255, 255, 255, 0.05);
 }
 .brand-mark span { width: 6px; height: 9px; border-radius: 5px; background: var(--dc-accent-bright); box-shadow: 0 0 12px color-mix(in srgb, var(--dc-accent-bright) 55%, transparent); }
+.sidebar > .dc-theme-picker { display: none; }
 
 .navigation { display: grid; gap: 5px; }
 .navigation a {
@@ -140,7 +141,7 @@ main { grid-column: 2; min-width: 0; }
 @keyframes page-in { from { opacity: 0; transform: translateY(5px); } }
 .eyebrow { margin: 0; color: var(--dc-accent); font-size: 10px; font-weight: 700; letter-spacing: 0.17em; text-transform: uppercase; }
 
-.badge { display: inline-flex; align-items: center; gap: 8px; padding: 7px 11px; border: 1px solid var(--dc-border); border-radius: 999px; color: var(--dc-muted); font-size: 11px; }
+.badge { display: inline-flex; align-items: center; gap: 8px; padding: 7px 11px; border: 1px solid var(--dc-border); border-radius: 999px; color: var(--dc-muted); font-size: 11px; white-space: nowrap; }
 .badge i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .badge.online { color: var(--dc-green); }
 .badge.attention { color: var(--dc-red); }
@@ -180,10 +181,12 @@ body[data-settings-mode="control-plane"] .page-section { padding-top: 32px; }
 }
 
 @media (max-width: 520px) {
+  .sidebar { min-height: 58px; padding-block: 0; gap: 8px; }
   .brand strong { display: none; }
   .brand-mark { width: 39px; }
+  .sidebar > .dc-theme-picker { display: flex; }
   .topbar h1 { font-size: 21px; }
-  .topbar-actions { gap: 7px; }
+  .topbar .dc-theme-picker { display: none; }
 }
 
 .page-section{display:none}.page-section.active{display:block}
@@ -332,6 +335,7 @@ desk-camera-video { visibility:hidden; }
       <a href="#live" aria-label="Live"><span aria-hidden="true">02</span>Live</a>
       <a href="/" aria-label="Cluster"><span aria-hidden="true">←</span>Cluster</a>
     </nav>
+    {{ theme_picker() }}
     <div class="sidebar-status"><div class="status-row"><span class="status-dot warn"></span><span>Camera relay</span><strong id="relay-state" class="warn">Checking</strong></div><p id="relay-summary">3 cameras · WebRTC / MSE</p></div>
   </aside>
   <main>
