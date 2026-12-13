@@ -1,0 +1,69 @@
+:root {
+  color-scheme: dark;
+  font: 15px/1.55 system-ui, sans-serif;
+  --canvas: #111619;
+  --panel: #192125;
+  --field: #10171a;
+  --line: #354348;
+  --text: #edf2f0;
+  --muted: #a9b9ba;
+  --accent: #a8e0cb;
+  --ink: #132822;
+  --error: #ffb1a8;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; color: var(--text); background: var(--canvas); }
+a { color: var(--accent); text-underline-offset: .25em; }
+a, button { touch-action: manipulation; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+h1, h2, h3, p { margin: 0; }
+.topbar { border-bottom: 1px solid var(--line); }
+.topbar-inner, main { width: min(1120px, calc(100% - 3rem)); margin-inline: auto; }
+.topbar-inner { min-height: 58px; display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+.back { font-weight: 650; }
+.site-name, .intro p, .panel-heading p, .field-hint, #save-state, .device-note, #empty-devices { color: var(--muted); }
+main { padding-block: 2.5rem; }
+.intro { margin-bottom: 1.6rem; }
+h1 { font-size: clamp(2rem, 5vw, 3rem); line-height: 1.12; letter-spacing: -.04em; }
+.intro p { margin-top: .55rem; }
+.notice { padding: .75rem 1rem; border: 1px solid var(--line); border-radius: 8px; margin-bottom: 1rem; }
+.notice.error { color: var(--error); }
+.preview-notice { color: var(--accent); margin: -.45rem 0 1rem; font-size: .9rem; }
+.workspace { display: grid; grid-template-columns: 1.24fr 1fr; align-items: start; gap: 1rem; }
+.shared { display: grid; min-width: 0; gap: 1rem; }
+.panel { min-width: 0; border: 1px solid var(--line); background: var(--panel); border-radius: 12px; padding: 1.15rem; }
+.panel-heading { display: flex; justify-content: space-between; align-items: start; gap: .8rem; margin-bottom: 1rem; }
+.panel-heading h2 { font-size: 1.16rem; margin-bottom: .16rem; }
+.panel-heading p, .field-hint, #save-state, .device-note { font-size: .89rem; }
+#devices, .fields { display: grid; gap: .8rem; }
+.device { min-width: 0; margin: 0; padding: .9rem; border: 1px solid var(--line); border-radius: 9px; display: grid; gap: .65rem; }
+.device-heading { display: flex; gap: .75rem; align-items: center; justify-content: space-between; }
+.device-name { font-size: 1rem; overflow-wrap: anywhere; }
+.device-fields, .server-fields { display: grid; gap: .65rem; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.server-fields { grid-template-columns: minmax(0, 1fr) minmax(5rem, 23%); }
+label { display: grid; gap: .27rem; min-width: 0; font-weight: 550; font-size: .88rem; }
+input:not([type=checkbox]), textarea, select { width: 100%; min-width: 0; margin: 0; font: inherit; color: var(--text); background: var(--field); border: 1px solid var(--line); border-radius: 6px; padding: .43rem .6rem; min-height: 40px; }
+textarea { resize: vertical; }
+.switch { display: flex; flex-shrink: 0; align-items: center; gap: .4rem; min-height: 32px; }
+.switch input { accent-color: var(--accent); width: 1rem; height: 1rem; margin: 0; }
+.device-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .42rem; }
+.button { color: var(--text); background: transparent; border: 1px solid var(--line); border-radius: 7px; padding: .46rem .73rem; min-height: 40px; font: inherit; font-weight: 650; font-size: .88rem; white-space: nowrap; cursor: pointer; }
+.button:hover:not(:disabled) { border-color: var(--accent); }
+.button:disabled { opacity: .5; cursor: default; }
+.primary { color: var(--ink); background: var(--accent); border-color: var(--accent); }
+.remove { color: var(--error); margin-left: auto; }
+.device-note:empty { display: none; }
+.actions { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .7rem; background: var(--canvas); border-top: 1px solid var(--line); margin-top: 1rem; padding-block: .72rem; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (max-width: 800px) {
+  .workspace { grid-template-columns: 1fr; }
+}
+@media (max-width: 480px) {
+  .topbar-inner, main { width: calc(100% - 1.5rem); }
+  main { padding-top: 1.6rem; }
+  .panel { padding: .9rem; }
+  .panel-heading { flex-wrap: wrap; }
+  .button, input:not([type=checkbox]), textarea, select { min-height: 44px; }
+  input:not([type=checkbox]), textarea, select { font-size: 16px; }
+}

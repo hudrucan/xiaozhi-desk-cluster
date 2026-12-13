@@ -1,0 +1,9 @@
+---
+desk_singbox_bundle: '{{ desk_repo_root }}/secret/singbox-service'
+desk_singbox_arm64_sha256: 4b5430e10694163a03abe0781213a4e1d9120394c21b65edcd6337d1b3a0d505
+desk_singbox_version: '1.14.9'
+desk_singbox_binary: '/opt/desk-singbox/{{ desk_singbox_version }}/sing-box'
+desk_singbox_members:
+  deskb1x: '{{ hostvars.deskb1x.cluster_ip }}'
+  deskb2x: '{{ hostvars.deskb2x.cluster_ip }}'
+  deskb3x: '{{ hostvars.deskb3x.cluster_ip }}'

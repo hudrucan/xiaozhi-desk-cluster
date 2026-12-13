@@ -1,0 +1,16 @@
+---
+- name: Prepare the private bundle on the controller
+  ansible.builtin.command:
+    argv:
+      - '{{ ansible_playbook_python }}'
+      - '{{ role_path }}/files/prepare.py'
+      - '{{ desk_singbox_bundle }}'
+      - '{{ desk_repo_root }}/secret/singbox-phone/phone.json.j2'
+      - '{{ desk_repo_root }}/secret/singbox-phone.yml'
+      - '{{ desk_singbox_members.deskb1x }}'
+      - '{{ desk_singbox_members.deskb2x }}'
+      - '{{ desk_singbox_members.deskb3x }}'
+    creates: '{{ desk_singbox_bundle }}/identity.json'
+  delegate_to: localhost
+  become: false
+  no_log: true

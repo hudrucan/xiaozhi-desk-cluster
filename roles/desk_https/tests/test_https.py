@@ -37,7 +37,9 @@ def render(node='deskb1x', **overrides):
         desk_https_acme_email='fixture@example.com', xiaozhi_ingress_vip='192.168.1.186', xiaozhi_ingress_port=80,
         xiaozhi_ingress_stats_socket='/run/xiaozhi-haproxy.sock', xiaozhi_ingress_backend_port=8004, desk_dns_vip='192.168.1.250', desk_ntfy_vip='192.168.1.186')
     values.update(overrides)
-    env = jinja2.Environment(undefined=jinja2.StrictUndefined, trim_blocks=True, lstrip_blocks=True, keep_trailing_newline=True)
+    env = jinja2.Environment(loader=jinja2.FileSystemLoader(ROOT/'roles/desk_https/templates'),
+                             undefined=jinja2.StrictUndefined, trim_blocks=True,
+                             lstrip_blocks=True, keep_trailing_newline=True)
     env.filters['to_json'] = json.dumps
     env.filters['b64decode'] = lambda v:base64.b64decode(v).decode()
     def template(path): return env.from_string((ROOT/path).read_text()).render(values)

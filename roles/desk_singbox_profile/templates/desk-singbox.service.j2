@@ -1,0 +1,42 @@
+[Unit]
+Description=Desk sing-box profile service
+After=network-online.target desk-vpn-ui.service
+Wants=network-online.target
+
+[Service]
+User=desk-singbox
+Group=desk-caddy
+ExecStart=/usr/bin/python3 /usr/local/libexec/desk-singbox/singbox_service.py /etc/desk-singbox/config.json
+Environment=PYTHONDONTWRITEBYTECODE=1
+LoadCredential=identity.json:/etc/desk-singbox/identity.json
+LoadCredential=tls.crt:/etc/desk-singbox/tls.crt
+LoadCredential=tls.key:/etc/desk-singbox/tls.key
+LoadCredential=vpn.json:/etc/desk-singbox/vpn.json
+StateDirectory=desk-singbox
+StateDirectoryMode=0700
+RuntimeDirectory=desk-singbox
+RuntimeDirectoryMode=0750
+UMask=0077
+Restart=on-failure
+RestartSec=3s
+NoNewPrivileges=true
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+IPAddressDeny=any
+IPAddressAllow=localhost
+{% for ip in desk_singbox_members.values() %}
+IPAddressAllow={{ ip }}/32
+{% endfor %}
+CPUWeight=10
+MemoryMax=128M
+TasksMax=80
+
+[Install]
+WantedBy=multi-user.target

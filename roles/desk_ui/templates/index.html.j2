@@ -257,6 +257,7 @@
 {% if desk_network_enabled | default(false) | bool %}
   <a class="dc-service dc-violet" href="/network/"><span class="dc-service-title"><span data-icon="wifi"></span>Network</span><span class="dc-service-status" id="network-status">Unconfirmed</span></a>
 {% endif %}
+  <a class="dc-service dc-blue" href="https://cluster.huynm.dev/singbox/"><span class="dc-service-title"><span data-icon="network"></span>sing-box</span><span class="dc-service-status">Phone profiles</span></a>
   <a class="dc-service dc-rose" href="/monitor/"><span class="dc-service-title"><span data-icon="activity"></span>Monitoring</span><span class="dc-service-status" id="monitoring-status">Beszel</span></a>
   <a class="dc-service" href="http://{{ dashboard_management_vip | default('192.168.1.186') }}:2586/"><span class="dc-service-title"><span data-icon="bell"></span>NTFY</span><span class="dc-service-status" id="ntfy-status">Owner unconfirmed</span></a>
  </nav>

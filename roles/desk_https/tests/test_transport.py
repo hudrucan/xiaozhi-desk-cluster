@@ -1,6 +1,7 @@
 """Real Caddy TLS -> Unix PROXY v2 -> source ACL; no production/DNS access."""
 import base64
 import hashlib
+import http.client
 import http.server
 import importlib.util
 import ipaddress
@@ -17,7 +18,7 @@ import threading
 import time
 import unittest
 from fixture_env import fixture_env
-from test_https import render
+from test_https import ROOT, render
 
 SIGNATURE=b'\r\n\r\n\0\r\nQUIT\n'
 
@@ -76,13 +77,34 @@ class Transport(unittest.TestCase):
             plain=http.server.ThreadingHTTPServer(('127.0.0.1',0),PlainBackend)
             plain_thread=threading.Thread(target=plain.serve_forever,daemon=True);plain_thread.start()
             caddy=None
+            singbox=None
             try:
                 names=['cluster.huynm.dev','ntfy.cluster.huynm.dev','ha.cluster.huynm.dev','herdr.huynm.dev','jira.huynm.dev']
                 cert,key=tmp/'cert.pem',tmp/'key.pem'
                 openssl=tmp/'openssl.cnf';openssl.write_text('[req]\ndistinguished_name=dn\n[dn]\n[SAN]\nsubjectAltName='+','.join('DNS:'+name for name in names)+'\n')
                 subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-keyout',str(key),'-out',str(cert),'-days','1','-subj','/CN=cluster.huynm.dev','-config',str(openssl),'-extensions','SAN'],check=True,capture_output=True)
                 _,_,config=render()
-                p=subprocess.run([os.environ['CADDY_BIN'],'adapt','--adapter','caddyfile','--config','/dev/stdin'],input=config,text=True,capture_output=True,check=True,env=fixture_env(tmp))
+                token = 'Test_token_' + 'x' * 32
+                profile_path = f'/sb/{token}/profile.json'
+                profile_body = b'{"fixture":"fake-profile-data"}\n'
+                class SingboxBackend(http.server.BaseHTTPRequestHandler):
+                    def do_GET(self):
+                        body = {profile_path: profile_body, '/singbox/api/settings': b'{}'}.get(self.path)
+                        self.send_response(200 if body is not None else 404)
+                        self.send_header('Content-Type', 'application/json')
+                        self.end_headers()
+                        if body:
+                            self.wfile.write(body)
+
+                    def log_message(self, *_args):
+                        pass
+
+                singbox_socket = tmp / 'singbox.sock'
+                singbox = socketserver.UnixStreamServer(str(singbox_socket), SingboxBackend)
+                threading.Thread(target=singbox.serve_forever, daemon=True).start()
+                config = config.replace('\ncluster.huynm.dev {\n', '\ncluster.huynm.dev {\n\tlog\n')
+                p=subprocess.run([os.environ['CADDY_BIN'],'adapt','--adapter','caddyfile','--config','/dev/stdin'],input=config,text=True,capture_output=True,env=fixture_env(tmp))
+                self.assertEqual(p.returncode, 0, p.stderr)
                 cfg=json.loads(p.stdout);cfg['admin']={'disabled':True}
                 cfg['apps']['tls']={'certificates':{'load_files':[{'certificate':str(cert),'key':str(key)}]}}
                 with socket.socket() as reservation:
@@ -97,6 +119,8 @@ class Transport(unittest.TestCase):
                             if value['upstreams'][0]['dial'] in ['192.168.1.168:7317','192.168.1.174:5173']:
                                 self.assertNotIn('proxy_protocol',value.get('transport',{}))
                                 value['upstreams']=[{'dial':f'127.0.0.1:{plain.server_port}'}]
+                            elif value['upstreams'][0]['dial'] == 'unix//run/desk-singbox/http.sock':
+                                value['upstreams'] = [{'dial': 'unix/' + str(singbox_socket)}]
                             else:value['upstreams']=[{'dial':'unix/'+str(sock)}]
                         for item in value.values():localize(item)
                     elif isinstance(value,list):
@@ -127,16 +151,41 @@ class Transport(unittest.TestCase):
                             self.assertEqual(result['headers']['x-forwarded-proto'],'https')
                             self.assertEqual(result['headers']['x-forwarded-host'],name)
                             self.assertNotIn('forwarded',result['headers']);self.assertNotIn('cf-connecting-ip',result['headers'])
-                    def request(client,path='/',local=False,name=None):
+                    def request(client,path='/',local=False,name=None,method='GET',expected_headers=None):
                         name=name or pc_name
                         prefix=SIGNATURE+b'\x20\x00\x00\x00' if local else SIGNATURE+b'\x21\x11\x00\x0c'+socket.inet_aton(client)+socket.inet_aton('127.0.0.1')+struct.pack('!HH',49152,port)
                         with socket.create_connection(('127.0.0.1',port),timeout=3) as raw:
                             raw.sendall(prefix)
                             with context.wrap_socket(raw,server_hostname=name) as tls:
-                                tls.sendall(f'GET {path} HTTP/1.1\r\nHost: {name}\r\nX-Forwarded-For: 192.168.1.101\r\nX-Forwarded-Proto: http\r\nX-Forwarded-Host: evil.example\r\nForwarded: for=192.168.1.101\r\nCF-Connecting-IP: 192.168.1.101\r\nTrue-Client-IP: 192.168.1.101\r\nX-Real-IP: 192.168.1.101\r\nConnection: close\r\n\r\n'.encode())
-                                response=tls.makefile('rb');status=int(response.readline().split()[1])
-                                while response.readline()!=b'\r\n':pass
-                                return status,response.read()
+                                tls.sendall(f'{method} {path} HTTP/1.1\r\nHost: {name}\r\nX-Forwarded-For: 192.168.1.101\r\nX-Forwarded-Proto: http\r\nX-Forwarded-Host: evil.example\r\nForwarded: for=192.168.1.101\r\nCF-Connecting-IP: 192.168.1.101\r\nTrue-Client-IP: 192.168.1.101\r\nX-Real-IP: 192.168.1.101\r\nConnection: close\r\n\r\n'.encode())
+                                response = http.client.HTTPResponse(tls, method=method)
+                                response.begin()
+                                for header, expected in (expected_headers or {}).items():
+                                    self.assertEqual(response.getheader(header), expected)
+                                return response.status,response.read()
+                    for client in ['192.168.1.123', '10.77.0.3']:
+                        self.assertEqual(request(client, profile_path, name=names[0], expected_headers={
+                            'Content-Type': 'application/json', 'Cache-Control': 'no-store',
+                        }), (200, profile_body))
+                    for client, route_path, method in [
+                        ('192.168.1.123', '/sb/wrong-token/profile.json', 'GET'),
+                        ('192.168.1.123', f"/sb/{'y' * 43}/profile.json", 'GET'),
+                        ('192.168.1.123', '/sb', 'GET'),
+                        ('192.168.1.123', profile_path + '/extra', 'GET'),
+                        ('192.168.1.123', profile_path, 'POST'),
+                        ('192.168.1.123', profile_path, 'HEAD'),
+                        ('10.10.10.11', profile_path, 'GET'),
+                        ('203.0.113.10', profile_path, 'GET'),
+                    ]:
+                        self.assertEqual(request(client, route_path, name=names[0], method=method), (404, b''))
+                    for client in ['192.168.1.123', '10.77.0.3', '203.0.113.10']:
+                        expected = (404, b'') if client.startswith('203.') else (200, b'{}')
+                        self.assertEqual(request(client, '/singbox/api/settings', name=names[0],
+                                                 expected_headers={'Cache-Control': 'no-store'}), expected)
+                    logs = (tmp / 'log').read_text()
+                    self.assertIn('http.log.access', logs)
+                    self.assertNotIn(token, logs)
+                    self.assertNotIn('fake-profile-data', logs)
                     for pc_name in names[3:]:
                         status,body=request('192.168.1.123');self.assertEqual(status,200)
                         result=json.loads(body);self.assertEqual(result['requestline'],'GET / HTTP/1.1')
@@ -175,6 +224,8 @@ class Transport(unittest.TestCase):
             finally:
                 if caddy:
                     caddy.terminate();caddy.wait(timeout=10)
+                if singbox:
+                    singbox.shutdown();singbox.server_close()
                 backend.shutdown();backend.server_close();thread.join(timeout=2)
                 plain.shutdown();plain.server_close();plain_thread.join(timeout=2)
 

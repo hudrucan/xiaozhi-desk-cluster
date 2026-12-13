@@ -148,6 +148,71 @@ rollback for one hostname. The manual rewrite creates no journal entry. If prior
 ownership exists, reconcile and clean that exact record first, then atomically
 remove only its journal row; do not invalidate the journal by narrowing names first.
 
+## Remote sing-box phone profiles
+
+Manage Android and iOS profiles at [sing-box](https://cluster.huynm.dev/singbox/).
+The dashboard links to the same page. Save shared home domains, Wi-Fi SSIDs,
+company domains and Mac SSH settings there. Leave the password and host key
+blank to keep their saved values. Each enabled device uses its own existing
+wg-easy peer and gets a separate URL at
+`https://cluster.huynm.dev/sb/<token>/profile.json`.
+
+Select **Copy URL** and use it as the Remote profile URL in SFA on Android or
+SFI on iOS. Import on home Wi-Fi, then select **Update** after saving settings.
+After rotating a token, replace the Remote URL on that device before updating.
+The URL grants access to a profile from the home LAN or WireGuard network.
+Keep the URL private.
+
+Caddy checks the LAN/VPN source delivered by PROXY v2. Out-of-network requests,
+invalid tokens and disabled profiles get HTTP 404. Profile downloads and
+settings responses use `Cache-Control: no-store`. The route skips Caddy access
+logging. The service fetches the client configuration with read-only wg-easy
+requests and keeps its private key and PSK out of the sing-box journal.
+
+The three nodes share encrypted settings through the configuration journal.
+Two nodes must be reachable to publish settings or confirm the latest profile.
+On save, each enabled profile is rendered and validated with sing-box 1.14.9
+before the change can take effect. Downloads also retrieve and check the current
+WireGuard client configuration. The private peer listener uses TCP 51856 on
+cluster addresses. The web service uses a local Unix socket behind Caddy.
+
+### One-time installation and migration
+
+Install against the complete ingress inventory with HTTPS and the native VPN UI
+already running. The single-purpose playbook installs the service in sorted
+order, migrates the Fold6, then reloads Caddy serially with the existing HTTPS
+health checks. The dashboard link is installed by the dashboard UI playbook.
+
+The initial migration reads the ignored v1 inputs
+`secret/singbox-phone.yml` and `secret/singbox-phone/phone.json.j2`. Keep
+both private with mode `0600`. The service finds the Fold6 peer from the
+legacy profile's address and compares the new profile against the legacy
+profile with credentials masked. Add the iPhone from the UI after migration
+and select its existing wg-easy peer. Retain the private controller bundle at
+`secret/singbox-service/` (mode `0700`) for reinstalls. It contains the
+cluster's encryption and TLS identity. Back it up securely with the encrypted
+journal. Once the migration has converged, the encrypted `seed.enc` in that
+bundle can be removed.
+
+Run these from the repository root after authorizing the rollout.
+
+```sh
+ansible-playbook -i inventory.ini playbooks/https/singbox-phone.yml --syntax-check
+ansible-playbook -i inventory.ini playbooks/https/singbox-phone.yml --step
+ansible-playbook -i inventory.ini playbooks/dashboard/dashboard-ui.yml --step
+```
+
+Verify both phone imports on home Wi-Fi and updates over the home VPN. Check
+that a syntactically valid wrong token and a request from outside LAN/VPN get
+HTTP 404. Use a URL read from a silent prompt if checking with curl.
+
+```bash
+read -rs -p 'Remote URL: ' profile_url; printf '\n'
+printf 'url = "%s"\n' "$profile_url" |
+  curl --noproxy '*' --config - -fs -w '%{stderr}HTTP %{http_code}\n' | jq 'keys'
+unset profile_url
+```
+
 ## Build and certificate lifecycle
 
 The checked-in Go module and checksums pin Caddy `2.11.7`, Cloudflare module

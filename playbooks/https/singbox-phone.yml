@@ -1,0 +1,61 @@
+---
+- name: Check the three ingress nodes and HTTPS before installing sing-box
+  hosts: xiaozhi_ingress
+  become: true
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - name: Require the complete three-node ingress inventory
+      ansible.builtin.assert:
+        that: ansible_play_hosts_all | sort == ['deskb1x', 'deskb2x', 'deskb3x']
+      run_once: true
+
+    - name: Verify the existing HTTPS services
+      ansible.builtin.include_role:
+        name: desk_https
+        tasks_from: verify
+      when: not ansible_check_mode
+
+    - name: Prepare the controller identity and one-time migration package
+      ansible.builtin.include_role:
+        name: desk_singbox_profile
+        tasks_from: prepare
+      run_once: true
+      when: not ansible_check_mode
+
+- name: Install or update the service one node at a time
+  hosts: xiaozhi_ingress
+  become: true
+  gather_facts: false
+  serial: 1
+  order: sorted
+  any_errors_fatal: true
+  tasks:
+    - ansible.builtin.include_role:
+        name: desk_singbox_profile
+      when: not ansible_check_mode
+
+- name: Validate and migrate the Fold6 settings before exposing the service
+  hosts: xiaozhi_ingress
+  become: true
+  gather_facts: false
+  order: sorted
+  any_errors_fatal: true
+  tasks:
+    - ansible.builtin.include_role:
+        name: desk_singbox_profile
+        tasks_from: migrate
+      when: not ansible_check_mode
+
+- name: Activate the dedicated Caddy route one node at a time
+  hosts: xiaozhi_ingress
+  become: true
+  gather_facts: false
+  serial: 1
+  order: sorted
+  any_errors_fatal: true
+  tasks:
+    - ansible.builtin.include_role:
+        name: desk_singbox_profile
+        tasks_from: ingress
+      when: not ansible_check_mode

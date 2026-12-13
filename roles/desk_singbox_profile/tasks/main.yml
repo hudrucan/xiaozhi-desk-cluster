@@ -1,0 +1,160 @@
+---
+- name: Verify prerequisites for the profile service
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - '-c'
+      - |
+        import os, sys
+        sys.path.append('/usr/local/libexec/desk-vpn-ui')
+        from cryptography.fernet import Fernet
+        from sync import Native
+        assert os.access('/etc/desk-vpn-ui/config.json', os.R_OK)
+        assert os.uname().machine in ('aarch64', 'arm64'), 'Expected an ARM64 ingress node'
+  changed_when: false
+
+- name: Create a dedicated service user
+  ansible.builtin.user:
+    name: desk-singbox
+    system: true
+    create_home: false
+    shell: /usr/sbin/nologin
+
+- name: Create service directories
+  ansible.builtin.file:
+    path: '{{ item.path }}'
+    state: directory
+    owner: root
+    group: "{{ item.group | default('root') }}"
+    mode: '{{ item.mode }}'
+  loop:
+    - {path: /etc/desk-singbox, mode: '0710', group: desk-caddy}
+    - {path: /usr/local/libexec/desk-singbox, mode: '0755'}
+    - {path: /var/cache/desk-singbox, mode: '0755'}
+    - {path: '/opt/desk-singbox/{{ desk_singbox_version }}', mode: '0755'}
+
+- name: Install the shared profile identity on new nodes
+  ansible.builtin.copy:
+    src: '{{ desk_singbox_bundle }}/{{ item }}'
+    dest: '/etc/desk-singbox/{{ item }}'
+    owner: root
+    group: root
+    mode: '0600'
+    force: false
+  loop: [identity.json, tls.crt, tls.key]
+  no_log: true
+  diff: false
+
+- name: Verify that each node has the controller's identity
+  ansible.builtin.stat:
+    path: '/etc/desk-singbox/{{ item }}'
+    checksum_algorithm: sha256
+  loop: [identity.json, tls.crt, tls.key]
+  register: desk_singbox_installed_identity
+  no_log: true
+
+- name: Stop on an identity mismatch to preserve encrypted state
+  vars:
+    desk_singbox_file: '{{ desk_singbox_bundle }}/{{ item.item }}'
+  ansible.builtin.assert:
+    that: item.stat.checksum == (lookup('ansible.builtin.file', desk_singbox_file, rstrip=false) | hash('sha256'))
+    quiet: true
+  loop: '{{ desk_singbox_installed_identity.results }}'
+  no_log: true
+
+- name: Supply only the provisioned native session credentials
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - '-c'
+      - |
+        import json, sys
+        from pathlib import Path
+        sys.path.insert(0, '/usr/local/libexec/desk-vpn-ui')
+        from config_journal import atomic, encoded
+        config = json.loads(Path('/etc/desk-vpn-ui/config.json').read_bytes())
+        credentials = encoded({name: config[name] for name in ('username', 'password')})
+        path = Path('/etc/desk-singbox/vpn.json')
+        if not path.exists() or path.read_bytes() != credentials:
+            atomic(path, credentials)
+            print('changed')
+  register: desk_singbox_native_credentials
+  changed_when: desk_singbox_native_credentials.stdout == 'changed'
+  no_log: true
+
+- name: Download checksum-pinned sing-box for ARM64
+  ansible.builtin.get_url:
+    url: 'https://github.com/SagerNet/sing-box/releases/download/v{{ desk_singbox_version }}/sing-box-{{ desk_singbox_version }}-linux-arm64.tar.gz'
+    dest: '/var/cache/desk-singbox/sing-box-{{ desk_singbox_version }}-linux-arm64.tar.gz'
+    checksum: 'sha256:{{ desk_singbox_arm64_sha256 }}'
+    mode: '0644'
+
+- name: Extract the versioned standalone validator
+  ansible.builtin.unarchive:
+    src: '/var/cache/desk-singbox/sing-box-{{ desk_singbox_version }}-linux-arm64.tar.gz'
+    dest: '/opt/desk-singbox/{{ desk_singbox_version }}'
+    extra_opts: ['--strip-components=1']
+    remote_src: true
+    creates: '{{ desk_singbox_binary }}'
+
+- name: Confirm the native validator version
+  ansible.builtin.command:
+    argv: ['{{ desk_singbox_binary }}', version]
+  register: desk_singbox_native_version
+  changed_when: false
+  failed_when: "'sing-box version ' ~ desk_singbox_version not in desk_singbox_native_version.stdout_lines"
+
+- name: Install the service and approved settings UI
+  ansible.builtin.copy:
+    src: '{{ item }}'
+    dest: '/usr/local/libexec/desk-singbox/{{ item }}'
+    owner: root
+    group: root
+    mode: '0644'
+  loop: [singbox_service.py, replicas.py, phone_profile.py, common.json, android.json, ios.json, index.html, app.css, app.js]
+  register: desk_singbox_code
+
+- name: Install the existing journal implementation
+  ansible.builtin.copy:
+    src: '{{ desk_repo_root }}/roles/desk_monitoring/files/config_journal.py'
+    dest: /usr/local/libexec/desk-singbox/config_journal.py
+    mode: '0644'
+  register: desk_singbox_journal_code
+
+- name: Install the local service configuration
+  ansible.builtin.template:
+    src: config.json.j2
+    dest: /etc/desk-singbox/config.json
+    owner: root
+    group: desk-caddy
+    mode: '0640'
+  register: desk_singbox_config
+
+
+- name: Install the service unit
+  ansible.builtin.template:
+    src: desk-singbox.service.j2
+    dest: /etc/systemd/system/desk-singbox.service
+    mode: '0644'
+  register: desk_singbox_unit
+
+- name: Start the isolated service
+  ansible.builtin.systemd_service:
+    name: desk-singbox
+    enabled: true
+    daemon_reload: '{{ desk_singbox_unit.changed }}'
+    state: >-
+      {{ 'restarted' if desk_singbox_code.changed or desk_singbox_journal_code.changed
+         or desk_singbox_config.changed or desk_singbox_unit.changed
+         or desk_singbox_native_credentials.changed else 'started' }}
+
+- name: Wait for the local Caddy socket
+  ansible.builtin.uri:
+    unix_socket: /run/desk-singbox/http.sock
+    url: http://localhost/singbox/
+    use_proxy: false
+    status_code: 200
+  register: desk_singbox_socket
+  until: desk_singbox_socket.status | default(-1) == 200
+  retries: 10
+  delay: 2

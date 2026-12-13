@@ -1,0 +1,46 @@
+{
+  "log": {"level": "warn", "timestamp": true},
+  "dns": {
+    "servers": [
+      {"type": "local", "tag": "bootstrap"},
+      {"type": "udp", "tag": "lan-dns"},
+      {"type": "udp", "tag": "home-dns", "detour": "home-wg"},
+      {"type": "fakeip", "tag": "company-dns"}
+    ],
+    "rules": [
+      {"query_type": ["A", "AAAA"], "rule_set": "company-domains", "server": "company-dns"},
+      {"rule_set": "company-domains", "action": "predefined", "rcode": "NOERROR"},
+      {"rule_set": "home-wifi", "server": "lan-dns"},
+      {"query_type": ["A", "AAAA"], "rule_set": "home-domains", "server": "company-dns"},
+      {"rule_set": "home-domains", "action": "predefined", "rcode": "NOERROR"}
+    ],
+    "final": "home-dns"
+  },
+  "endpoints": [
+    {
+      "type": "wireguard", "tag": "home-wg", "mtu": 1380,
+      "peers": [{"persistent_keepalive_interval": 25}], "domain_resolver": "bootstrap"
+    }
+  ],
+  "inbounds": [{"type": "tun", "tag": "phone-tun", "mtu": 1380, "auto_route": true}],
+  "outbounds": [
+    {"type": "direct", "tag": "direct"},
+    {"type": "ssh", "tag": "mac-ssh", "detour": "home-wg"}
+  ],
+  "route": {
+    "rules": [
+      {"port": 53, "action": "hijack-dns"},
+      {"action": "sniff"},
+      {"network": "udp", "rule_set": "company-domains", "action": "reject"},
+      {"rule_set": "company-domains", "outbound": "mac-ssh"},
+      {"rule_set": "home-wifi", "outbound": "direct"},
+      {"rule_set": "home-domains", "action": "resolve", "server": "home-dns", "strategy": "ipv4_only"},
+      {"outbound": "home-wg"}
+    ],
+    "rule_set": [],
+    "final": "direct",
+    "auto_detect_interface": true,
+    "default_domain_resolver": "bootstrap"
+  },
+  "experimental": {"cache_file": {"enabled": true, "store_fakeip": true}}
+}

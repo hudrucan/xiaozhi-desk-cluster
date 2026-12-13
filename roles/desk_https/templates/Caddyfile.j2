@@ -44,6 +44,11 @@
 
 {% for name, socket in [('cluster.huynm.dev', 'cluster'), ('ntfy.cluster.huynm.dev', 'ntfy'), ('ha.cluster.huynm.dev', 'ha')] %}
 {{ name }} {
+{% if name == 'cluster.huynm.dev' %}
+	# BEGIN DESK SING-BOX PHONE
+{% include 'singbox-phone.caddy.j2' %}
+	# END DESK SING-BOX PHONE
+{% endif %}
 	import certificate
 	# A reserved probe path is available only to authenticated PROXY peers.
 	@invalid_health {

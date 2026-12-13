@@ -1,0 +1,55 @@
+---
+- name: Wait for the journal quorum
+  ansible.builtin.uri:
+    unix_socket: /run/desk-singbox/http.sock
+    url: http://localhost/internal/ready
+    use_proxy: false
+    status_code: 200
+  register: desk_singbox_ready
+  until: desk_singbox_ready.status | default(-1) == 200
+  retries: 10
+  delay: 2
+
+- name: Seed the journal if the Fold6 has not been migrated
+  when:
+    - inventory_hostname == (ansible_play_hosts_all | sort | first)
+    - not desk_singbox_ready.json.migrated
+  block:
+    - name: Stage only the encrypted migration package
+      ansible.builtin.copy:
+        src: '{{ desk_singbox_bundle }}/seed.enc'
+        dest: /etc/desk-singbox/seed.enc
+        mode: '0600'
+      no_log: true
+      diff: false
+
+    - name: Compare and check the Fold6 profile before committing the seed
+      ansible.builtin.uri:
+        unix_socket: /run/desk-singbox/http.sock
+        url: http://localhost/internal/seed
+        method: POST
+        src: /etc/desk-singbox/seed.enc
+        remote_src: true
+        use_proxy: false
+        status_code: 204
+      no_log: true
+  rescue:
+    - name: Stop before activating Caddy if the migration fails
+      ansible.builtin.fail:
+        msg: The sing-box seed was rejected. Verify the private v1 inputs, the Fold6 peer, and the profile service before retrying.
+  always:
+    - name: Remove the staged encrypted package
+      ansible.builtin.file:
+        path: /etc/desk-singbox/seed.enc
+        state: absent
+
+- name: Require the migrated settings on every node
+  ansible.builtin.uri:
+    unix_socket: /run/desk-singbox/http.sock
+    url: http://localhost/internal/ready
+    use_proxy: false
+    status_code: 200
+  register: desk_singbox_migrated
+  until: desk_singbox_migrated.status | default(-1) == 200 and desk_singbox_migrated.json.migrated
+  retries: 10
+  delay: 2

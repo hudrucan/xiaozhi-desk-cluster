@@ -1,0 +1,44 @@
+---
+- name: Check the installed Caddyfile has exactly one cluster site
+  ansible.builtin.command:
+    argv: [grep, -Fxc, 'cluster.huynm.dev {', /etc/desk-https/Caddyfile]
+  register: desk_singbox_cluster_site
+  changed_when: false
+  failed_when: desk_singbox_cluster_site.rc != 0 or desk_singbox_cluster_site.stdout != '1'
+
+- name: Load and verify the sing-box route on this node
+  block:
+    - name: Add the shared route to the existing cluster HTTPS site
+      ansible.builtin.blockinfile:
+        path: /etc/desk-https/Caddyfile
+        insertafter: '^cluster\.huynm\.dev \{$'
+        marker: "\t# {mark} DESK SING-BOX PHONE"
+        block: '{{ lookup("ansible.builtin.template", desk_repo_root + "/roles/desk_https/templates/singbox-phone.caddy.j2") }}'
+        backup: true
+      register: desk_singbox_caddyfile
+      diff: false
+
+    - name: Activate through Caddy's transactional reload
+      ansible.builtin.systemd_service:
+        name: desk-caddy
+        state: reloaded
+
+    - name: Verify the existing HTTPS paths before advancing
+      ansible.builtin.include_role:
+        name: desk_https
+        tasks_from: verify
+  rescue:
+    - name: Restore the previous Caddyfile
+      ansible.builtin.command:
+        argv: [mv, -f, '{{ desk_singbox_caddyfile.backup_file }}', /etc/desk-https/Caddyfile]
+      when: desk_singbox_caddyfile.backup_file is defined
+
+    - name: Reload the previous Caddy configuration
+      ansible.builtin.systemd_service:
+        name: desk-caddy
+        state: reloaded
+      when: desk_singbox_caddyfile.backup_file is defined
+
+    - name: Stop the rollout on this node
+      ansible.builtin.fail:
+        msg: The sing-box route or HTTPS health verification failed. Check desk-caddy on this node before retrying.
