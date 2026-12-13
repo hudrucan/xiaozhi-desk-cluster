@@ -51,6 +51,22 @@ function showNotice(message, error = false) {
   notice.hidden = !message;
 }
 
+function setStatus(state, detail) {
+  const row = document.querySelector("#connection");
+  if (!row) return;
+  row.dataset.state = state;
+  document.querySelector("#connection-state").textContent = state;
+  document.querySelector("#connection-details").textContent = detail;
+}
+
+function countDevices() {
+  const count = document.querySelector("#device-count");
+  if (!count) return;
+  const total = devices.children.length;
+  const enabled = [...devices.children].filter(row => row.querySelector('[name="enabled"]').checked).length;
+  count.textContent = `${enabled}/${total} enabled`;
+}
+
 function markChanged() {
   saveState.textContent = "Unsaved changes.";
 }
@@ -58,6 +74,7 @@ function markChanged() {
 function refreshDevices() {
   document.querySelector("#empty-devices").hidden = devices.children.length > 0;
   document.querySelector("#add-device").disabled = devices.children.length >= 32;
+  countDevices();
 }
 
 async function copyURL(url) {
@@ -190,6 +207,7 @@ form.addEventListener("invalid", ({target}) => {
 }, true);
 form.addEventListener("input", ({target}) => {
   target.setCustomValidity("");
+  if (target.name === "enabled") countDevices();
   markChanged();
 });
 form.addEventListener("submit", async event => {
@@ -218,9 +236,21 @@ async function start() {
     peers = wireguard.peers;
     loadSettings(result);
     showNotice("");
+    setStatus("Ready", `${peers.length} WireGuard peers · revision ${revision}`);
   } catch (error) {
     showNotice(error.message, true);
+    setStatus("Unavailable", error.message);
   }
+}
+
+for (const link of document.querySelectorAll('.navigation a[href^="#"]')) {
+  link.addEventListener("click", () => {
+    for (const other of document.querySelectorAll(".navigation a")) {
+      other.classList.toggle("active", other === link);
+      if (other === link) other.setAttribute("aria-current", "location");
+      else other.removeAttribute("aria-current");
+    }
+  });
 }
 
 start();

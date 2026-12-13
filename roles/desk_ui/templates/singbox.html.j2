@@ -1,0 +1,385 @@
+{% from 'cluster-theme.html.j2' import theme_meta, theme_script, theme_picker -%}
+<!doctype html>
+<html lang="en" class="dc-service-page" data-theme="bronze">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>sing-box profiles · Desk Cluster</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  {{ theme_meta('#0b0906') }}
+  <style>
+{% include 'cluster-shell.css.j2' %}
+:root {
+  --surface-panel: linear-gradient(145deg in srgb, color-mix(in srgb, var(--dc-panel-start) 88%, transparent), color-mix(in srgb, var(--dc-panel-end) 94%, transparent));
+  --shadow: 0 24px 70px rgba(0, 0, 0, 0.32);
+  --radius: 18px;
+  --radius-small: 11px;
+  --sidebar: 240px;
+}
+
+* { box-sizing: border-box; }
+
+html { scroll-behavior: smooth; }
+
+body {
+  margin: 0;
+  min-width: 320px;
+  min-height: 100vh;
+  background:
+    radial-gradient(circle at 70% 0% in srgb, color-mix(in srgb, var(--dc-ambient-glow) 9%, transparent), transparent 34rem),
+    var(--dc-bg);
+  color: var(--dc-text);
+  font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  line-height: 1.5;
+}
+
+.ambient {
+  position: fixed;
+  z-index: -1;
+  width: 26rem;
+  height: 26rem;
+  border-radius: 50%;
+  filter: blur(100px);
+  opacity: 0.09;
+  pointer-events: none;
+}
+.ambient-one { top: -12rem; right: 8%; background: var(--dc-accent); }
+.ambient-two { bottom: -16rem; left: 18%; background: var(--dc-ambient-secondary); }
+
+.app-shell { display: grid; grid-template-columns: var(--sidebar) minmax(0, 1fr); min-height: 100vh; }
+
+.sidebar {
+  position: fixed;
+  inset: 0 auto 0 0;
+  width: var(--sidebar);
+  padding: 28px 18px 22px;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid color-mix(in srgb, var(--dc-border-strong) 45%, transparent);
+  background: color-mix(in srgb, var(--dc-bg) 88%, transparent);
+  backdrop-filter: blur(18px);
+  overflow-y: auto;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 8px 28px;
+  color: var(--dc-text);
+  text-decoration: none;
+}
+.brand strong { display: block; font-size: 18px; letter-spacing: 0.02em; }
+.brand small { display: block; color: var(--dc-muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.14em; }
+.brand-mark {
+  width: 43px;
+  height: 35px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border: 1px solid var(--dc-border-strong);
+  border-radius: 13px 13px 16px 16px;
+  background: linear-gradient(150deg, var(--dc-brand-start), var(--dc-brand-end));
+  box-shadow: inset 0 1px rgba(255, 255, 255, 0.05);
+}
+.brand-mark span { width: 6px; height: 9px; border-radius: 5px; background: var(--dc-accent-bright); box-shadow: 0 0 12px color-mix(in srgb, var(--dc-accent-bright) 55%, transparent); }
+
+.navigation { display: grid; gap: 5px; }
+.navigation a {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 12px;
+  border: 1px solid transparent;
+  border-radius: 11px;
+  color: var(--dc-muted);
+  text-decoration: none;
+  font-size: 14px;
+  transition: 160ms ease;
+}
+.navigation a span { color: var(--dc-faint); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; }
+.navigation a:hover { color: var(--dc-text); background: rgba(255, 255, 255, 0.025); }
+.navigation a.active { color: var(--dc-accent-bright); border-color: var(--dc-border); background: linear-gradient(90deg in srgb, color-mix(in srgb, var(--dc-accent) 12%, transparent), color-mix(in srgb, var(--dc-accent) 3%, transparent)); }
+
+.sidebar-status { margin-top: 10px; padding: 14px; border: 1px solid var(--dc-border); border-radius: var(--radius-small); background: rgba(255, 255, 255, 0.018); }
+.sidebar-status p { margin: 7px 0 0; overflow-wrap: anywhere; color: var(--dc-faint); font: 10px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.status-row { display: flex; align-items: center; gap: 7px; color: var(--dc-muted); font-size: 11px; }
+.status-row strong { margin-left: auto; color: var(--dc-green); font-weight: 600; }
+.status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--dc-green); box-shadow: 0 0 10px color-mix(in srgb, var(--dc-green) 60%, transparent); }
+
+main { grid-column: 2; min-width: 0; }
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  min-height: 92px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 19px clamp(24px, 4vw, 58px);
+  border-bottom: 1px solid color-mix(in srgb, var(--dc-border-strong) 35%, transparent);
+  background: color-mix(in srgb, var(--dc-bg) 78%, transparent);
+  backdrop-filter: blur(18px);
+}
+.topbar h1 { margin: 1px 0 0; font-family: Georgia, "Times New Roman", serif; font-size: 27px; font-weight: 500; letter-spacing: -0.015em; }
+.topbar-actions { display: flex; align-items: center; gap: 10px; }
+.save-state { margin-right: 5px; color: var(--dc-faint); font-size: 12px; }
+
+.content { width: 100%; padding: 0 clamp(24px, 4vw, 58px) 100px; }
+
+.eyebrow { margin: 0; color: var(--dc-accent); font-size: 10px; font-weight: 700; letter-spacing: 0.17em; text-transform: uppercase; }
+
+.badge { display: inline-flex; align-items: center; gap: 8px; padding: 7px 11px; border: 1px solid var(--dc-border); border-radius: 999px; color: var(--dc-muted); font-size: 11px; }
+.badge i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.badge.online { color: var(--dc-green); }
+
+.panel {
+  padding: 22px;
+  border: 1px solid var(--dc-border);
+  border-radius: var(--radius);
+  background: var(--surface-panel);
+  box-shadow: var(--shadow);
+}
+
+.panel-heading { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 19px; }
+.panel h3 { margin: 2px 0 0; font-size: 16px; font-weight: 600; }
+
+.toggle { position: relative; width: 44px; height: 24px; flex: 0 0 auto; }
+.toggle input { position: absolute; opacity: 0; pointer-events: none; }
+.toggle-track { position: absolute; inset: 0; border: 1px solid var(--dc-border-strong); border-radius: 999px; background: var(--dc-toggle-bg); transition: 160ms ease; }
+.toggle-track::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: var(--dc-faint); transition: 160ms ease; }
+.toggle input:checked + .toggle-track { border-color: var(--dc-accent); background: color-mix(in srgb, var(--dc-accent) 18%, transparent); }
+.toggle input:checked + .toggle-track::after { transform: translateX(20px); background: var(--dc-accent-bright); }
+
+@media (min-width: 781px) {
+  .sidebar { gap: 24px; padding: 28px 20px 24px; }
+  .sidebar > * { flex-shrink: 0; }
+  .brand { padding: 0 6px; }
+  .sidebar-status { margin-top: auto; }
+}
+
+@media (max-width: 1100px) { :root { --sidebar: 205px; } }
+
+@media (max-width: 780px) {
+  .app-shell { display: block; }
+  .sidebar { position: sticky; z-index: 20; top: 0; width: 100%; height: auto; padding: 11px 16px; flex-direction: row; align-items: center; gap: 20px; border-right: 0; border-bottom: 1px solid var(--dc-border); }
+  .brand { padding: 0; flex-shrink: 0; }
+  .brand small, .sidebar-status { display: none; }
+  .navigation { min-width: 0; margin-left: auto; display: flex; overflow-x: auto; }
+  .navigation a { flex-shrink: 0; padding: 8px 10px; font-size: 0; }
+  .navigation a span { font-size: 10px; }
+  main { display: block; }
+  .topbar { top: 58px; min-height: 80px; padding: 14px 18px; }
+  .content { padding: 24px 18px 70px; }
+}
+
+@media (max-width: 520px) {
+  .brand strong { display: none; }
+  .brand-mark { width: 39px; }
+  .topbar h1 { font-size: 21px; }
+  .topbar-actions { gap: 7px; }
+}
+
+
+input:where(:not([type="checkbox"])) {
+  width: 100%; min-width: 0; min-height: 42px; padding: 0 12px;
+  border: 1px solid var(--dc-border); border-radius: 10px; outline: none;
+  background: var(--dc-input-bg); color: var(--dc-text); transition: 150ms ease;
+}
+input:where(:not([type="checkbox"])):focus { border-color: var(--dc-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--dc-accent) 10%, transparent); }
+input::placeholder { color: var(--dc-placeholder); }
+.button { min-height: 40px; padding: 0 15px; border: 1px solid var(--dc-border); border-radius: 10px; color: var(--dc-text); background: var(--dc-surface-raised); font-size: 12px; font-weight: 650; cursor: pointer; }
+.button:hover:not(:disabled) { border-color: var(--dc-border-strong); }
+.button:disabled { cursor: not-allowed; opacity: .38; }
+.button.primary { border-color: var(--dc-accent); background: var(--dc-accent); color: var(--dc-accent-ink); }
+.button.secondary { background: transparent; }
+.status-row[data-state="Loading"] strong { color: var(--dc-muted); }
+.status-row[data-state="Loading"] .status-dot { background: var(--dc-faint); box-shadow: none; }
+.status-row[data-state="Unavailable"] strong { color: var(--dc-red); }
+.status-row[data-state="Unavailable"] .status-dot { background: var(--dc-red); box-shadow: none; }
+.toggle { cursor: pointer; }
+.toggle:has(input:disabled) { cursor: default; opacity: .6; }
+.toggle input:focus-visible + .toggle-track, a:focus-visible { outline: 2px solid var(--dc-accent); outline-offset: 3px; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+button, input, select, textarea { font: inherit; }
+button, select { cursor: pointer; }
+[hidden] { display: none !important; }
+h1, h2, h3, p { margin: 0; }
+a { color: var(--dc-accent-bright); text-underline-offset: .25em; }
+main .content { padding-top: 24px; }
+section[id] { scroll-margin-top: 110px; }
+.notice { margin-bottom: 16px; padding: 12px 16px; border: 1px solid var(--dc-border); border-radius: var(--radius-small); background: rgba(255, 255, 255, 0.018); color: var(--dc-muted); font-size: 13px; }
+.notice.error { border-color: color-mix(in srgb, var(--dc-red) 45%, transparent); color: var(--dc-red); }
+.notice.warn { border-color: color-mix(in srgb, var(--dc-accent) 40%, transparent); color: var(--dc-muted); }
+.notice.warn strong { color: var(--dc-accent-bright); font-weight: 650; }
+.workspace { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); align-items: start; gap: 16px; }
+.shared { display: grid; min-width: 0; gap: 16px; }
+.panel { min-width: 0; }
+.panel-heading { gap: 14px; }
+.panel-heading h2 { margin: 2px 0 0; font-size: 16px; font-weight: 600; }
+.panel-heading p:not(.eyebrow) { margin-top: 4px; color: var(--dc-muted); font-size: 12px; }
+.panel-heading .button { flex: none; }
+#devices, .fields { display: grid; gap: 14px; }
+#empty-devices, .field-hint, .device-note { color: var(--dc-faint); font-size: 12px; }
+.device { min-width: 0; margin: 0; padding: 16px; display: grid; gap: 12px; border: 1px solid var(--dc-border); border-radius: var(--radius-small); background: rgba(255, 255, 255, 0.018); }
+.device-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.device-name { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.device-state { display: inline-flex; align-items: center; gap: 10px; color: var(--dc-muted); font-size: 12px; }
+.device-fields, .server-fields { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.server-fields { grid-template-columns: minmax(0, 1fr) minmax(5rem, 24%); }
+.fields label, .device label:not(.toggle) { display: grid; gap: 6px; min-width: 0; color: var(--dc-muted); font-size: 11px; font-weight: 600; }
+textarea, select {
+  width: 100%; min-width: 0; min-height: 42px; margin: 0; padding: 9px 12px;
+  border: 1px solid var(--dc-border); border-radius: 10px; outline: none;
+  background: var(--dc-input-bg); color: var(--dc-text); font-size: 13px; transition: 150ms ease;
+}
+select { padding-block: 0; }
+textarea { resize: vertical; line-height: 1.5; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+textarea:focus, select:focus { border-color: var(--dc-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--dc-accent) 10%, transparent); }
+.fields input, .device input:where(:not([type="checkbox"])) { font-size: 13px; }
+label input, label select, label textarea { font-weight: 400; }
+.device-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.button.remove { margin-left: auto; color: var(--dc-red); background: transparent; }
+.button.remove:hover:not(:disabled) { border-color: color-mix(in srgb, var(--dc-red) 50%, transparent); }
+.device-note:empty { display: none; }
+.actions { position: sticky; bottom: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-top: 16px; padding: 12px 16px; border: 1px solid var(--dc-border); border-radius: var(--radius-small); background: color-mix(in srgb, var(--dc-panel-end) 92%, transparent); backdrop-filter: blur(14px); box-shadow: 0 -12px 40px rgba(0, 0, 0, 0.28); }
+.actions .save-state { margin: 0; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (max-width: 1100px) { .workspace { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 780px) {
+  .topbar .badge { display: none; }
+  main .content { padding: 16px 12px 60px; }
+  .panel { padding: 16px; border-radius: 14px; }
+  section[id] { scroll-margin-top: 150px; }
+}
+@media (max-width: 520px) {
+  .device-fields, .server-fields { grid-template-columns: minmax(0, 1fr); }
+  .topbar .save-state { display: none; }
+  .button, input:where(:not([type="checkbox"])), textarea, select { min-height: 44px; }
+  input:where(:not([type="checkbox"])), .fields input, .device input:where(:not([type="checkbox"])), textarea, select { font-size: 16px; }
+}
+  </style>
+  {{ theme_script() }}
+  <script src="/singbox/app.js" defer></script>
+</head>
+<body>
+  <div class="ambient ambient-one"></div>
+  <div class="ambient ambient-two"></div>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <a class="brand" href="#devices-section" aria-label="sing-box profiles">
+        <span class="brand-mark" aria-hidden="true"><span></span><span></span></span>
+        <span><strong>sing-box</strong><small>Desk cluster service</small></span>
+      </a>
+      <nav class="navigation" aria-label="sing-box sections">
+        <a class="active" href="#devices-section" aria-current="location"><span aria-hidden="true">01</span>Devices</a>
+        <a href="#routing-section"><span aria-hidden="true">02</span>Routing</a>
+        <a href="#ssh-section"><span aria-hidden="true">03</span>Mac SSH</a>
+        <a href="/"><span aria-hidden="true">←</span>Cluster</a>
+      </nav>
+      <div class="sidebar-status">
+        <div class="status-row" id="connection" data-state="Loading" role="status">
+          <i class="status-dot" aria-hidden="true"></i><span>Profile service</span><strong id="connection-state">Loading</strong>
+        </div>
+        <p class="poll" id="connection-details">Waiting for settings…</p>
+      </div>
+    </aside>
+    <main>
+      <header class="topbar">
+        <div><p class="eyebrow">Desk cluster · Services</p><h1>sing-box profiles</h1></div>
+        <div class="topbar-actions"><span class="save-state">Remote profiles</span><span class="badge online" id="device-badge"><i aria-hidden="true"></i><span id="device-count">— devices</span></span>{{ theme_picker() }}</div>
+      </header>
+      <div class="content">
+        <p id="http-warning" class="notice warn" hidden><strong>Plain HTTP.</strong> Profile URLs opened here send the token unencrypted and may fail on other Wi-Fi networks using 192.168.1.x. Use <a href="https://cluster.huynm.dev/singbox/">cluster.huynm.dev over HTTPS</a> for phone updates.</p>
+        <div id="notice" class="notice" role="status" aria-live="polite">Loading settings…</div>
+        <form id="settings" hidden>
+          <div class="workspace">
+            <section class="panel" id="devices-section" aria-labelledby="devices-heading">
+              <header class="panel-heading">
+                <div>
+                  <p class="eyebrow">Phones</p>
+                  <h2 id="devices-heading">Devices</h2>
+                  <p>Each device uses its own WireGuard peer and remote profile URL.</p>
+                </div>
+                <button class="button" id="add-device" type="button">+ Add device</button>
+              </header>
+              <div id="devices"></div>
+              <p id="empty-devices" hidden>No devices yet.</p>
+            </section>
+
+            <div class="shared">
+              <section class="panel" id="routing-section" aria-labelledby="routing-heading">
+                <header class="panel-heading">
+                  <div>
+                    <p class="eyebrow">All devices</p>
+                    <h2 id="routing-heading">Routing</h2>
+                    <p>Enter one value per line.</p>
+                  </div>
+                </header>
+                <div class="fields">
+                  <label>Home domain suffixes <textarea name="home_domains" rows="3" spellcheck="false"></textarea></label>
+                  <label>Home Wi-Fi SSIDs <textarea name="home_ssids" rows="2" spellcheck="false"></textarea></label>
+                  <label>Company domain suffixes <textarea name="company_domains" rows="2" spellcheck="false"></textarea></label>
+                </div>
+              </section>
+
+              <section class="panel" id="ssh-section" aria-labelledby="ssh-heading">
+                <header class="panel-heading">
+                  <div>
+                    <p class="eyebrow">Android · iOS</p>
+                    <h2 id="ssh-heading">Mac SSH</h2>
+                    <p>Company domains go through this SSH outbound.</p>
+                  </div>
+                </header>
+                <div class="fields">
+                  <div class="server-fields">
+                    <label>Host <input name="server" maxlength="253" required spellcheck="false"></label>
+                    <label>Port <input name="port" type="number" min="1" max="65535" required></label>
+                  </div>
+                  <label>Username <input name="user" maxlength="256" required autocomplete="off"></label>
+                  <label>Host key algorithms <textarea name="host_key_algorithms" rows="2" required spellcheck="false"></textarea></label>
+                  <label>New password <input name="password" type="password" maxlength="4096" autocomplete="new-password"></label>
+                  <label>New host key <input name="host_key" type="password" maxlength="4096" autocomplete="off"></label>
+                  <p class="field-hint">Leave the password and host key blank to keep their current values.</p>
+                </div>
+              </section>
+            </div>
+          </div>
+          <footer class="actions">
+            <span id="save-state" class="save-state" aria-live="polite">Settings loaded.</span>
+            <button type="submit" class="button primary" id="save">Save changes</button>
+          </footer>
+        </form>
+      </div>
+    </main>
+  </div>
+  <template id="device-template">
+    <fieldset class="device">
+      <legend class="sr-only">Device</legend>
+      <div class="device-heading">
+        <h3 class="device-name">New device</h3>
+        <span class="device-state">Profile enabled <label class="toggle"><input type="checkbox" role="switch" name="enabled" aria-label="Profile enabled"><span class="toggle-track" aria-hidden="true"></span></label></span>
+      </div>
+      <div class="device-fields">
+        <label>Device name <input name="name" required maxlength="64"></label>
+        <label>Platform
+          <select name="platform">
+            <option value="android">Android (SFA)</option>
+            <option value="ios">iOS (SFI)</option>
+          </select>
+        </label>
+      </div>
+      <label>WireGuard peer <select name="peer_id" required></select></label>
+      <div class="device-actions">
+        <button type="button" class="button copy-url">Copy URL</button>
+        <button type="button" class="button rotate">Rotate URL</button>
+        <button type="button" class="button remove">Remove</button>
+      </div>
+      <p class="device-note" aria-live="polite"></p>
+    </fieldset>
+  </template>
+</body>
+</html>

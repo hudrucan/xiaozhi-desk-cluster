@@ -29,8 +29,7 @@ DOWNLOAD = re.compile(rf'/sb/({TOKEN.pattern})/profile\.json')
 HTTP_PORT = 51857
 HTTP_HOST = re.compile(r'(?:[a-zA-Z0-9._-]+|\[[0-9a-fA-F:.]+\])(?::[0-9]+)?')
 ASSETS = {'/singbox/': ('index.html', 'text/html; charset=utf-8'),
-          '/singbox/app.js': ('app.js', 'text/javascript; charset=utf-8'),
-          '/singbox/app.css': ('app.css', 'text/css; charset=utf-8')}
+          '/singbox/app.js': ('app.js', 'text/javascript; charset=utf-8')}
 LOG = logging.getLogger('desk-singbox')
 
 

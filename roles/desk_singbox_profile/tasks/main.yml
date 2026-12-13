@@ -111,8 +111,22 @@
     owner: root
     group: root
     mode: '0644'
-  loop: [singbox_service.py, replicas.py, phone_profile.py, common.json, android.json, ios.json, index.html, app.css, app.js]
+  loop: [singbox_service.py, replicas.py, phone_profile.py, common.json, android.json, ios.json, app.js]
   register: desk_singbox_code
+
+- name: Install the settings page in the shared cluster shell
+  ansible.builtin.template:
+    src: '{{ desk_repo_root }}/roles/desk_ui/templates/singbox.html.j2'
+    dest: /usr/local/libexec/desk-singbox/index.html
+    owner: root
+    group: root
+    mode: '0644'
+  register: desk_singbox_page
+
+- name: Remove the retired standalone stylesheet
+  ansible.builtin.file:
+    path: /usr/local/libexec/desk-singbox/app.css
+    state: absent
 
 - name: Install the existing journal implementation
   ansible.builtin.copy:
@@ -144,7 +158,7 @@
     enabled: true
     daemon_reload: '{{ desk_singbox_unit.changed }}'
     state: >-
-      {{ 'restarted' if desk_singbox_code.changed or desk_singbox_journal_code.changed
+      {{ 'restarted' if desk_singbox_code.changed or desk_singbox_page.changed or desk_singbox_journal_code.changed
          or desk_singbox_config.changed or desk_singbox_unit.changed
          or desk_singbox_native_credentials.changed else 'started' }}
 
