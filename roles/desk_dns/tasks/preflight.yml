@@ -36,6 +36,10 @@
   ansible.builtin.set_fact:
     desk_dns_config: "{{ {'nodes': desk_dns_nodes, 'vip': desk_dns_vip, 'vrid': desk_dns_vrid, 'backend_port': desk_dns_backend_port, 'test_port': desk_dns_test_port, 'web_port': desk_dns_web_port, 'upstreams': desk_dns_upstreams} }}"
 
+- name: Use the PowerDNS dnsdist repository
+  ansible.builtin.include_tasks: dnsdist-repo.yml
+  when: not ansible_check_mode and not (desk_dns_verify_only | default(false))
+
 - name: Read management topology and protected state without creating files
   ansible.builtin.command:
     argv:

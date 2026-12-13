@@ -6,6 +6,8 @@ desk_dns_backend_port: 5354
 desk_dns_test_port: 5353
 desk_dns_web_port: 3001
 desk_dns_upstreams: [1.1.1.1, 9.9.9.9]
+# PowerDNS series: 21 = dnsdist 2.1.x (current release train) for Debian bookworm.
+desk_dns_dnsdist_series: 21
 desk_dns_adguard_version: v0.107.79
 desk_dns_adguard_sha256: 3f7893c18e8aaadc456d0452839190561c306ca95175a2254958be80a769c1ae
 desk_dns_admin_user: admin

@@ -1,0 +1,47 @@
+---
+# Debian 12 ships dnsdist 1.7, which writes DoH requests to the backends without
+# TCP_NODELAY and adds about 40 ms to every query. PowerDNS 1.8+ fixes that.
+- name: Install the PowerDNS release key (fingerprint 9FAAA5577E8FCF62093D036C1B0C6205FD380FBB)
+  ansible.builtin.copy:
+    src: powerdns-release.asc
+    dest: /etc/apt/keyrings/powerdns.asc
+    owner: root
+    group: root
+    mode: '0644'
+  register: desk_dns_pdns_key
+
+- name: Add the PowerDNS dnsdist {{ desk_dns_dnsdist_series }} repository
+  ansible.builtin.copy:
+    dest: /etc/apt/sources.list.d/powerdns-dnsdist.sources
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      Types: deb
+      URIs: http://repo.powerdns.com/debian
+      Suites: bookworm-dnsdist-{{ desk_dns_dnsdist_series }}
+      Components: main
+      Architectures: arm64
+      Signed-By: /etc/apt/keyrings/powerdns.asc
+  register: desk_dns_pdns_source
+
+- name: Take only dnsdist from the PowerDNS repository
+  ansible.builtin.copy:
+    dest: /etc/apt/preferences.d/powerdns-dnsdist
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      Package: dnsdist*
+      Pin: origin repo.powerdns.com
+      Pin-Priority: 600
+
+      Package: *
+      Pin: origin repo.powerdns.com
+      Pin-Priority: -1
+  register: desk_dns_pdns_pin
+
+- name: Refresh apt metadata after a repository change
+  ansible.builtin.apt:
+    update_cache: true
+  when: desk_dns_pdns_key is changed or desk_dns_pdns_source is changed or desk_dns_pdns_pin is changed
