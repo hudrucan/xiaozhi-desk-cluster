@@ -209,54 +209,75 @@ button, select { cursor: pointer; }
 [hidden] { display: none !important; }
 h1, h2, h3, p { margin: 0; }
 a { color: var(--dc-accent-bright); text-underline-offset: .25em; }
-main .content { padding-top: 24px; }
+main .content { padding-top: 26px; }
 .tab { display: none; }
 .tab.active { display: block; }
 .notice { margin-bottom: 16px; padding: 12px 16px; border: 1px solid var(--dc-border); border-radius: var(--radius-small); background: rgba(255, 255, 255, 0.018); color: var(--dc-muted); font-size: 13px; }
 .notice.error { border-color: color-mix(in srgb, var(--dc-red) 45%, transparent); color: var(--dc-red); }
-.notice.warn { border-color: color-mix(in srgb, var(--dc-accent) 40%, transparent); color: var(--dc-muted); }
-.notice.warn strong { color: var(--dc-accent-bright); font-weight: 650; }
-#settings, .content > .notice { max-width: 860px; }
-.routing-fields textarea { min-height: 120px; }
-.panel { min-width: 0; }
-.panel-heading { gap: 14px; }
-.panel-heading h2 { margin: 2px 0 0; font-size: 16px; font-weight: 600; }
-.panel-heading p:not(.eyebrow) { margin-top: 4px; color: var(--dc-muted); font-size: 12px; }
-.panel-heading .button { flex: none; }
-#devices, .fields { display: grid; gap: 14px; }
-#empty-devices, .field-hint, .device-note { color: var(--dc-faint); font-size: 12px; }
-.device { min-width: 0; margin: 0; padding: 16px; display: grid; gap: 12px; border: 1px solid var(--dc-border); border-radius: var(--radius-small); background: rgba(255, 255, 255, 0.018); }
-.device-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.device-name { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
-.device-state { display: inline-flex; align-items: center; gap: 10px; color: var(--dc-muted); font-size: 12px; }
-.device-fields, .server-fields { display: grid; gap: 12px; }
-.fields label, .device label:not(.toggle) { display: grid; gap: 6px; min-width: 0; color: var(--dc-muted); font-size: 11px; font-weight: 600; }
-textarea, select {
-  width: 100%; min-width: 0; min-height: 42px; margin: 0; padding: 9px 12px;
-  border: 1px solid var(--dc-border); border-radius: 10px; outline: none;
-  background: var(--dc-input-bg); color: var(--dc-text); font-size: 13px; transition: 150ms ease;
-}
-select { padding-block: 0; }
-textarea { resize: vertical; line-height: 1.5; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
-textarea:focus, select:focus { border-color: var(--dc-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--dc-accent) 10%, transparent); }
-.fields input, .device input:where(:not([type="checkbox"])) { font-size: 13px; }
-label input, label select, label textarea { font-weight: 400; }
+.badge.warn { color: var(--dc-accent-bright); border-color: color-mix(in srgb, var(--dc-accent) 40%, transparent); text-decoration: none; }
+.badge.warn:hover { background: color-mix(in srgb, var(--dc-accent) 10%, transparent); }
+.intro { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 14px; color: var(--dc-muted); font-size: 13px; }
+.intro .button { flex: none; min-height: 34px; }
+.panel { min-width: 0; padding: 0; overflow: hidden; }
+.list > * + * { border-top: 1px solid color-mix(in srgb, var(--dc-border) 70%, transparent); }
+#empty-devices { padding: 22px; color: var(--dc-faint); font-size: 13px; }
+.device { min-width: 0; margin: 0; padding: 0; border: 0; }
+.device-row { display: flex; align-items: center; gap: 14px; padding: 14px 18px; }
+.device-mark { display: grid; place-items: center; width: 34px; height: 34px; flex: none; border: 1px solid var(--dc-border); border-radius: 10px; color: var(--dc-accent-bright); font-size: 11px; font-weight: 700; letter-spacing: .04em; }
+.device-title { min-width: 0; flex: 1; }
+.device-name { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.device-meta { margin-top: 2px; color: var(--dc-faint); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
+.device-row .button { min-height: 32px; padding: 0 12px; }
+.icon-button { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 1px solid transparent; border-radius: 9px; background: transparent; color: var(--dc-muted); }
+.icon-button:hover { border-color: var(--dc-border); color: var(--dc-text); }
+.icon-button svg { width: 16px; height: 16px; fill: currentColor; transition: transform 150ms ease; }
+.device.open .edit svg { transform: rotate(180deg); }
+.device-body { display: none; gap: 14px; padding: 4px 18px 18px 66px; }
+.device.open .device-body { display: grid; }
+.device.open { background: rgba(255, 255, 255, 0.015); }
 .device-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.button.remove { margin-left: auto; color: var(--dc-red); background: transparent; }
+.device-actions .button { min-height: 32px; padding: 0 12px; }
+.button.remove { margin-left: auto; color: var(--dc-red); background: transparent; border-color: transparent; }
 .button.remove:hover:not(:disabled) { border-color: color-mix(in srgb, var(--dc-red) 50%, transparent); }
+.device-note { color: var(--dc-faint); font-size: 12px; }
 .device-note:empty { display: none; }
-.actions { position: sticky; bottom: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-top: 16px; padding: 12px 16px; border: 1px solid var(--dc-border); border-radius: var(--radius-small); background: color-mix(in srgb, var(--dc-panel-end) 92%, transparent); backdrop-filter: blur(14px); box-shadow: 0 -12px 40px rgba(0, 0, 0, 0.28); }
-.actions .save-state { margin: 0; }
+.field { display: grid; gap: 6px; min-width: 0; padding: 16px 20px; color: var(--dc-text); font-size: 13px; font-weight: 600; }
+.field small, .field-hint { color: var(--dc-faint); font-size: 12px; font-weight: 400; }
+.field-hint { padding: 14px 20px; }
+@media (min-width: 1100px) {
+  .field { grid-auto-flow: column; grid-template-columns: minmax(200px, 32%) minmax(0, 1fr); grid-template-rows: 36px auto; gap: 2px 28px; align-items: center; padding: 18px 24px; }
+  .field > :is(input, textarea, select) { grid-column: 2; grid-row: 1 / span 2; align-self: start; }
+  .field > small { align-self: start; }
+  .field-hint { padding-left: calc(24px + 0.32 * (100% - 48px) + 28px); }
+}
+.device-body label { display: grid; gap: 6px; min-width: 0; color: var(--dc-muted); font-size: 11px; font-weight: 600; }
+input:where(:not([type="checkbox"])), textarea, select {
+  width: 100%; min-width: 0; min-height: 36px; margin: 0; padding: 7px 11px;
+  border: 1px solid var(--dc-border); border-radius: 9px; outline: none;
+  background: var(--dc-input-bg); color: var(--dc-text); font-size: 13px; font-weight: 400; transition: 150ms ease;
+}
+select, input:where(:not([type="checkbox"])) { padding-block: 0; }
+textarea { resize: vertical; line-height: 1.55; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+textarea:focus, select:focus, input:focus { border-color: var(--dc-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--dc-accent) 10%, transparent); }
+.actions { position: sticky; bottom: 16px; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 16px; padding: 10px 10px 10px 18px; border: 1px solid color-mix(in srgb, var(--dc-accent) 35%, transparent); border-radius: 14px; background: color-mix(in srgb, var(--dc-panel-end) 94%, transparent); backdrop-filter: blur(14px); box-shadow: 0 16px 40px rgba(0, 0, 0, 0.4); }
+.actions .save-state { margin: 0; color: var(--dc-muted); }
+.actions .button { min-height: 36px; }
+#http-warning { white-space: nowrap; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (max-width: 780px) {
-  .topbar .badge { display: none; }
+  .topbar .badge:not(.warn) { display: none; }
   main .content { padding: 16px 12px 60px; }
-  .panel { padding: 16px; border-radius: 14px; }
+  .panel { border-radius: 14px; }
+  .device-row { padding: 12px 14px; gap: 10px; }
+  .device-body { padding: 4px 14px 16px; }
+  .field { padding: 14px 16px; }
 }
 @media (max-width: 520px) {
-  .topbar .save-state { display: none; }
+  .topbar .save-state, .wide { display: none; }
+  .topbar .eyebrow { display: none; }
   .button, input:where(:not([type="checkbox"])), textarea, select { min-height: 44px; }
-  input:where(:not([type="checkbox"])), .fields input, .device input:where(:not([type="checkbox"])), textarea, select { font-size: 16px; }
+  input:where(:not([type="checkbox"])), textarea, select { font-size: 16px; }
+  .intro { align-items: flex-start; flex-direction: column; }
 }
   </style>
   {{ theme_script() }}
@@ -287,64 +308,45 @@ label input, label select, label textarea { font-weight: 400; }
     <main>
       <header class="topbar">
         <div><p class="eyebrow">Desk cluster · sing-box profiles</p><h1 id="title">Devices</h1></div>
-        <div class="topbar-actions"><span class="save-state">Remote profiles</span><span class="badge online" id="device-badge"><i aria-hidden="true"></i><span id="device-count">— devices</span></span>{{ theme_picker() }}</div>
+        <div class="topbar-actions"><a id="http-warning" class="badge warn" href="https://cluster.huynm.dev/singbox/" title="Profile URLs opened over plain HTTP send the token unencrypted and may fail on other Wi-Fi networks using 192.168.1.x. Open over HTTPS for phone updates." hidden><i aria-hidden="true"></i><span>Plain HTTP<span class="wide"> · open HTTPS</span></span></a><span class="badge online" id="device-badge"><i aria-hidden="true"></i><span id="device-count">— devices</span></span>{{ theme_picker() }}</div>
       </header>
       <div class="content">
-        <p id="http-warning" class="notice warn" hidden><strong>Plain HTTP.</strong> Profile URLs opened here send the token unencrypted and may fail on other Wi-Fi networks using 192.168.1.x. Use <a href="https://cluster.huynm.dev/singbox/">cluster.huynm.dev over HTTPS</a> for phone updates.</p>
         <div id="notice" class="notice" role="status" aria-live="polite">Loading settings…</div>
         <form id="settings" hidden>
           <div class="workspace">
-            <section class="panel tab active" id="devices-section" data-tab="phones" aria-labelledby="devices-heading">
-              <header class="panel-heading">
-                <div>
-                  <p class="eyebrow">Phones</p>
-                  <h2 id="devices-heading">Devices</h2>
-                  <p>Each device uses its own WireGuard peer and remote profile URL.</p>
-                </div>
-                <button class="button" id="add-device" type="button">+ Add device</button>
-              </header>
-              <div id="devices"></div>
-              <p id="empty-devices" hidden>No devices yet.</p>
+            <section class="tab active" id="devices-section" data-tab="phones" aria-labelledby="title">
+              <h2 class="sr-only">Devices</h2>
+              <div class="intro"><p>Each phone imports its own remote profile URL over its own WireGuard peer.</p><button class="button" id="add-device" type="button">+ Add device</button></div>
+              <div class="panel list" id="devices"></div>
+              <p id="empty-devices" class="panel" hidden>No devices yet.</p>
             </section>
 
-              <section class="panel tab" id="routing-section" data-tab="routing" aria-labelledby="routing-heading">
-                <header class="panel-heading">
-                  <div>
-                    <p class="eyebrow">All devices</p>
-                    <h2 id="routing-heading">Routing</h2>
-                    <p>Enter one value per line.</p>
-                  </div>
-                </header>
-                <div class="fields routing-fields">
-                  <label>Home domain suffixes <textarea name="home_domains" rows="5" spellcheck="false"></textarea></label>
-                  <label>Home Wi-Fi SSIDs <textarea name="home_ssids" rows="5" spellcheck="false"></textarea></label>
-                  <label>Company domain suffixes <textarea name="company_domains" rows="5" spellcheck="false"></textarea></label>
-                </div>
-              </section>
+            <section class="tab" id="routing-section" data-tab="routing" aria-labelledby="title">
+              <h2 class="sr-only">Routing</h2>
+              <div class="intro"><p>Shared by every device. One value per line.</p></div>
+              <div class="panel list">
+                <label class="field">Home domain suffixes <small>Resolved by home DNS and sent through the home VPN.</small><textarea name="home_domains" rows="4" spellcheck="false"></textarea></label>
+                <label class="field">Home Wi-Fi SSIDs <small>On these networks the VPN stays off.</small><textarea name="home_ssids" rows="3" spellcheck="false"></textarea></label>
+                <label class="field">Company domain suffixes <small>Sent through the Mac SSH outbound.</small><textarea name="company_domains" rows="3" spellcheck="false"></textarea></label>
+              </div>
+            </section>
 
-              <section class="panel tab" id="ssh-section" data-tab="mac-ssh" aria-labelledby="ssh-heading">
-                <header class="panel-heading">
-                  <div>
-                    <p class="eyebrow">Android · iOS</p>
-                    <h2 id="ssh-heading">Mac SSH</h2>
-                    <p>Company domains go through this SSH outbound.</p>
-                  </div>
-                </header>
-                <div class="fields ssh-fields">
-                  <div class="server-fields">
-                    <label>Host <input name="server" maxlength="253" required spellcheck="false"></label>
-                    <label>Port <input name="port" type="number" min="1" max="65535" required></label>
-                  </div>
-                  <label>Username <input name="user" maxlength="256" required autocomplete="off"></label>
-                  <label>Host key algorithms <textarea name="host_key_algorithms" rows="2" required spellcheck="false"></textarea></label>
-                  <label>New password <input name="password" type="password" maxlength="4096" autocomplete="new-password"></label>
-                  <label>New host key <input name="host_key" type="password" maxlength="4096" autocomplete="off"></label>
-                  <p class="field-hint">Leave the password and host key blank to keep their current values.</p>
-                </div>
-              </section>
+            <section class="tab" id="ssh-section" data-tab="mac-ssh" aria-labelledby="title">
+              <h2 class="sr-only">Mac SSH</h2>
+              <div class="intro"><p>Company domains go through this SSH outbound on Android and iOS.</p></div>
+              <div class="panel list">
+                <label class="field">Host <input name="server" maxlength="253" required spellcheck="false"></label>
+                <label class="field">Port <input name="port" type="number" min="1" max="65535" required></label>
+                <label class="field">Username <input name="user" maxlength="256" required autocomplete="off"></label>
+                <label class="field">Host key algorithms <small>One per line.</small><textarea name="host_key_algorithms" rows="2" required spellcheck="false"></textarea></label>
+                <label class="field">New password <input name="password" type="password" maxlength="4096" autocomplete="new-password" placeholder="Unchanged"></label>
+                <label class="field">New host key <input name="host_key" type="password" maxlength="4096" autocomplete="off" placeholder="Unchanged"></label>
+                <p class="field-hint">Leave the password and host key blank to keep their current values.</p>
+              </div>
+            </section>
           </div>
-          <footer class="actions">
-            <span id="save-state" class="save-state" aria-live="polite">Settings loaded.</span>
+          <footer class="actions" hidden>
+            <span id="save-state" class="save-state" aria-live="polite">Unsaved changes.</span>
             <button type="submit" class="button primary" id="save">Save changes</button>
           </footer>
         </form>
@@ -354,11 +356,14 @@ label input, label select, label textarea { font-weight: 400; }
   <template id="device-template">
     <fieldset class="device">
       <legend class="sr-only">Device</legend>
-      <div class="device-heading">
-        <h3 class="device-name">New device</h3>
-        <span class="device-state">Profile enabled <label class="toggle"><input type="checkbox" role="switch" name="enabled" aria-label="Profile enabled"><span class="toggle-track" aria-hidden="true"></span></label></span>
+      <div class="device-row">
+        <span class="device-mark" aria-hidden="true">AND</span>
+        <div class="device-title"><h3 class="device-name">New device</h3><p class="device-meta"></p></div>
+        <button type="button" class="button copy-url">Copy<span class="wide"> URL</span></button>
+        <label class="toggle"><input type="checkbox" role="switch" name="enabled" aria-label="Profile enabled"><span class="toggle-track" aria-hidden="true"></span></label>
+        <button type="button" class="icon-button edit" aria-expanded="false" aria-label="Edit device"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg></button>
       </div>
-      <div class="device-fields">
+      <div class="device-body">
         <label>Device name <input name="name" required maxlength="64"></label>
         <label>Platform
           <select name="platform">
@@ -366,14 +371,13 @@ label input, label select, label textarea { font-weight: 400; }
             <option value="ios">iOS (SFI)</option>
           </select>
         </label>
+        <label>WireGuard peer <select name="peer_id" required></select></label>
+        <div class="device-actions">
+          <button type="button" class="button rotate">Rotate URL</button>
+          <button type="button" class="button remove">Remove</button>
+        </div>
+        <p class="device-note" aria-live="polite"></p>
       </div>
-      <label>WireGuard peer <select name="peer_id" required></select></label>
-      <div class="device-actions">
-        <button type="button" class="button copy-url">Copy URL</button>
-        <button type="button" class="button rotate">Rotate URL</button>
-        <button type="button" class="button remove">Remove</button>
-      </div>
-      <p class="device-note" aria-live="polite"></p>
     </fieldset>
   </template>
 </body>

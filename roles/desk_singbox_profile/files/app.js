@@ -6,6 +6,8 @@ const notice = document.querySelector("#notice");
 const saveState = document.querySelector("#save-state");
 const save = document.querySelector("#save");
 const template = document.querySelector("#device-template");
+const actions = form.querySelector(".actions");
+let hideActions;
 document.querySelector("#http-warning").hidden = window.location.protocol !== "http:";
 const lists = ["home_domains", "home_ssids", "company_domains"];
 const sshFields = ["server", "user", "password", "host_key"];
@@ -67,8 +69,20 @@ function countDevices() {
   count.textContent = `${enabled}/${total} enabled`;
 }
 
+function showActions(message, linger = false) {
+  clearTimeout(hideActions);
+  saveState.textContent = message;
+  actions.hidden = false;
+  if (linger) hideActions = setTimeout(() => { actions.hidden = true; }, 5000);
+}
+
+function openDevice(row, open = true) {
+  row.classList.toggle("open", open);
+  row.querySelector(".edit").setAttribute("aria-expanded", String(open));
+}
+
 function markChanged() {
-  saveState.textContent = "Unsaved changes.";
+  showActions("Unsaved changes.");
 }
 
 function refreshDevices() {
@@ -125,10 +139,17 @@ function deviceRow(device = {}) {
   function setTitle() {
     title.textContent = control("name").value.trim() || "New device";
     legend.textContent = title.textContent;
+    const ios = control("platform").value === "ios";
+    row.querySelector(".device-mark").textContent = ios ? "iOS" : "AND";
+    const selected = peers.find(item => item.id === peer.value);
+    row.querySelector(".device-meta").textContent =
+      [ios ? "iOS · SFI" : "Android · SFA", selected ? selected.address : "No peer"].join(" · ");
   }
 
   setTitle();
-  control("name").addEventListener("input", setTitle);
+  for (const name of ["name", "platform", "peer_id"]) control(name).addEventListener("input", setTitle);
+  row.querySelector(".edit").addEventListener("click", () => openDevice(row, !row.classList.contains("open")));
+  if (!device.id) openDevice(row);
   copy.disabled = !device.url;
   rotate.disabled = !device.id;
   if (!device.id) note.textContent = "Save changes to create the URL.";
@@ -201,6 +222,8 @@ document.querySelector("#add-device").addEventListener("click", () => {
   row.querySelector('[name="name"]').focus();
 });
 form.addEventListener("invalid", ({target}) => {
+  const device = target.closest(".device");
+  if (device) openDevice(device);
   const tab = target.closest("section.tab");
   if (tab && !tab.classList.contains("active")) {
     history.replaceState(null, "", `#${tab.dataset.tab}`);
@@ -223,12 +246,12 @@ form.addEventListener("submit", async event => {
   workspace.inert = true;
   save.disabled = true;
   showNotice("");
-  saveState.textContent = "Validating profiles...";
+  showActions("Validating profiles...");
   try {
     loadSettings(await api("settings", submission));
-    saveState.textContent = "Settings saved. Select Update in the sing-box app.";
+    showActions("Settings saved. Select Update in the sing-box app.", true);
   } catch (error) {
-    saveState.textContent = error.message;
+    showActions(error.message);
   } finally {
     workspace.inert = false;
     save.disabled = false;
