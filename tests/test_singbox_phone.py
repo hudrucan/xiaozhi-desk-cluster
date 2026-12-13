@@ -100,9 +100,8 @@ class ProfilesTest(unittest.TestCase):
         for platform, peer in [('android', 0), ('ios', 1)]:
             with self.subTest(platform=platform):
                 profile = profiles.document(SETTINGS, platform, parse_wireguard(wireguard_config(peer)))
-                self.assertEqual(profile['dns']['final'], 'bootstrap')
-                self.assertEqual(profile['inbounds'][0]['route_address'],
-                                 NETWORK['home_cidrs'] + [NETWORK['fakeip']['inet4_range'], NETWORK['fakeip']['inet6_range']])
+                self.assertEqual(profile['dns']['final'], 'home-dns')
+                self.assertNotIn('route_address', profile['inbounds'][0])
                 self.assertEqual(profile['endpoints'][0]['mtu'], 1280)
                 self.assertEqual(profile['dns']['rules'][0]['server'], 'company-dns')
                 self.assertEqual(profile['dns']['rules'][2]['server'], 'lan-dns')

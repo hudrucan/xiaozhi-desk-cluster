@@ -14,7 +14,7 @@
       {"query_type": ["A", "AAAA"], "rule_set": "home-domains", "server": "company-dns"},
       {"rule_set": "home-domains", "action": "predefined", "rcode": "NOERROR"}
     ],
-    "final": "bootstrap"
+    "final": "home-dns"
   },
   "endpoints": [
     {

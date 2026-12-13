@@ -119,10 +119,7 @@ class Profiles:
         endpoint = profile['endpoints'][0]
         endpoint.update(address=wireguard['address'], private_key=wireguard['private_key'])
         endpoint['peers'][0].update(network['wg_peer'], pre_shared_key=wireguard['pre_shared_key'])
-        # Only home and fake-IP traffic enters the tunnel; other traffic and DNS stay on the phone network.
-        fakeip = [network['fakeip'][key] for key in ('inet4_range', 'inet6_range')]
-        profile['inbounds'][0].update(network['tun'], **self.platforms[platform]['tun'],
-                                      route_address=network['home_cidrs'] + fakeip)
+        profile['inbounds'][0].update(network['tun'], **self.platforms[platform]['tun'])
         route = profile['route']
         route['rules'][-1]['ip_cidr'] = network['home_cidrs']
         rule_sets = {
