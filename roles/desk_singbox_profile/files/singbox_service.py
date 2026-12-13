@@ -2,6 +2,7 @@
 """Desktop administration and phone downloads behind the cluster ingress."""
 import argparse
 import base64
+import hashlib
 from contextlib import suppress
 import copy
 import hmac
@@ -25,6 +26,17 @@ from phone_profile import LISTS, PEER_ID, TOKEN, WRITE_ONLY, Profiles, parse_wir
 from replicas import LIMIT, PORT, Replicas, load_document
 
 ROOT = Path(__file__).resolve().parent
+POLICY = "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+
+
+def page_policy(page):
+    """Allow exactly the inline shell style and theme script rendered into the page."""
+    allowed = {'style': [], 'script': []}
+    for tag, body in re.findall(rb'<(style|script)>(.*?)</\1>', page, re.S):
+        allowed[tag.decode()].append("'sha256-%s'" % base64.b64encode(hashlib.sha256(body).digest()).decode())
+    return POLICY + ''.join(f"; {tag}-src 'self' {' '.join(hashes)}" for tag, hashes in allowed.items() if hashes)
+
+
 DOWNLOAD = re.compile(rf'/sb/({TOKEN.pattern})/profile\.json')
 HTTP_PORT = 51857
 HTTP_HOST = re.compile(r'(?:[a-zA-Z0-9._-]+|\[[0-9a-fA-F:.]+\])(?::[0-9]+)?')
@@ -198,15 +210,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_args):
         pass
 
-    def send(self, status, payload=b'', content_type='application/json'):
+    def send(self, status, payload=b'', content_type='application/json', policy=POLICY):
         if not isinstance(payload, bytes):
             payload = encoded(payload)
         self.send_response(status)
         self.send_header('Cache-Control', 'no-store')
         self.send_header('Referrer-Policy', 'no-referrer')
         self.send_header('X-Content-Type-Options', 'nosniff')
-        self.send_header('Content-Security-Policy',
-                         "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+        self.send_header('Content-Security-Policy', policy)
         self.send_header('Content-Type', content_type)
         self.send_header('Content-Length', str(len(payload)))
         with suppress(BrokenPipeError, ConnectionResetError, TimeoutError):
@@ -254,7 +265,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return
             if path in ASSETS:
                 filename, mime = ASSETS[path]
-                self.send(200, (ROOT / filename).read_bytes(), mime)
+                body = (ROOT / filename).read_bytes()
+                self.send(200, body, mime, page_policy(body) if mime.startswith('text/html') else POLICY)
                 return
             if path == '/singbox/api/settings':
                 self.send(200, service.public_settings(self.request_origin()))

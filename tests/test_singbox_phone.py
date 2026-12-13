@@ -1,5 +1,6 @@
 """Profile, migration and quorum tests using only generated fixture settings."""
 import base64
+import hashlib
 from copy import deepcopy
 import http.client
 import json
@@ -23,7 +24,7 @@ from config_journal import Failure, Journal, encoded
 from prepare import prepare
 from phone_profile import Profiles, parse_wireguard
 from replicas import Replicas
-from singbox_service import Handler, IngressServer, PeerServer, Service, ThreadedUnixServer, WireGuard
+from singbox_service import POLICY, page_policy, Handler, IngressServer, PeerServer, Service, ThreadedUnixServer, WireGuard
 
 NETWORK = {
     'lan_dns': '192.0.2.53', 'home_dns': '198.51.100.53',
@@ -123,6 +124,15 @@ class ProfilesTest(unittest.TestCase):
         self.assertEqual(json.loads(profiles.checked(empty_lists, 'ios', wireguard))['route']['rule_set'], [])
         with self.assertRaisesRegex(Failure, 'sing-box rejected'):
             profiles.checked(SETTINGS, 'ios', {**wireguard, 'private_key': 'invalid'})
+
+
+class PagePolicyTest(unittest.TestCase):
+    def test_allows_only_the_rendered_inline_style_and_script(self):
+        page = b'<style>a{}</style><script>b()</script><script src="/x.js"></script>'
+        style = "'sha256-" + base64.b64encode(hashlib.sha256(b'a{}').digest()).decode() + "'"
+        script = "'sha256-" + base64.b64encode(hashlib.sha256(b'b()').digest()).decode() + "'"
+        self.assertEqual(page_policy(page), f"{POLICY}; style-src 'self' {style}; script-src 'self' {script}")
+        self.assertEqual(page_policy(b'<p>plain</p>'), POLICY)
 
 
 class UnixConnection(http.client.HTTPConnection):
