@@ -25,6 +25,22 @@ EXPECTED_ROUTES = [
 
 
 class RoutesPlaybook(unittest.TestCase):
+    def test_page_only_update_and_rollback_reuse_installed_proxy_config(self):
+        play = yaml.safe_load((ROOT / 'playbooks/dashboard/dashboard-ui.yml').read_text())[0]
+        transaction = next(task for task in play['tasks'] if 'block' in task)
+        self.assertNotIn('install-proxy.py', str(transaction))
+        validate = next(task for task in transaction['block'] if task.get('name') ==
+                        'Validate the installed HTTP and MQTT configuration')
+        self.assertEqual(validate['ansible.builtin.command']['argv'],
+                         ['/usr/sbin/haproxy', '-c', '-f', '/etc/haproxy/haproxy.cfg',
+                          '-f', '/etc/haproxy/xiaozhi-mqtt.cfg'])
+        for tasks, page in ((transaction['block'], 'dashboard_page'),
+                            (transaction['rescue'], 'restored_dashboard_page')):
+            reload = next(task for task in tasks if 'ansible.builtin.systemd_service' in task)
+            self.assertEqual(reload['ansible.builtin.systemd_service'],
+                             {'name': 'haproxy', 'state': 'reloaded'})
+            self.assertEqual(reload['when'], f'{page}.changed and dashboard_static_root.rc == 0')
+
     def test_original_reload_argv_is_preserved_for_both_page_states(self):
         # Immutable pre-refactor HEAD keeps this regression valid after committing.
         before = subprocess.check_output(['git', 'show', 'ec8cb9f243e28d9b888d32593b1019437620f1d8:playbooks/dashboard/desk-dashboard.yml'], cwd=ROOT, text=True)

@@ -3,6 +3,7 @@
   hosts: deskboxes
   become: true
   gather_facts: false
+  order: inventory
   serial: 1
   any_errors_fatal: true
   tasks:
@@ -28,6 +29,12 @@
         src: /etc/desk-ui/index.html
       register: old_page
       no_log: true
+    - name: Detect a legacy HAProxy-served root page
+      ansible.builtin.command:
+        argv: [/usr/bin/grep, -Fq, 'content-type text/html file /etc/desk-ui/index.html if { path / }', /etc/haproxy/haproxy.cfg]
+      register: dashboard_static_root
+      changed_when: false
+      failed_when: dashboard_static_root.rc not in [0, 1]
     - name: Render and validate the page without restarting collectors or services
       block:
         - name: Install root page
@@ -54,10 +61,19 @@
           ansible.builtin.import_tasks: ../../roles/desk_ui/tasks/cameras.yml
         - name: Install the public page assets
           ansible.builtin.import_tasks: ../../roles/desk_ui/tasks/assets.yml
-        - name: Validate existing HTTP and MQTT routes and gracefully refresh the page
+        - name: Validate the installed HTTP and MQTT configuration
           ansible.builtin.command:
-            argv: [/usr/bin/python3, /usr/local/libexec/desk-monitoring/install-proxy.py, --backend, /etc/desk-monitoring/backend.cfg, --dns-backend, /etc/desk-ui/backend.cfg, --dashboard-backend, /etc/desk-dashboard/backend.cfg, --reload-page]
+            argv: [/usr/sbin/haproxy, -c, -f, /etc/haproxy/haproxy.cfg, -f, /etc/haproxy/xiaozhi-mqtt.cfg]
+          changed_when: false
+          no_log: true
           when: dashboard_page.changed
+        # The dashboard service reads index.html on each request. Only the legacy
+        # HAProxy file response caches it when loading the configuration.
+        - name: Refresh the legacy HAProxy-served root page
+          ansible.builtin.systemd_service:
+            name: haproxy
+            state: reloaded
+          when: dashboard_page.changed and dashboard_static_root.rc == 0
         - name: Verify unchanged protected services and configuration
           ansible.builtin.command:
             argv: [/usr/bin/python3, '-c', "{{ lookup('ansible.builtin.file', desk_repo_root + '/roles/desk_ui/files/ui_guard.py') }}", guard]
@@ -69,9 +85,12 @@
             content: "{{ old_page.content | b64decode }}"
             dest: /etc/desk-ui/index.html
             mode: '0644'
+          register: restored_dashboard_page
           no_log: true
-        - name: Refresh the restored static page
-          ansible.builtin.command:
-            argv: [/usr/bin/python3, /usr/local/libexec/desk-monitoring/install-proxy.py, --backend, /etc/desk-monitoring/backend.cfg, --dns-backend, /etc/desk-ui/backend.cfg, --dashboard-backend, /etc/desk-dashboard/backend.cfg, --reload-page]
+        - name: Refresh the restored legacy HAProxy-served root page
+          ansible.builtin.systemd_service:
+            name: haproxy
+            state: reloaded
+          when: restored_dashboard_page.changed and dashboard_static_root.rc == 0
         - ansible.builtin.fail:
             msg: Dashboard page update failed; previous page restored.
