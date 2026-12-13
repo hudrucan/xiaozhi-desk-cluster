@@ -14,15 +14,15 @@
       {"query_type": ["A", "AAAA"], "rule_set": "home-domains", "server": "company-dns"},
       {"rule_set": "home-domains", "action": "predefined", "rcode": "NOERROR"}
     ],
-    "final": "home-dns"
+    "final": "bootstrap"
   },
   "endpoints": [
     {
-      "type": "wireguard", "tag": "home-wg", "mtu": 1380,
+      "type": "wireguard", "tag": "home-wg", "mtu": 1280,
       "peers": [{"persistent_keepalive_interval": 25}], "domain_resolver": "bootstrap"
     }
   ],
-  "inbounds": [{"type": "tun", "tag": "phone-tun", "mtu": 1380, "auto_route": true}],
+  "inbounds": [{"type": "tun", "tag": "phone-tun", "mtu": 1280, "auto_route": true}],
   "outbounds": [
     {"type": "direct", "tag": "direct"},
     {"type": "ssh", "tag": "mac-ssh", "detour": "home-wg"}
