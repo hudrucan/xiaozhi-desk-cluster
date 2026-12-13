@@ -216,10 +216,8 @@ main .content { padding-top: 24px; }
 .notice.error { border-color: color-mix(in srgb, var(--dc-red) 45%, transparent); color: var(--dc-red); }
 .notice.warn { border-color: color-mix(in srgb, var(--dc-accent) 40%, transparent); color: var(--dc-muted); }
 .notice.warn strong { color: var(--dc-accent-bright); font-weight: 650; }
-#devices { grid-template-columns: repeat(auto-fill, minmax(min(100%, 400px), 1fr)); align-items: start; }
-.routing-fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); align-items: start; }
-.routing-fields textarea { min-height: 220px; }
-.ssh-fields { max-width: 760px; }
+#settings, .content > .notice { max-width: 860px; }
+.routing-fields textarea { min-height: 120px; }
 .panel { min-width: 0; }
 .panel-heading { gap: 14px; }
 .panel-heading h2 { margin: 2px 0 0; font-size: 16px; font-weight: 600; }
@@ -231,8 +229,7 @@ main .content { padding-top: 24px; }
 .device-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .device-name { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
 .device-state { display: inline-flex; align-items: center; gap: 10px; color: var(--dc-muted); font-size: 12px; }
-.device-fields, .server-fields { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-.server-fields { grid-template-columns: minmax(0, 1fr) minmax(5rem, 24%); }
+.device-fields, .server-fields { display: grid; gap: 12px; }
 .fields label, .device label:not(.toggle) { display: grid; gap: 6px; min-width: 0; color: var(--dc-muted); font-size: 11px; font-weight: 600; }
 textarea, select {
   width: 100%; min-width: 0; min-height: 42px; margin: 0; padding: 9px 12px;
@@ -257,7 +254,6 @@ label input, label select, label textarea { font-weight: 400; }
   .panel { padding: 16px; border-radius: 14px; }
 }
 @media (max-width: 520px) {
-  .device-fields, .server-fields { grid-template-columns: minmax(0, 1fr); }
   .topbar .save-state { display: none; }
   .button, input:where(:not([type="checkbox"])), textarea, select { min-height: 44px; }
   input:where(:not([type="checkbox"])), .fields input, .device input:where(:not([type="checkbox"])), textarea, select { font-size: 16px; }
@@ -320,9 +316,9 @@ label input, label select, label textarea { font-weight: 400; }
                   </div>
                 </header>
                 <div class="fields routing-fields">
-                  <label>Home domain suffixes <textarea name="home_domains" rows="8" spellcheck="false"></textarea></label>
-                  <label>Home Wi-Fi SSIDs <textarea name="home_ssids" rows="8" spellcheck="false"></textarea></label>
-                  <label>Company domain suffixes <textarea name="company_domains" rows="8" spellcheck="false"></textarea></label>
+                  <label>Home domain suffixes <textarea name="home_domains" rows="5" spellcheck="false"></textarea></label>
+                  <label>Home Wi-Fi SSIDs <textarea name="home_ssids" rows="5" spellcheck="false"></textarea></label>
+                  <label>Company domain suffixes <textarea name="company_domains" rows="5" spellcheck="false"></textarea></label>
                 </div>
               </section>
 
