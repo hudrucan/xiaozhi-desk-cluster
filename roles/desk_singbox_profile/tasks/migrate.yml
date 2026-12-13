@@ -34,7 +34,7 @@
         status_code: 204
       no_log: true
   rescue:
-    - name: Stop before activating Caddy if the migration fails
+    - name: Stop before activating HAProxy if the migration fails
       ansible.builtin.fail:
         msg: The sing-box seed was rejected. Verify the private v1 inputs, the Fold6 peer, and the profile service before retrying.
   always:

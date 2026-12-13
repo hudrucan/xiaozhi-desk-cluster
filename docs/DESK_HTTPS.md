@@ -150,12 +150,15 @@ remove only its journal row; do not invalidate the journal by narrowing names fi
 
 ## Remote sing-box phone profiles
 
-Manage Android and iOS profiles at [sing-box](https://cluster.huynm.dev/singbox/).
-The dashboard links to the same page. Save shared home domains, Wi-Fi SSIDs,
+Manage Android and iOS profiles at [sing-box over HTTPS](https://cluster.huynm.dev/singbox/)
+or [sing-box over the LAN VIP](http://192.168.1.186/singbox/). The dashboard opens
+sing-box on the same address and scheme. Save shared home domains, Wi-Fi SSIDs,
 company domains and Mac SSH settings there. Leave the password and host key
 blank to keep their saved values. Each enabled device uses its own existing
-wg-easy peer and gets a separate URL at
-`https://cluster.huynm.dev/sb/<token>/profile.json`.
+wg-easy peer and gets a separate `/sb/<token>/profile.json` URL on the current
+origin. Use the HTTPS page when copying a permanent Remote URL. HTTP sends
+the token in plaintext, and an outside Wi-Fi network using `192.168.1.x`
+can make the private IP unreachable.
 
 Select **Copy URL** and use it as the Remote profile URL in SFA on Android or
 SFI on iOS. Import on home Wi-Fi, then select **Update** after saving settings.
@@ -163,25 +166,36 @@ After rotating a token, replace the Remote URL on that device before updating.
 The URL grants access to a profile from the home LAN or WireGuard network.
 Keep the URL private.
 
-Caddy checks the LAN/VPN source delivered by PROXY v2. Out-of-network requests,
-invalid tokens and disabled profiles get HTTP 404. Profile downloads and
-settings responses use `Cache-Control: no-store`. The route skips Caddy access
-logging. The service fetches the client configuration with read-only wg-easy
-requests and keeps its private key and PSK out of the sing-box journal.
+HAProxy checks the connection source for direct HTTP and receives the same
+source from Caddy over a private PROXY v2 Unix socket for HTTPS. Both paths
+allow `192.168.1.0/24` and `10.77.0.0/24`. The WireGuard owner can also
+translate traffic to its LAN node address when sending it to the VIP.
+Out-of-network requests, invalid tokens and disabled profiles get HTTP 404.
+Profile downloads and settings responses use `Cache-Control: no-store`.
+Caddy and HAProxy skip access logging for download URLs. HAProxy also omits
+the unparsed request line from HTTP parser error logs. The service fetches
+client configuration with read-only wg-easy requests and keeps the private
+key and PSK out of the sing-box journal.
 
 The three nodes share encrypted settings through the configuration journal.
 Two nodes must be reachable to publish settings or confirm the latest profile.
 On save, each enabled profile is rendered and validated with sing-box 1.14.9
 before the change can take effect. Downloads also retrieve and check the current
 WireGuard client configuration. The private peer listener uses TCP 51856 on
-cluster addresses. The web service uses a local Unix socket behind Caddy.
+cluster addresses. HAProxy balances the web service across all three nodes
+on mesh TCP 51857. It checks `/internal/ready` on that listener, and client
+ingress blocks `/internal` and its subpaths. Migration uses the service's
+local Unix socket.
 
 ### One-time installation and migration
 
 Install against the complete ingress inventory with HTTPS and the native VPN UI
 already running. The single-purpose playbook installs the service in sorted
-order, migrates the Fold6, then reloads Caddy serially with the existing HTTPS
-health checks. The dashboard link is installed by the dashboard UI playbook.
+order `deskb1x` → `deskb2x` → `deskb3x` and confirms migration. It activates
+HAProxy in the same order, requiring all three sing-box backends UP and the
+existing HTTPS checks to pass on each node. Once all three HAProxy instances
+have the route, it switches HTTPS to the shared route by reloading Caddy in
+the same order. Install the relative link with the dashboard UI playbook.
 
 The initial migration reads the ignored v1 inputs
 `secret/singbox-phone.yml` and `secret/singbox-phone/phone.json.j2`. Keep
@@ -202,8 +216,11 @@ ansible-playbook -i inventory.ini playbooks/https/singbox-phone.yml --step
 ansible-playbook -i inventory.ini playbooks/dashboard/dashboard-ui.yml --step
 ```
 
-Verify both phone imports on home Wi-Fi and updates over the home VPN. Check
-that a syntactically valid wrong token and a request from outside LAN/VPN get
+Verify the dashboard link and the `/singbox` redirect over HTTP and HTTPS.
+Check that the settings page generates a Remote URL on the current origin
+and that each URL serves JSON from the home LAN. Verify both phone imports
+on home Wi-Fi and updates over the home VPN. A wrong token, a profile request
+from outside LAN/VPN and a client request to `/internal/ready` should each get
 HTTP 404. Use a URL read from a silent prompt if checking with curl.
 
 ```bash
@@ -212,6 +229,19 @@ printf 'url = "%s"\n' "$profile_url" |
   curl --noproxy '*' --config - -fs -w '%{stderr}HTTP %{http_code}\n' | jq 'keys'
 unset profile_url
 ```
+
+### Route rollback
+
+Each changed HAProxy node prints its pre-change HTTP configuration backup under
+`/var/tmp/desk-singbox-routes-*/haproxy.cfg`. Caddy saves its previous file with
+Ansible's timestamped backup. Each phase restores the failing node on reload
+or verification failure. If earlier nodes advanced, restore Caddy first so
+HTTPS again uses the local sing-box socket. Then restore HAProxy on the nodes
+that advanced, validating each saved HTTP configuration with the node's current
+MQTT configuration before reloading. Work serially and recheck the existing
+HTTPS paths between nodes. Restore the previous dashboard UI if its deployment
+also advanced. Keep the sing-box service and encrypted journal in place so
+existing Remote URLs and saved settings remain usable over HTTPS.
 
 ## Build and certificate lifecycle
 

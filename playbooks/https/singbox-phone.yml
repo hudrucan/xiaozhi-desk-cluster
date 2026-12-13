@@ -47,7 +47,7 @@
         tasks_from: migrate
       when: not ansible_check_mode
 
-- name: Activate the dedicated Caddy route one node at a time
+- name: Activate the shared sing-box HAProxy route one node at a time
   hosts: xiaozhi_ingress
   become: true
   gather_facts: false
@@ -58,4 +58,17 @@
     - ansible.builtin.include_role:
         name: desk_singbox_profile
         tasks_from: ingress
+      when: not ansible_check_mode
+
+- name: Move HTTPS sing-box traffic from the old Caddy route to HAProxy
+  hosts: xiaozhi_ingress
+  become: true
+  gather_facts: false
+  serial: 1
+  order: sorted
+  any_errors_fatal: true
+  tasks:
+    - ansible.builtin.include_role:
+        name: desk_singbox_profile
+        tasks_from: caddy
       when: not ansible_check_mode

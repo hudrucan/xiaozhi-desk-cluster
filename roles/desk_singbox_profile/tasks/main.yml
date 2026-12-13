@@ -148,7 +148,7 @@
          or desk_singbox_config.changed or desk_singbox_unit.changed
          or desk_singbox_native_credentials.changed else 'started' }}
 
-- name: Wait for the local Caddy socket
+- name: Wait for the local control and migration socket
   ansible.builtin.uri:
     unix_socket: /run/desk-singbox/http.sock
     url: http://localhost/singbox/

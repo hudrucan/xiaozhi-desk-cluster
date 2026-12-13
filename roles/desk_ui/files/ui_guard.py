@@ -28,7 +28,7 @@ def base(text):
     text=re.sub(r'^# BEGIN DESK HTTPS [A-Z]+\n.*?^# END DESK HTTPS [A-Z]+\n','',text,flags=re.M|re.S)
     text=re.sub(r'^# BEGIN DESK NTFY\n.*?^# END DESK NTFY\n','',text,flags=re.M|re.S)
     text=re.sub(r'^# BEGIN DESK HOME ASSISTANT\n.*?^# END DESK HOME ASSISTANT\n','',text,flags=re.M|re.S)
-    for name in ('MONITORING ROUTE','MONITORING BACKEND','DNS UI ROUTE','DNS UI BACKEND','DASHBOARD BACKEND','VPN UI ROUTE','VPN UI BACKEND','NETWORK ROUTE','NETWORK BACKEND'):
+    for name in ('MONITORING ROUTE','MONITORING BACKEND','DNS UI ROUTE','DNS UI BACKEND','DASHBOARD BACKEND','VPN UI ROUTE','VPN UI BACKEND','NETWORK ROUTE','NETWORK BACKEND','SINGBOX REQUESTS','SINGBOX ROUTE','SINGBOX BACKEND'):
         text=re.sub(r'^# BEGIN DESK '+name+r'\n.*?^# END DESK '+name+r'\n','',text,flags=re.M|re.S)
     return text
 

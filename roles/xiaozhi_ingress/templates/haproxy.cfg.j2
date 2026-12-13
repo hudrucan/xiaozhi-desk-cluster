@@ -17,6 +17,9 @@ defaults
 frontend xiaozhi_settings
     option httplog
     bind {{ xiaozhi_ingress_vip }}:{{ xiaozhi_ingress_port }}
+{% if desk_singbox_ingress_enabled | default(false) %}
+{{ lookup('template', desk_repo_root + '/roles/desk_singbox_profile/templates/ingress.cfg.j2', template_vars={'desk_singbox_ingress_part': 'requests'}) | trim }}
+{% endif %}
     # Private encrypted peer operations never traverse the management frontend.
     http-request deny deny_status 404 if { path_beg /internal/ }
 {% if xiaozhi_ingress_unified_ui_enabled | default(false) %}
@@ -78,6 +81,9 @@ frontend xiaozhi_settings
 # BEGIN DESK VPN UI ROUTE
     use_backend desk_vpn_ui if { path_beg /vpn/ }
 # END DESK VPN UI ROUTE
+{% endif %}
+{% if desk_singbox_ingress_enabled | default(false) %}
+{{ lookup('template', desk_repo_root + '/roles/desk_singbox_profile/templates/ingress.cfg.j2', template_vars={'desk_singbox_ingress_part': 'route'}) | trim }}
 {% endif %}
     default_backend xiaozhi_control_planes
 
@@ -175,6 +181,10 @@ backend desk_network
 # BEGIN DESK VPN UI BACKEND
 {{ lookup('template', desk_repo_root + '/roles/desk_vpn_ui/templates/backend.cfg.j2') }}
 # END DESK VPN UI BACKEND
+{% endif %}
+
+{% if desk_singbox_ingress_enabled | default(false) %}
+{{ lookup('template', desk_repo_root + '/roles/desk_singbox_profile/templates/ingress.cfg.j2', template_vars={'desk_singbox_ingress_part': 'backend'}) | trim }}
 {% endif %}
 
 {% if desk_homeassistant_enabled | default(false) %}

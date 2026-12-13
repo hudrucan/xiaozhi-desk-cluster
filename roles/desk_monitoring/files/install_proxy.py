@@ -10,6 +10,41 @@ import tempfile
 HTTPS_BEGIN = '# BEGIN DESK HTTPS\n'
 HTTPS_END = '# END DESK HTTPS\n'
 HTTPS_PREPARED = HTTPS_BEGIN + '# Local listeners prepared; public TLS is not enabled.\n' + HTTPS_END
+SINGBOX_PARTS = ('REQUESTS', 'ROUTE', 'BACKEND')
+SINGBOX_ROUTE_BEGIN = '# BEGIN DESK SINGBOX ROUTE\n'
+
+
+def singbox_blocks(config):
+    parts = {}
+    for name in SINGBOX_PARTS:
+        start, end = f'# BEGIN DESK SINGBOX {name}\n', f'# END DESK SINGBOX {name}\n'
+        blocks = re.findall(r'^' + start + r'.*?^' + end, config, re.M | re.S)
+        if len(blocks) > 1 or config.count(start) != len(blocks) or config.count(end) != len(blocks):
+            raise ValueError('Malformed sing-box boundary')
+        if blocks:
+            parts[name] = blocks[0]
+    if parts and len(parts) != len(SINGBOX_PARTS):
+        raise ValueError('Incomplete sing-box ingress')
+    return parts
+
+
+def singbox_candidate(current, parts):
+    for block in singbox_blocks(current).values():
+        current = current.replace(block, '')
+    if not parts:
+        return current
+    front = r'(^frontend xiaozhi_settings\n(?:    option [^\n]+\n)*    bind [^\n]+\n)'
+    current, count = re.subn(front, lambda match: match[0] + parts['REQUESTS'],
+                             current, flags=re.M)
+    anchor = '    default_backend xiaozhi_control_planes\n'
+    if count != 1 or current.count(anchor) != 1:
+        raise ValueError('Unexpected Settings frontend')
+    current = current.replace(anchor, parts['ROUTE'] + anchor)
+    # Keep the HTTPS activation last, as on other ingress updates.
+    active = https_fragment(current)
+    if active:
+        return current.replace(active, parts['BACKEND'] + active)
+    return current.rstrip() + '\n\n' + parts['BACKEND']
 
 
 def order_camera_request(config):
@@ -97,7 +132,10 @@ def https_candidate(current, fragment=None):
 
 
 def full_candidate(current, rendered):
-    """A full ingress or HA rerun must retain the installed HTTPS activation."""
+    """Retain separately installed HTTPS and sing-box routes on full reruns."""
+    installed = singbox_blocks(current)
+    if installed and not singbox_blocks(rendered):
+        rendered = singbox_candidate(rendered, installed)
     return https_candidate(rendered, https_fragment(current)) if https_fragment(current) else order_camera_request(rendered)
 
 POLL_LOGGING = ('    http-request set-var(txn.desk_poll) bool(true) if { path_beg /api/ } or { path_reg ^/[^/]+/api/ }\n'
@@ -126,7 +164,8 @@ DNS_ROUTE = r'''# BEGIN DESK DNS UI ROUTE
 
 def update_monitoring_backend(current, backend):
     """Update an installed mount without recomposing shared UI rules."""
-    anchor = '    default_backend xiaozhi_control_planes\n'
+    anchor = (SINGBOX_ROUTE_BEGIN if singbox_blocks(current)
+              else '    default_backend xiaozhi_control_planes\n')
     settings, separator, rest = current.partition(anchor)
     # An initial mount still goes through the route composer.
     if (not separator or anchor in rest
@@ -188,7 +227,8 @@ def candidate(current, backend, dns_backend=None, dashboard_backend=None, vpn_ba
             current = re.sub(r'^# BEGIN DESK DNS UI ' + name + r'\n.*?^# END DESK DNS UI ' + name + r'\n', '', current, flags=re.MULTILINE | re.DOTALL)
     if current.count('    default_backend xiaozhi_control_planes\n') != 1:
         raise ValueError('Unexpected Settings frontend')
-    anchor = '    default_backend xiaozhi_control_planes\n'
+    anchor = (SINGBOX_ROUTE_BEGIN if singbox_blocks(current)
+              else '    default_backend xiaozhi_control_planes\n')
     route = ROUTE.replace('    http-request redirect location /monitor/ code 302 if { path /monitor }\n', '') if dns_backend is not None else ROUTE
     dns_route = DNS_ROUTE
     # Capture the original method/path before any backend rewrites. Keep the
@@ -232,10 +272,19 @@ def candidate(current, backend, dns_backend=None, dashboard_backend=None, vpn_ba
     return https_candidate(updated, https_config) if https_config is not None or https_fragment(updated) else order_camera_request(updated)
 
 
-def install(backend=None, dns_backend=None, reload_page=False, dashboard_backend=None, vpn_backend=None, network_backend=None, ntfy_config=None, https_config=None, full_config=None, validate_only=False, defer_reload=False):
+def install(backend=None, dns_backend=None, reload_page=False, dashboard_backend=None, vpn_backend=None, network_backend=None, ntfy_config=None, https_config=None, full_config=None, validate_only=False, defer_reload=False, singbox_config=None):
     path = Path('/etc/haproxy/haproxy.cfg')
     current = path.read_text()
-    updated = full_candidate(current, full_config) if full_config is not None else candidate(current, backend, dns_backend, dashboard_backend, vpn_backend, network_backend, ntfy_config, https_config)
+    if singbox_config is not None:
+        parts = singbox_blocks(singbox_config.rstrip() + '\n')
+        if not parts:
+            raise ValueError('Empty sing-box candidate')
+        updated = singbox_candidate(current, parts)
+    elif full_config is not None:
+        updated = full_candidate(current, full_config)
+    else:
+        updated = candidate(current, backend, dns_backend, dashboard_backend, vpn_backend,
+                            network_backend, ntfy_config, https_config)
     if current == updated and not reload_page and not validate_only:
         return False
     # This cluster already runs MQTT through the same master. Never validate only HTTP.
@@ -285,15 +334,18 @@ if __name__ == '__main__':
     parser.add_argument('--remove-https', action='store_true')
     parser.add_argument('--prepare-https', action='store_true')
     parser.add_argument('--full-config')
+    parser.add_argument('--singbox-config')
     parser.add_argument('--validate-only', action='store_true')
     parser.add_argument('--defer-reload', action='store_true')
     args = parser.parse_args()
     try:
-        if not args.backend and not args.full_config: raise ValueError('Backend or full candidate required')
+        if sum(bool(item) for item in (args.backend, args.full_config, args.singbox_config)) != 1:
+            raise ValueError('Expected a monitoring, full, or sing-box candidate')
         if sum([args.remove_https, args.prepare_https, bool(args.https_config)]) > 1: raise ValueError('Conflicting HTTPS operations')
-        if args.full_config and (args.remove_https or args.prepare_https or args.https_config): raise ValueError('Full reruns retain activation; use the explicit HTTPS operation separately')
+        if not args.backend and (args.remove_https or args.prepare_https or args.https_config): raise ValueError('Use the explicit HTTPS operation separately')
         https = '' if args.remove_https else HTTPS_PREPARED if args.prepare_https else Path(args.https_config).read_text() if args.https_config else None
-        changed = install(Path(args.backend).read_text() if args.backend else None, Path(args.dns_backend).read_text() if args.dns_backend else None, args.reload_page, Path(args.dashboard_backend).read_text() if args.dashboard_backend else None, Path(args.vpn_backend).read_text() if args.vpn_backend else None, Path(args.network_backend).read_text() if args.network_backend else None, Path(args.ntfy_config).read_text() if args.ntfy_config else None, https, Path(args.full_config).read_text() if args.full_config else None, args.validate_only, args.defer_reload)
+        changed = install(Path(args.backend).read_text() if args.backend else None, Path(args.dns_backend).read_text() if args.dns_backend else None, args.reload_page, Path(args.dashboard_backend).read_text() if args.dashboard_backend else None, Path(args.vpn_backend).read_text() if args.vpn_backend else None, Path(args.network_backend).read_text() if args.network_backend else None, Path(args.ntfy_config).read_text() if args.ntfy_config else None, https, Path(args.full_config).read_text() if args.full_config else None, args.validate_only, args.defer_reload,
+                          singbox_config=Path(args.singbox_config).read_text() if args.singbox_config else None)
         print('changed' if changed else 'unchanged')
     except Exception:
         raise SystemExit('Monitoring HAProxy candidate failed; existing routing retained')

@@ -1,5 +1,6 @@
 """Real Caddy TLS -> Unix PROXY v2 -> source ACL; no production/DNS access."""
 import base64
+from contextlib import closing
 import hashlib
 import http.client
 import http.server
@@ -8,6 +9,8 @@ import ipaddress
 import json
 import os
 from pathlib import Path
+import re
+import shutil
 import socket
 import socketserver
 import ssl
@@ -18,7 +21,7 @@ import threading
 import time
 import unittest
 from fixture_env import fixture_env
-from test_https import ROOT, render
+from test_https import proxy, render
 
 SIGNATURE=b'\r\n\r\n\0\r\nQUIT\n'
 
@@ -70,6 +73,9 @@ class PlainBackend(http.server.BaseHTTPRequestHandler):
 @unittest.skipUnless(os.environ.get('CADDY_BIN'), 'Set CADDY_BIN to the native test build')
 class Transport(unittest.TestCase):
     def test_real_tls_and_unix_proxy_preserve_client_and_ignore_spoofed_headers(self):
+        haproxy_bin = os.environ.get('HAPROXY_BIN') or shutil.which('haproxy')
+        if not haproxy_bin:
+            self.skipTest('native HAProxy unavailable')
         with tempfile.TemporaryDirectory(prefix='desk-https-') as tmp:
             tmp=Path(tmp);sock=tmp/'backend.sock'
             backend=socketserver.UnixStreamServer(str(sock),Backend)
@@ -78,30 +84,86 @@ class Transport(unittest.TestCase):
             plain_thread=threading.Thread(target=plain.serve_forever,daemon=True);plain_thread.start()
             caddy=None
             singbox=None
+            haproxy=None
+            syslog=socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            self.addCleanup(syslog.close)
+            syslog.bind(('127.0.0.1', 0))
+            syslog.settimeout(.3)
             try:
                 names=['cluster.huynm.dev','ntfy.cluster.huynm.dev','ha.cluster.huynm.dev','herdr.huynm.dev','jira.huynm.dev']
                 cert,key=tmp/'cert.pem',tmp/'key.pem'
                 openssl=tmp/'openssl.cnf';openssl.write_text('[req]\ndistinguished_name=dn\n[dn]\n[SAN]\nsubjectAltName='+','.join('DNS:'+name for name in names)+'\n')
                 subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-keyout',str(key),'-out',str(cert),'-days','1','-subj','/CN=cluster.huynm.dev','-config',str(openssl),'-extensions','SAN'],check=True,capture_output=True)
-                _,_,config=render()
+                ingress,fragment,config=render(desk_singbox_ingress_enabled=True)
                 token = 'Test_token_' + 'x' * 32
                 profile_path = f'/sb/{token}/profile.json'
                 profile_body = b'{"fixture":"fake-profile-data"}\n'
                 class SingboxBackend(http.server.BaseHTTPRequestHandler):
                     def do_GET(self):
-                        body = {profile_path: profile_body, '/singbox/api/settings': b'{}'}.get(self.path)
+                        body = {
+                            profile_path: profile_body,
+                            '/internal/ready': b'',
+                            '/singbox/': b'sing-box',
+                            '/singbox/api/settings': json.dumps({
+                                'host': self.headers['Host'],
+                                'scheme': self.headers['X-Forwarded-Proto'],
+                            }).encode(),
+                        }.get(self.path)
                         self.send_response(200 if body is not None else 404)
                         self.send_header('Content-Type', 'application/json')
+                        self.send_header('Cache-Control', 'no-store')
                         self.end_headers()
                         if body:
                             self.wfile.write(body)
 
+                    def do_POST(self):
+                        self.send_response(404)
+                        self.end_headers()
+
+                    do_HEAD = do_POST
+
                     def log_message(self, *_args):
                         pass
 
-                singbox_socket = tmp / 'singbox.sock'
-                singbox = socketserver.UnixStreamServer(str(singbox_socket), SingboxBackend)
+                singbox = http.server.ThreadingHTTPServer(('127.0.0.1', 0), SingboxBackend)
                 threading.Thread(target=singbox.serve_forever, daemon=True).start()
+                with socket.socket() as reservation:
+                    reservation.bind(('127.0.0.1', 0))
+                    vip_port = reservation.getsockname()[1]
+                cluster_socket = tmp / 'cluster.sock'
+                active = proxy.https_candidate(ingress, fragment)
+                https = active.split('# BEGIN DESK HTTPS CLUSTER\n', 1)[1].split('# END DESK HTTPS CLUSTER\n', 1)[0]
+                https = https.replace('/run/haproxy/desk-https-cluster.sock user desk-caddy group desk-caddy',
+                                      str(cluster_socket))
+                parts = proxy.singbox_blocks(active)
+                requests = parts['REQUESTS'].replace('src 192.168.1.0/24 10.77.0.0/24',
+                                                     'src 192.168.1.0/24 10.77.0.0/24 127.0.0.2')
+                upstreams = re.sub(r'10\.10\.10\.\d+:51857 source 10\.10\.10\.\d+',
+                                   f'127.0.0.1:{singbox.server_port} source 127.0.0.1', parts['BACKEND'])
+                settings = active.split('frontend xiaozhi_settings\n', 1)[1].split('\nbackend ', 1)[0]
+                internal = next(line for line in settings.splitlines() if 'path_beg /internal/' in line)
+                haproxy_config = tmp / 'haproxy.cfg'
+                haproxy_config.write_text(
+                    f'global\n    log 127.0.0.1:{syslog.getsockname()[1]} local0\n'
+                    'defaults\n    mode http\n    log global\n'
+                    '    timeout connect 1s\n    timeout client 3s\n    timeout server 3s\n'
+                    f'frontend xiaozhi_settings\n    option httplog\n    bind 127.0.0.1:{vip_port}\n'
+                    + https + requests + internal + '\n' + parts['ROUTE']
+                    + f'    default_backend diagnostic\nbackend diagnostic\n    server echo {sock} send-proxy-v2\n'
+                    + upstreams)
+                validation = subprocess.run([haproxy_bin, '-c', '-f', str(haproxy_config)],
+                                            capture_output=True, text=True)
+                self.assertEqual(validation.returncode, 0, validation.stderr)
+                haproxy = subprocess.Popen([haproxy_bin, '-db', '-f', str(haproxy_config)],
+                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                for _ in range(100):
+                    if cluster_socket.exists():
+                        break
+                    if haproxy.poll() is not None:
+                        self.fail('native HAProxy exited')
+                    time.sleep(.03)
+                else:
+                    self.fail('native HAProxy did not open the Unix listener')
                 config = config.replace('\ncluster.huynm.dev {\n', '\ncluster.huynm.dev {\n\tlog\n')
                 p=subprocess.run([os.environ['CADDY_BIN'],'adapt','--adapter','caddyfile','--config','/dev/stdin'],input=config,text=True,capture_output=True,env=fixture_env(tmp))
                 self.assertEqual(p.returncode, 0, p.stderr)
@@ -119,8 +181,8 @@ class Transport(unittest.TestCase):
                             if value['upstreams'][0]['dial'] in ['192.168.1.168:7317','192.168.1.174:5173']:
                                 self.assertNotIn('proxy_protocol',value.get('transport',{}))
                                 value['upstreams']=[{'dial':f'127.0.0.1:{plain.server_port}'}]
-                            elif value['upstreams'][0]['dial'] == 'unix//run/desk-singbox/http.sock':
-                                value['upstreams'] = [{'dial': 'unix/' + str(singbox_socket)}]
+                            elif value['upstreams'][0]['dial'] == 'unix//run/haproxy/desk-https-cluster.sock':
+                                value['upstreams'] = [{'dial': 'unix/' + str(cluster_socket)}]
                             else:value['upstreams']=[{'dial':'unix/'+str(sock)}]
                         for item in value.values():localize(item)
                     elif isinstance(value,list):
@@ -179,9 +241,56 @@ class Transport(unittest.TestCase):
                     ]:
                         self.assertEqual(request(client, route_path, name=names[0], method=method), (404, b''))
                     for client in ['192.168.1.123', '10.77.0.3', '203.0.113.10']:
-                        expected = (404, b'') if client.startswith('203.') else (200, b'{}')
-                        self.assertEqual(request(client, '/singbox/api/settings', name=names[0],
-                                                 expected_headers={'Cache-Control': 'no-store'}), expected)
+                        status, body = request(client, '/singbox/api/settings', name=names[0],
+                                               expected_headers={'Cache-Control': 'no-store'})
+                        if client.startswith('203.'):
+                            self.assertEqual((status, body), (404, b''))
+                        else:
+                            self.assertEqual(status, 200)
+                            self.assertEqual(json.loads(body), {'host': names[0], 'scheme': 'https'})
+                    for incoming in ('/internal', '/internal/ready', '/internal/seed'):
+                        self.assertEqual(request('192.168.1.123', incoming, name=names[0])[0], 404)
+                    self.assertEqual(request('192.168.1.123', '/singbox', name=names[0],
+                                             expected_headers={'Location': '/singbox/'})[0], 308)
+
+                    def direct(uri, ip='127.0.0.2', method='GET'):
+                        host = f'192.168.1.186:{vip_port}'
+                        with closing(http.client.HTTPConnection('127.0.0.1', vip_port, timeout=3,
+                                                               source_address=(ip, 0))) as connection:
+                            connection.request(method, uri, headers={
+                                'Host': host, 'X-Forwarded-Proto': 'https',
+                                'X-Forwarded-For': '192.168.1.101',
+                            })
+                            response = connection.getresponse()
+                            return response.status, {key.lower(): value for key, value in response.getheaders()}, response.read()
+
+                    status, headers, body = direct('/singbox')
+                    self.assertEqual((status, headers['location']), (308, '/singbox/'))
+                    self.assertEqual(direct('/singbox', method='HEAD')[0], 308)
+                    self.assertEqual(direct('/singbox/')[2], b'sing-box')
+                    status, _, body = direct('/singbox/api/settings')
+                    self.assertEqual(status, 200)
+                    self.assertEqual(json.loads(body), {'host': f'192.168.1.186:{vip_port}', 'scheme': 'http'})
+                    status, headers, body = direct(profile_path)
+                    self.assertEqual((status, headers['cache-control'], body), (200, 'no-store', profile_body))
+                    self.assertEqual(direct('/sb/wrong-token/profile.json')[0], 404)
+                    self.assertEqual(direct(profile_path, '127.0.0.3')[0], 404)
+                    self.assertEqual(direct('/singbox/', '127.0.0.3')[0], 404)
+                    self.assertEqual(direct('/internal/ready')[0], 404)
+                    self.assertEqual(direct('/internal/seed', method='POST')[0], 404)
+                    # Invalid headers are rejected before any http-request rule runs.
+                    with socket.create_connection(('127.0.0.1', vip_port), timeout=3) as raw:
+                        raw.sendall(f'GET {profile_path} HTTP/1.1\r\nInvalid Header\r\n\r\n'.encode())
+                        self.assertIn(b'400', raw.recv(256).split(b'\r\n')[0])
+                    haproxy_logs = bytearray()
+                    while True:
+                        try:
+                            haproxy_logs.extend(syslog.recv(8192))
+                        except TimeoutError:
+                            break
+                    self.assertIn(b'GET /singbox/ HTTP/1.1', haproxy_logs)
+                    self.assertIn(b' 400 ', haproxy_logs)
+                    self.assertNotIn(b'/sb/', haproxy_logs)
                     logs = (tmp / 'log').read_text()
                     self.assertIn('http.log.access', logs)
                     self.assertNotIn(token, logs)
@@ -224,6 +333,8 @@ class Transport(unittest.TestCase):
             finally:
                 if caddy:
                     caddy.terminate();caddy.wait(timeout=10)
+                if haproxy:
+                    haproxy.terminate();haproxy.wait(timeout=10)
                 if singbox:
                     singbox.shutdown();singbox.server_close()
                 backend.shutdown();backend.server_close();thread.join(timeout=2)

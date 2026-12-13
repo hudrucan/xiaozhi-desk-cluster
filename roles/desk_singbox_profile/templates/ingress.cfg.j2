@@ -1,0 +1,38 @@
+{% set part = desk_singbox_ingress_part | default('all') %}
+{% if part in ('all', 'requests') %}
+# BEGIN DESK SINGBOX REQUESTS
+    acl desk_singbox_ui path /singbox
+    acl desk_singbox_ui path_beg /singbox/
+    acl desk_singbox_download path /sb
+    acl desk_singbox_download path_beg /sb/
+    acl desk_singbox_lan src 192.168.1.0/24 10.77.0.0/24
+    http-request set-log-level silent if desk_singbox_download
+    # Capture the request line only after parsing, so parser errors cannot log a token.
+    http-request set-var-fmt(txn.desk_request_line) "%r" unless desk_singbox_download
+    log-format "%ci:%cp [%tr] %ft %b/%s %TR/%Tw/%Tc/%Tr/%Ta %ST %B %CC %CS %tsc %ac/%fc/%bc/%sc/%rc %sq/%bq %hr %hs %{+Q}[var(txn.desk_request_line)]"
+    http-request return status 404 hdr Cache-Control no-store if !desk_singbox_lan desk_singbox_ui
+    http-request return status 404 hdr Cache-Control no-store if !desk_singbox_lan desk_singbox_download
+    http-request deny deny_status 404 if { path /internal }
+    http-request redirect location /singbox/ code 308 if { path /singbox } { method GET HEAD }
+# END DESK SINGBOX REQUESTS
+{% endif %}
+{% if part in ('all', 'route') %}
+# BEGIN DESK SINGBOX ROUTE
+    use_backend desk_singbox if desk_singbox_ui or desk_singbox_download
+# END DESK SINGBOX ROUTE
+{% endif %}
+{% if part in ('all', 'backend') %}
+# BEGIN DESK SINGBOX BACKEND
+backend desk_singbox
+    balance roundrobin
+    # Only the private Caddy socket accepts PROXY; ignore client-supplied schemes.
+    http-request set-header X-Forwarded-Proto https if { fc_rcvd_proxy }
+    http-request set-header X-Forwarded-Proto http unless { fc_rcvd_proxy }
+    option httpchk
+    http-check send meth GET uri /internal/ready ver HTTP/1.1 hdr Host localhost
+    http-check expect status 200
+{% for node in groups['xiaozhi_ingress'] | sort %}
+    server {{ node }} {{ hostvars[node].cluster_ip }}:51857 source {{ cluster_ip }} check inter 5s fall 2 rise 2
+{% endfor %}
+# END DESK SINGBOX BACKEND
+{% endif %}

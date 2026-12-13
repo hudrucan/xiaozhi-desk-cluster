@@ -23,7 +23,7 @@ from config_journal import Failure, Journal, encoded
 from prepare import prepare
 from phone_profile import Profiles, parse_wireguard
 from replicas import Replicas
-from singbox_service import Handler, PeerServer, Service, ThreadedUnixServer, WireGuard
+from singbox_service import Handler, IngressServer, PeerServer, Service, ThreadedUnixServer, WireGuard
 
 NETWORK = {
     'lan_dns': '192.0.2.53', 'home_dns': '198.51.100.53',
@@ -155,7 +155,7 @@ class ServiceTest(unittest.TestCase):
 
         self.replica.save.side_effect = save
         self.cipher = Fernet(Fernet.generate_key())
-        self.service = Service(self.replica, WireGuard(self.native), self.profiles, self.cipher, ORIGIN)
+        self.service = Service(self.replica, WireGuard(self.native), self.profiles, self.cipher)
         self.sock = self.tmp / 'profile.sock'
         self.server = ThreadedUnixServer(str(self.sock), Handler)
         self.server.is_peer, self.server.service = False, self.service
@@ -165,17 +165,60 @@ class ServiceTest(unittest.TestCase):
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
 
-    def request(self, method, path, body=None, origin=ORIGIN):
-        connection = UnixConnection(self.sock)
+    def request(self, method, path, body=None, origin=ORIGIN, *, host='cluster.example',
+                scheme='https', fetch_site='same-origin', connection=None):
+        connection = connection or UnixConnection(self.sock)
         try:
             connection.request(method, path, encoded(body) if body is not None else None,
-                               {'Origin': origin, 'Content-Type': 'application/json'})
+                               {'Host': host, 'X-Forwarded-Proto': scheme, 'Origin': origin,
+                                'Sec-Fetch-Site': fetch_site, 'Content-Type': 'application/json'})
             response = connection.getresponse()
             self.assertEqual(response.getheader('Cache-Control'), 'no-store')
             raw = response.read()
             return response.status, json.loads(raw) if raw else None
         finally:
             connection.close()
+
+    def test_url_for_current_host_and_scheme_and_same_origin_writes(self):
+        path = '/singbox/api/settings'
+        direct = {'host': '192.168.1.186:8080', 'scheme': 'http'}
+        origin = 'http://192.168.1.186:8080'
+        status, public = self.request('GET', path, **direct)
+        self.assertEqual(status, 200)
+        relative = '/sb/' + 'a' * 43 + '/profile.json'
+        self.assertEqual(public['settings']['devices'][0]['url'], origin + relative)
+        self.assertEqual(self.public()['settings']['devices'][0]['url'], ORIGIN + relative)
+        wanted = {'revision': public['revision'], **public['settings']}
+        for invalid in (ORIGIN, 'https://192.168.1.186:8080', 'http://192.168.1.186', ''):
+            self.assertEqual(self.request('POST', path, wanted, invalid, **direct)[0], 403)
+        self.assertEqual(self.request('POST', path, wanted, origin, fetch_site='cross-site', **direct)[0], 403)
+        self.assertEqual(self.request('POST', path, wanted, origin, fetch_site='same-site', **direct)[0], 403)
+        self.replica.save.assert_not_called()
+        status, saved = self.request('POST', path, wanted, origin, fetch_site='none', **direct)
+        self.assertEqual(status, 200)
+        self.assertEqual(saved['settings']['devices'][0]['url'], origin + relative)
+        self.assertEqual(self.request('GET', path, host='not a host')[0], 400)
+
+    def test_mesh_health_only_uses_local_revision_and_cannot_seed(self):
+        server = IngressServer(('127.0.0.1', 0), Handler)
+        server.service = self.service
+        server.cluster_members = {'127.0.0.1'}
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 3)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        for revision, code in ((0, 503), (1, 200)):
+            self.replica.journal.status.return_value = {'revision': revision}
+            self.assertEqual(self.request('GET', '/internal/ready',
+                             connection=http.client.HTTPConnection(*server.server_address)), (code, None))
+        self.assertEqual(self.request('POST', '/internal/seed', {},
+                         connection=http.client.HTTPConnection(*server.server_address)), (404, None))
+        self.replica.snapshot.assert_not_called()
+        server.cluster_members = {'127.0.0.2'}
+        with self.assertRaises(http.client.RemoteDisconnected):
+            self.request('GET', '/internal/ready',
+                         connection=http.client.HTTPConnection(*server.server_address))
 
     def public(self):
         status, body = self.request('GET', '/singbox/api/settings')

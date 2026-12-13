@@ -6,6 +6,7 @@ const notice = document.querySelector("#notice");
 const saveState = document.querySelector("#save-state");
 const save = document.querySelector("#save");
 const template = document.querySelector("#device-template");
+document.querySelector("#http-warning").hidden = window.location.protocol !== "http:";
 const lists = ["home_domains", "home_ssids", "company_domains"];
 const sshFields = ["server", "user", "password", "host_key"];
 const unavailable = "The sing-box service is temporarily unavailable.";

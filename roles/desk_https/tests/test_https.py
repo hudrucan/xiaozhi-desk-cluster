@@ -42,13 +42,42 @@ def render(node='deskb1x', **overrides):
                              lstrip_blocks=True, keep_trailing_newline=True)
     env.filters['to_json'] = json.dumps
     env.filters['b64decode'] = lambda v:base64.b64decode(v).decode()
-    def template(path): return env.from_string((ROOT/path).read_text()).render(values)
-    values['lookup'] = lambda kind,path:template(Path(path))
+    def template(path, **extra): return env.from_string((ROOT/path).read_text()).render(values | extra)
+    values['lookup'] = lambda kind,path,template_vars=None:template(Path(path), **(template_vars or {}))
     values['xiaozhi_ntfy_fragment'] = {'content':base64.b64encode(template('roles/desk_ntfy/templates/ingress.cfg.j2').encode()).decode()}
     return template('roles/xiaozhi_ingress/templates/haproxy.cfg.j2'), template('roles/desk_https/templates/ingress.cfg.j2'), template('roles/desk_https/templates/Caddyfile.j2')
 
 
 class HTTPS(unittest.TestCase):
+    def test_singbox_blocks_survive_full_scoped_and_partial_ingress_updates(self):
+        guard = load('singbox_ui_guard', 'roles/desk_ui/files/ui_guard.py')
+        for node in ('deskb1x', 'deskb2x', 'deskb3x'):
+            current, fragment, caddy = render(node)
+            rendered, _, _ = render(node, desk_singbox_ingress_enabled=True)
+            parts = proxy.singbox_blocks(rendered)
+            self.assertEqual(set(parts), set(proxy.SINGBOX_PARTS))
+            active = proxy.https_candidate(current, fragment)
+            scoped = proxy.singbox_candidate(active, parts)
+            self.assertEqual(proxy.singbox_candidate(scoped, parts), scoped)
+            self.assertEqual(guard.base(scoped), guard.base(active))
+            self.assertEqual(proxy.https_fragment(scoped), fragment)
+            self.assertEqual(proxy.singbox_blocks(proxy.full_candidate(scoped, current)), parts)
+            self.assertEqual(proxy.singbox_blocks(proxy.full_candidate(scoped, rendered)), parts)
+            partial = proxy.candidate(scoped, 'backend desk_monitoring_hubs\n')
+            self.assertEqual(proxy.singbox_blocks(partial), parts)
+            self.assertEqual(proxy.candidate(partial, 'backend desk_monitoring_hubs\n'), partial)
+            rebuilt = proxy.candidate(partial, 'backend desk_monitoring_hubs\n',
+                                      network_backend='backend desk_network\n')
+            self.assertEqual(proxy.singbox_blocks(rebuilt), parts)
+            settings = rebuilt.split('frontend xiaozhi_settings\n', 1)[1].split('\nbackend ', 1)[0]
+            request_end = settings.index('    use_backend ')
+            self.assertNotIn('    http-request ', settings[request_end:])
+            self.assertEqual(proxy.singbox_blocks(ha.candidate(scoped, current.split('# BEGIN DESK HOME ASSISTANT\n')[1].split('# END DESK HOME ASSISTANT\n')[0])), parts)
+            self.assertIn('log_skip @singbox_path', caddy)
+            self.assertNotIn('/run/desk-singbox/http.sock', caddy)
+        with self.assertRaises(ValueError):
+            proxy.singbox_blocks(parts['REQUESTS'])
+
     def test_requests_precede_backend_switches_in_rendered_and_composed_ingress(self):
         for unified in (False, True):
             main, fragment, _ = render(xiaozhi_ingress_unified_ui_enabled=unified,

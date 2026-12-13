@@ -1,44 +1,92 @@
 ---
-- name: Check the installed Caddyfile has exactly one cluster site
-  ansible.builtin.command:
-    argv: [grep, -Fxc, 'cluster.huynm.dev {', /etc/desk-https/Caddyfile]
-  register: desk_singbox_cluster_site
-  changed_when: false
-  failed_when: desk_singbox_cluster_site.rc != 0 or desk_singbox_cluster_site.stdout != '1'
+- name: Stage the sing-box frontend and backend rules
+  ansible.builtin.template:
+    src: ingress.cfg.j2
+    dest: /etc/desk-singbox/ingress.cfg
+    mode: '0600'
 
-- name: Load and verify the sing-box route on this node
+- name: Install the shared ingress composer
+  ansible.builtin.copy:
+    src: '{{ desk_repo_root }}/roles/desk_monitoring/files/install_proxy.py'
+    dest: /usr/local/libexec/desk-ingress-proxy.py
+    mode: '0755'
+
+- name: Keep a private per-node HAProxy rollback directory
+  ansible.builtin.tempfile:
+    state: directory
+    path: /var/tmp
+    prefix: desk-singbox-routes-
+  register: desk_singbox_rollback
+
+- name: Save the complete HTTP configuration before its scoped update
+  ansible.builtin.copy:
+    src: /etc/haproxy/haproxy.cfg
+    dest: '{{ desk_singbox_rollback.path }}/haproxy.cfg'
+    remote_src: true
+    mode: preserve
+  diff: false
+
+- name: Activate and verify HAProxy before handing off HTTPS
   block:
-    - name: Add the shared route to the existing cluster HTTPS site
-      ansible.builtin.blockinfile:
-        path: /etc/desk-https/Caddyfile
-        insertafter: '^cluster\.huynm\.dev \{$'
-        marker: "\t# {mark} DESK SING-BOX PHONE"
-        block: '{{ lookup("ansible.builtin.template", desk_repo_root + "/roles/desk_https/templates/singbox-phone.caddy.j2") }}'
-        backup: true
-      register: desk_singbox_caddyfile
-      diff: false
+    - name: Validate HTTP and MQTT together and reload HAProxy gracefully
+      ansible.builtin.command:
+        argv: [/usr/bin/python3, /usr/local/libexec/desk-ingress-proxy.py, --singbox-config, /etc/desk-singbox/ingress.cfg]
+      register: desk_singbox_ingress
+      changed_when: desk_singbox_ingress.stdout == 'changed'
 
-    - name: Activate through Caddy's transactional reload
-      ansible.builtin.systemd_service:
-        name: desk-caddy
-        state: reloaded
+    - name: Require all three sing-box backend members UP
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/python3
+          - '-c'
+          - |
+            import csv, socket
+            with socket.socket(socket.AF_UNIX) as sock:
+                sock.settimeout(5)
+                sock.connect('/run/xiaozhi-haproxy.sock')
+                sock.sendall(b'show stat\n')
+                with sock.makefile() as response:
+                    rows = csv.DictReader(response, fieldnames=response.readline().removeprefix('# ').strip().split(','))
+                    actual = {row['svname']: row['status'] for row in rows
+                              if row['pxname'] == 'desk_singbox' and row['type'] == '2'}
+            assert actual == dict.fromkeys(('deskb1x', 'deskb2x', 'deskb3x'), 'UP'), actual
+      register: desk_singbox_backend_health
+      changed_when: false
+      until: desk_singbox_backend_health.rc == 0
+      retries: 10
+      delay: 2
 
     - name: Verify the existing HTTPS paths before advancing
       ansible.builtin.include_role:
         name: desk_https
         tasks_from: verify
   rescue:
-    - name: Restore the previous Caddyfile
-      ansible.builtin.command:
-        argv: [mv, -f, '{{ desk_singbox_caddyfile.backup_file }}', /etc/desk-https/Caddyfile]
-      when: desk_singbox_caddyfile.backup_file is defined
+    - name: Restore the previous main HAProxy configuration
+      ansible.builtin.copy:
+        src: '{{ desk_singbox_rollback.path }}/haproxy.cfg'
+        dest: /etc/haproxy/haproxy.cfg
+        remote_src: true
+        mode: preserve
+      diff: false
+      register: desk_singbox_restored
 
-    - name: Reload the previous Caddy configuration
+    - name: Reload the previous HAProxy configuration
       ansible.builtin.systemd_service:
-        name: desk-caddy
+        name: haproxy
         state: reloaded
-      when: desk_singbox_caddyfile.backup_file is defined
+      when: desk_singbox_restored.changed
 
     - name: Stop the rollout on this node
       ansible.builtin.fail:
-        msg: The sing-box route or HTTPS health verification failed. Check desk-caddy on this node before retrying.
+        msg: 'The sing-box HAProxy gate failed. Previous routing is retained. Backup at {{ desk_singbox_rollback.path }}.'
+
+- name: Report the per-node HAProxy rollback directory
+  ansible.builtin.debug:
+    var: desk_singbox_rollback.path
+  when: desk_singbox_ingress.changed
+
+- name: Remove the unused rollback directory when routing matched
+  ansible.builtin.file:
+    path: '{{ desk_singbox_rollback.path }}'
+    state: absent
+  when: not desk_singbox_ingress.changed

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Desktop administration and phone downloads behind Caddy."""
+"""Desktop administration and phone downloads behind the cluster ingress."""
 import argparse
 import base64
 from contextlib import suppress
@@ -16,6 +16,7 @@ import socketserver
 import ssl
 import sys
 import threading
+from urllib.parse import urlsplit
 
 from cryptography.fernet import Fernet, InvalidToken
 
@@ -25,6 +26,8 @@ from replicas import LIMIT, PORT, Replicas, load_document
 
 ROOT = Path(__file__).resolve().parent
 DOWNLOAD = re.compile(rf'/sb/({TOKEN.pattern})/profile\.json')
+HTTP_PORT = 51857
+HTTP_HOST = re.compile(r'(?:[a-zA-Z0-9._-]+|\[[0-9a-fA-F:.]+\])(?::[0-9]+)?')
 ASSETS = {'/singbox/': ('index.html', 'text/html; charset=utf-8'),
           '/singbox/app.js': ('app.js', 'text/javascript; charset=utf-8'),
           '/singbox/app.css': ('app.css', 'text/css; charset=utf-8')}
@@ -62,21 +65,21 @@ class WireGuard:
 
 
 class Service:
-    def __init__(self, replicas, wireguard, profiles, cipher, origin):
+    def __init__(self, replicas, wireguard, profiles, cipher):
         self.replicas, self.wireguard, self.profiles = replicas, wireguard, profiles
-        self.cipher, self.origin = cipher, origin
+        self.cipher = cipher
 
-    def public_settings(self):
+    def public_settings(self, origin):
         revision, settings = self.replicas.snapshot()
         settings = copy.deepcopy(settings)
         if settings is not None:
             for field in WRITE_ONLY:
                 del settings['mac_ssh'][field]
             for device in settings['devices']:
-                device['url'] = f"{self.origin}/sb/{device.pop('token')}/profile.json"
+                device['url'] = f"{origin}/sb/{device.pop('token')}/profile.json"
         return {'revision': revision, 'settings': settings}
 
-    def save(self, submission):
+    def save(self, submission, origin):
         revision, previous = self.replicas.snapshot()
         if previous is None:
             raise Failure(503, 'The initial Fold6 profile has not been migrated')
@@ -105,7 +108,7 @@ class Service:
         self.check_devices(wanted)
         if digest(wanted) != digest(previous):
             self.replicas.save(revision, wanted)
-        return self.public_settings()
+        return self.public_settings(origin)
 
     def check_devices(self, wanted):
         enabled = [device for device in wanted['devices'] if device['enabled']]
@@ -165,6 +168,17 @@ class Service:
 class ThreadedUnixServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
     daemon_threads = True
     request_queue_size = 32
+    is_peer = False
+    is_control = True
+
+
+class IngressServer(http.server.ThreadingHTTPServer):
+    request_queue_size = 32
+    is_peer = False
+    is_control = False
+
+    def verify_request(self, _request, address):
+        return address[0] in self.cluster_members
 
 
 class PeerServer(http.server.ThreadingHTTPServer):
@@ -207,6 +221,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
             raise Failure(413, 'Invalid request size')
         return self.rfile.read(size)
 
+    def request_origin(self):
+        hosts = self.headers.get_all('Host', [])
+        if len(hosts) != 1 or not HTTP_HOST.fullmatch(hosts[0]):
+            raise Failure(400, 'Invalid request host')
+        # HAProxy overwrites this header from the transport. During rollout the
+        # private Unix socket also accepts the existing Caddy reverse proxy.
+        scheme = 'https' if self.headers.get('X-Forwarded-Proto') == 'https' else 'http'
+        return f'{scheme}://{hosts[0]}'
+
     def route(self):
         service = self.server.service
         path = self.path
@@ -220,8 +243,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         if self.command == 'GET':
             if path == '/internal/ready':
-                revision, settings = service.replicas.snapshot()
-                self.send(200, {'revision': revision, 'migrated': settings is not None})
+                if self.server.is_control:
+                    revision, settings = service.replicas.snapshot()
+                    self.send(200, {'revision': revision, 'migrated': settings is not None})
+                else:
+                    self.send(200 if service.replicas.journal.status()['revision'] > 0 else 503)
                 return
             match = DOWNLOAD.fullmatch(path)
             if match:
@@ -232,21 +258,24 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.send(200, (ROOT / filename).read_bytes(), mime)
                 return
             if path == '/singbox/api/settings':
-                self.send(200, service.public_settings())
+                self.send(200, service.public_settings(self.request_origin()))
                 return
             if path == '/singbox/api/peers':
                 self.send(200, {'peers': service.wireguard.peers()})
                 return
-        if self.command == 'POST' and path == '/internal/seed':
+        if self.command == 'POST' and path == '/internal/seed' and self.server.is_control:
             service.migrate(self.read_body(LIMIT))
             self.send(204)
             return
         if self.command == 'POST' and path == '/singbox/api/settings':
-            if (self.headers.get('Origin') != service.origin
-                    or self.headers.get('Sec-Fetch-Site', 'same-origin') != 'same-origin'
+            origin = self.request_origin()
+            incoming = urlsplit(self.headers.get('Origin', ''))
+            if (incoming.scheme != urlsplit(origin).scheme
+                    or incoming.netloc != self.headers['Host']
+                    or self.headers.get('Sec-Fetch-Site', 'same-origin') not in ('same-origin', 'none')
                     or self.headers.get_content_type() != 'application/json'):
                 raise Failure(403, 'Same-origin settings update required')
-            self.send(200, service.save(load_document(self.read_body(LIMIT // 2))))
+            self.send(200, service.save(load_document(self.read_body(LIMIT // 2)), origin))
             return
         raise Failure(404, '')
 
@@ -288,9 +317,10 @@ def main():
     certificate = credentials / 'tls.crt'
     replicas = Replicas(journal, config['node'], config['members'], key, str(certificate))
     profiles = Profiles(ROOT, identity['network'], config['binary'])
-    service = Service(replicas, WireGuard(Native(vpn)), profiles, cipher, config['origin'])
+    service = Service(replicas, WireGuard(Native(vpn)), profiles, cipher)
 
-    peer = PeerServer((config['members'][config['node']], PORT), Handler)
+    local_ip = config['members'][config['node']]
+    peer = PeerServer((local_ip, PORT), Handler)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.load_cert_chain(certificate, credentials / 'tls.key')
@@ -298,12 +328,17 @@ def main():
     peer.service, peer.is_peer = service, True
     threading.Thread(target=peer.serve_forever, daemon=True).start()
 
+    ingress = IngressServer((local_ip, HTTP_PORT), Handler)
+    ingress.service = service
+    ingress.cluster_members = set(config['members'].values())
+    threading.Thread(target=ingress.serve_forever, daemon=True).start()
+
     path = Path('/run/desk-singbox/http.sock')
     path.unlink(missing_ok=True)
-    with ThreadedUnixServer(str(path), Handler) as public:
-        public.service, public.is_peer = service, False
+    with ThreadedUnixServer(str(path), Handler) as control:
+        control.service = service
         path.chmod(0o660)
-        public.serve_forever()
+        control.serve_forever()
 
 
 if __name__ == '__main__':
