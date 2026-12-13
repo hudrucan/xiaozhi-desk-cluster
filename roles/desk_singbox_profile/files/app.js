@@ -201,6 +201,11 @@ document.querySelector("#add-device").addEventListener("click", () => {
   row.querySelector('[name="name"]').focus();
 });
 form.addEventListener("invalid", ({target}) => {
+  const tab = target.closest("section.tab");
+  if (tab && !tab.classList.contains("active")) {
+    history.replaceState(null, "", `#${tab.dataset.tab}`);
+    showTab(tab.dataset.tab, false);
+  }
   const message = target.name === "port" ? "Enter a port from 1 to 65535."
     : requiredMessages[target.name] ?? "Check this field.";
   target.setCustomValidity(message);
@@ -243,14 +248,24 @@ async function start() {
   }
 }
 
-for (const link of document.querySelectorAll('.navigation a[href^="#"]')) {
-  link.addEventListener("click", () => {
-    for (const other of document.querySelectorAll(".navigation a")) {
-      other.classList.toggle("active", other === link);
-      if (other === link) other.setAttribute("aria-current", "location");
-      else other.removeAttribute("aria-current");
-    }
-  });
+const tabs = [...document.querySelectorAll("section.tab")];
+
+function showTab(name, scroll = true) {
+  const tab = tabs.find(section => section.dataset.tab === name) ?? tabs[0];
+  if (!tab) return;
+  for (const section of tabs) section.classList.toggle("active", section === tab);
+  for (const link of document.querySelectorAll(".navigation a")) {
+    const current = link.getAttribute("href") === `#${tab.dataset.tab}`;
+    link.classList.toggle("active", current);
+    if (current) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+  const title = document.querySelector("#title");
+  if (title) title.textContent = tab.querySelector("h2").textContent;
+  if (scroll) window.scrollTo(0, 0);
 }
+
+window.addEventListener("hashchange", () => showTab(location.hash.slice(1)));
+showTab(location.hash.slice(1), false);
 
 start();
