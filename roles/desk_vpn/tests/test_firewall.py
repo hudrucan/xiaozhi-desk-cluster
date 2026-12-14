@@ -25,4 +25,8 @@ print('PASS three-node public VIP gate, transitional endpoint only on node 3, fu
 assert fw.rules('192.168.1.101')['DESK_WG_OUTPUT']==[('-j','DROP')]
 assert fw.rules('192.168.1.101',owner=True)['DESK_WG_OUTPUT']==[('-j','ACCEPT')]
 assert '--ctorigdst' in fw.rules('192.168.1.103',legacy=True)['DESK_WG_OUTPUT'][0]
+assert fw.rules('192.168.1.101')['DESK_WG_MSS']==[('-p','tcp','--tcp-flags','SYN,RST','SYN','-j','TCPMSS','--set-mss','1100')]
+with patch.object(fw,'ip',return_value=1):text=fw.document('192.168.1.101')
+assert '*mangle' in text and '-I PREROUTING 1 -i wgdesk0 -p tcp -j DESK_WG_MSS' in text and '-I POSTROUTING 1 -o wgdesk0 -p tcp -j DESK_WG_MSS' in text
+print('PASS tunnel TCP MSS clamp')
 print('PASS standby reply suppression and transitional legacy reply scoping')
