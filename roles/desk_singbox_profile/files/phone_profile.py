@@ -132,7 +132,11 @@ class Profiles:
                                if not rule.get('rule_set') or rule_sets[rule['rule_set']][1]]
         for tag, (field, entries) in rule_sets.items():
             if entries:
-                route['rule_set'].append({'tag': tag, 'rules': [{field: entries}]})
+                rule = {field: entries}
+                if tag == 'home-wifi':
+                    # A stale SSID after leaving home must not send LAN traffic out the cellular link.
+                    rule['network_type'] = ['wifi']
+                route['rule_set'].append({'tag': tag, 'rules': [rule]})
         route['rules'][2:2] = self.platforms[platform]['route_rules']
         mac = settings['mac_ssh']
         outbound = profile['outbounds'][1]

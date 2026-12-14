@@ -109,6 +109,8 @@ class ProfilesTest(unittest.TestCase):
                 self.assertEqual(profile['route']['rules'][5]['strategy'], 'ipv4_only')
                 self.assertEqual(profile['outbounds'][1]['detour'], 'home-wg')
                 self.assertTrue(profile['experimental']['cache_file']['store_fakeip'])
+                home_wifi = next(item for item in profile['route']['rule_set'] if item['tag'] == 'home-wifi')
+                self.assertEqual(home_wifi['rules'][0]['network_type'], ['wifi'])
                 self.assertEqual(profile['endpoints'][0]['address'], PEERS[peer]['ipv4Address'] + '/32')
                 self.assertFalse(any('package_name' in rule for rule in profile['route']['rules']))
         profiles.platforms['android']['route_rules'].append({'package_name': ['example.fixture'], 'outbound': 'direct'})
