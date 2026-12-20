@@ -1,8 +1,9 @@
-# Wi-Fi observation
+# Wi-Fi observation and recovery
 
-This phase only records connectivity evidence for the aic8800 Wi-Fi path. It
-never reconnects, changes routes, reloads a driver, notifies NTFY or reboots.
-`desk_wifi_watch_recovery: false` is reserved; changing it has no effect.
+The observer records connectivity evidence for the AIC8800 Wi-Fi path.
+`desk_wifi_watch_recovery` defaults to `false`. With recovery enabled, the
+native observer can coordinate a reboot through the existing Node Control
+service. It uses the same timer and does not reload the driver.
 
 Run the separate playbook `ansible-playbook -i inventory.ini
 playbooks/node/wifi-watch.yml`. It processes inventory order, one node at a time,
@@ -57,13 +58,59 @@ resource limits still require a hardware canary; CPU contention or stuck kernel
 I/O can defeat a userspace wall-time expectation. No node validation is implied
 by the offline fixtures.
 
-Rollback with `ansible-playbook -i inventory.ini playbooks/node/wifi-watch.yml
--e desk_wifi_watch_state=absent`: stop and disable the timer, stop any active
-sample, remove only observer units/program/config and its runtime/persistent
-state, and reload systemd. Existing journal evidence remains. Phase 2 recovery,
-NTFY, reboot and driver reload are deliberately unimplemented.
+## Recovery review and rollout
+
+Require explicit approval before enabling recovery. First roll out the two
+uplink playbooks in [DESK_HEALTHCHECKS.md](DESK_HEALTHCHECKS.md), and stage the
+updated Node Control and observer with the default disabled. Review local and
+peer uplink samples, DNS backend eligibility and VIP handoff on a canary.
+
+The watch service requires all of these conditions before requesting a reboot.
+
+- Three consecutive failed observations and a fresh negative gateway sample
+  from the existing Go healthcheck. The gateway sample expires after five seconds.
+- A `cmd queue crashed` entry, or both `cmd timed-out` and
+  `wlan error reset flow` in the current boot's kernel journal, or a confirmed
+  `wlan_path_down` classification that has run continuously for more than five
+  minutes. An outage sample gap over 120 seconds resets the observation.
+- Local uptime above ten minutes and a 60-minute cooldown for the last automatic
+  reboot, recorded in `/var/lib/desk-wifi-watch/recovery.json`.
+- Signed replies from both `end0` peers, at least one with a fresh positive
+  gateway sample, and exclusive, durable votes from all three controllers. A
+  conflicting Node Control operation can block recovery.
+- A successful publish to `desk-events` through a survivor with a fresh
+  positive sample. The survivor uses its local, mesh-only ntfy ingress. The
+  observer then checks its own sample again, persists the attempt, emits
+  `wifi_recovery_reboot` to the journal and requests `systemctl reboot --no-block`.
+
+If the router or mesh is down, or a reservation or publish fails, the observer
+does not request a reboot. The exclusive votes remain after service restart and
+are released after a changed boot ID and a fresh positive gateway sample on the
+rejoined node. An interrupted preparation is cancelled on the next run. An
+unconfirmed reboot on the same boot retains the votes and ledger for inspection.
+The enabled observer reserves up to 18 seconds of its existing 20-second
+oneshot timeout and raises `MemoryMax` to 64M for the short-lived peer client.
+
+After approval, provision a dedicated write-only `desk-events` publisher for
+`desk-wifi-recovery` and store its token under `wifi_recovery` in the existing
+ignored publishers file. Stage `playbooks/dashboard/node-control.yml` with
+`--skip-tags xiaozhi_power_boot_gate` and the approved boolean variable on all
+three nodes. Then stage `playbooks/node/wifi-watch.yml` with the same setting
+and verify the journal and cooldown on the canary. Keep the setting consistent
+for subsequent controller and observer runs.
+
+To disable recovery, let an active attempt finish and release its votes, then
+apply the observer with `desk_wifi_watch_recovery: false` before disabling it
+in Node Control. If an attempt is stuck, stop the timer on the affected node and
+inspect its boot ID, fresh uplink sample, ledger and the three controllers'
+votes before clearing any state. Keep the ledger so a retry observes cooldown.
+For full observer removal, run `playbooks/node/wifi-watch.yml` with
+`-e desk_wifi_watch_state=absent`. This stops the observer before removal and
+retains an existing recovery ledger and journal evidence.
 
 Offline checks: `python3 -m unittest discover -s roles/desk_wifi_watch/tests -v`,
-`python3 -m unittest discover -s tests -v` and the playbook syntax check. The serial
-fixtures remap all paths into temporary directories and replace systemd with
-local stubs; they never connect to managed nodes.
+`python3 -m unittest discover -s roles/desk_node_control/tests -v`,
+`cargo test --locked --manifest-path tools/desk-node-agents/Cargo.toml` and the
+playbook syntax checks. The serial fixtures remap paths into temporary
+directories and replace systemd with local stubs. The Rust tests use a fake
+reboot command, and the Python tests use in-process peers.

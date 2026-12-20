@@ -11,6 +11,10 @@
     enabled: false
   loop: '{{ desk_wifi_watch_units.results }}'
   when: item.stat.exists
+- name: Check whether a recovery ledger needs to be retained
+  ansible.builtin.stat:
+    path: /var/lib/desk-wifi-watch/recovery.json
+  register: desk_wifi_watch_recovery_ledger
 - name: Remove only observer-owned files and state
   ansible.builtin.file:
     path: '{{ item }}'
@@ -22,7 +26,13 @@
     - /usr/local/libexec/desk-wifi-watch
     - /usr/local/libexec/desk-wifi-watch.py
     - /run/desk-wifi-watch
-    - /var/lib/desk-wifi-watch
+    - /var/lib/desk-wifi-watch/state.json
+  notify: Reload observer units
+- name: Remove the state directory when there is no recovery ledger
+  ansible.builtin.file:
+    path: /var/lib/desk-wifi-watch
+    state: absent
+  when: not desk_wifi_watch_recovery_ledger.stat.exists
   notify: Reload observer units
 - name: Complete unit removal before advancing
   ansible.builtin.meta: flush_handlers

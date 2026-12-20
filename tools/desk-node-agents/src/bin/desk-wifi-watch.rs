@@ -1,4 +1,4 @@
-//! Read-only Wi-Fi observer. Keep the existing timer and on-disk sample format.
+//! Wi-Fi observer with explicitly enabled, peer-coordinated recovery.
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -19,6 +19,25 @@ use std::{
 struct Config {
     management_peers: Vec<String>,
     mesh_peers: Vec<String>,
+    #[serde(default)]
+    recovery: bool,
+}
+
+#[derive(Default, Deserialize, Serialize)]
+struct RecoveryObservation {
+    path_down_since: Option<f64>,
+    queue_crash: bool,
+    timeout: bool,
+    reset_flow: bool,
+}
+
+impl RecoveryObservation {
+    fn kernel(&mut self, log: &str) {
+        let log = log.to_ascii_lowercase();
+        self.queue_crash |= log.contains("cmd queue crashed");
+        self.timeout |= log.contains("cmd timed-out");
+        self.reset_flow |= log.contains("wlan error reset flow");
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -37,6 +56,8 @@ struct Sample {
     class_name: String,
     rx: Option<u64>,
     assoc_no_data: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    recovery: Option<RecoveryObservation>,
 }
 
 fn read(path: &Path) -> String {
@@ -181,6 +202,7 @@ fn diagnostics(
     config: &Config,
     address: Option<&str>,
     since: f64,
+    recovery: Option<&mut RecoveryObservation>,
 ) -> (bool, &'static str, Vec<(&'static str, Value)>) {
     let mut targets = Vec::new();
     targets.extend(address.map(|ip| ("wlan0", ip)));
@@ -258,6 +280,9 @@ fn diagnostics(
             1.0,
         )
         .unwrap_or_default();
+    if let Some(recovery) = recovery {
+        recovery.kernel(&kernel);
+    }
     let active = wifi
         .lines()
         .find(|line| line.starts_with("*:"))
@@ -318,7 +343,7 @@ fn load(path: &Path) -> Option<Sample> {
     .then_some(state)
 }
 
-fn atomic(path: &Path, state: &Sample) -> io::Result<()> {
+fn atomic(path: &Path, state: &impl Serialize, durable: bool) -> io::Result<()> {
     let tmp = path.with_extension("json.tmp");
     let result = (|| {
         let mut file = OpenOptions::new()
@@ -331,7 +356,14 @@ fn atomic(path: &Path, state: &Sample) -> io::Result<()> {
         file.set_permissions(fs::Permissions::from_mode(0o600))?;
         serde_json::to_writer(&mut file, state)?;
         file.write_all(b"\n")?;
-        fs::rename(&tmp, path)
+        if durable {
+            file.sync_all()?;
+        }
+        fs::rename(&tmp, path)?;
+        if durable {
+            File::open(path.parent().unwrap())?.sync_all()?;
+        }
+        Ok(())
     })();
     if result.is_err() {
         let _ = fs::remove_file(tmp);
@@ -364,7 +396,7 @@ fn observe(
     wall: f64,
     uptime: f64,
     emit: impl FnOnce(String),
-) -> io::Result<()> {
+) -> io::Result<Sample> {
     let boot = read(&root.join("proc/sys/kernel/random/boot_id"));
     let path = runtime.join("sample.json");
     let old = load(&path);
@@ -386,8 +418,16 @@ fn observe(
         class_name: "ok".into(),
         rx: None,
         assoc_no_data: false,
+        recovery: None,
     };
     let mut state = if reset { fresh() } else { old.unwrap() };
+    if config.recovery {
+        state
+            .recovery
+            .get_or_insert_with(RecoveryObservation::default);
+    } else {
+        state.recovery = None;
+    }
     let counter = |key| {
         read(&root.join("sys/class/net/wlan0/statistics").join(key))
             .parse::<u64>()
@@ -409,8 +449,46 @@ fn observe(
         } else {
             wall - 90.
         };
-        (healthy, class, details) = diagnostics(commands, config, address.as_deref(), since);
+        (healthy, class, details) = diagnostics(
+            commands,
+            config,
+            address.as_deref(),
+            since,
+            state.recovery.as_mut(),
+        );
         state.kernel_wall = wall;
+    }
+    if let Some(recovery) = state.recovery.as_mut() {
+        if !healthy
+            && state.fails == 2
+            && !recovery.queue_crash
+            && !(recovery.timeout && recovery.reset_flow)
+        {
+            if let Some(kernel) = commands.run(
+                &[
+                    "journalctl",
+                    "-k",
+                    "-b",
+                    "--no-pager",
+                    "--grep",
+                    "(?i)cmd queue crashed|cmd timed-out|wlan error reset flow",
+                    "-n",
+                    "40",
+                    "-o",
+                    "cat",
+                ],
+                1.0,
+            ) {
+                recovery.kernel(&kernel);
+            }
+        }
+        if healthy {
+            *recovery = RecoveryObservation::default();
+        } else if class == "wlan_path_down" {
+            recovery.path_down_since.get_or_insert(now);
+        } else {
+            recovery.path_down_since = None;
+        }
     }
     let mut event = reset.then_some("observation_reset");
     let mut duration = None;
@@ -482,12 +560,12 @@ fn observe(
         state.mono = now;
         state.wall = wall;
         state.rx = rx;
-        atomic(&path, &state)?;
+        atomic(&path, &state, false)?;
     }
     if event.is_some() {
-        atomic(&persistent.join("state.json"), &state)?;
+        atomic(&persistent.join("state.json"), &state, false)?;
     }
-    Ok(())
+    Ok(state)
 }
 
 fn clock(id: libc::clockid_t) -> io::Result<f64> {
@@ -501,7 +579,163 @@ fn clock(id: libc::clockid_t) -> io::Result<f64> {
     Ok(ts.tv_sec as f64 + ts.tv_nsec as f64 / 1e9)
 }
 
+#[derive(Deserialize, PartialEq, Serialize)]
+enum RecoveryPhase {
+    Preparing,
+    RebootRequested,
+    Complete,
+}
+
+#[derive(Deserialize, Serialize)]
+struct RecoveryAttempt {
+    boot: String,
+    id: String,
+    wall: f64,
+    phase: RecoveryPhase,
+}
+
+fn recovery_reason(sample: &Sample, uptime: f64) -> Option<&'static str> {
+    let evidence = sample.recovery.as_ref()?;
+    if uptime <= 600. || !sample.outage {
+        return None;
+    }
+    if evidence.queue_crash || evidence.timeout && evidence.reset_flow {
+        return Some("driver_crash");
+    }
+    if sample.class_name == "wlan_path_down"
+        && evidence
+            .path_down_since
+            .is_some_and(|since| since >= sample.start && sample.mono - since > 300.)
+    {
+        return Some("wlan_path_down");
+    }
+    None
+}
+
+fn uplink_is_down(root: &Path) -> bool {
+    let uptime = read(&root.join("proc/uptime"));
+    let now = uptime
+        .split_whitespace()
+        .next()
+        .and_then(|s| s.parse::<f64>().ok());
+    let sample = read(&root.join("run/desk-uplink/local"));
+    let mut fields = sample.split_whitespace();
+    fields.next() == Some("down")
+        && now
+            .zip(fields.next().and_then(|s| s.parse::<f64>().ok()))
+            .is_some_and(|(now, sampled)| (0. ..=5.).contains(&(now - sampled)))
+        && fields.next().is_none()
+}
+
+fn peer_recovery(
+    commands: &impl Commands,
+    action: &str,
+    attempt: &RecoveryAttempt,
+    reason: &str,
+) -> bool {
+    commands
+        .run(
+            &[
+                "/usr/bin/python3",
+                "/usr/local/libexec/desk-node-control/node-control.py",
+                "/etc/desk-node-control/config.json",
+                "wifi-recovery",
+                action,
+                &attempt.boot,
+                &attempt.id,
+                reason,
+            ],
+            9.,
+        )
+        .is_some_and(|reply| reply.trim() == "ok")
+}
+
+fn recover(
+    commands: &impl Commands,
+    root: &Path,
+    ledger: &Path,
+    sample: &Sample,
+    wall: f64,
+    uptime: f64,
+    emit: impl Fn(&str),
+) -> io::Result<()> {
+    if sample.boot.len() != 36 {
+        return Ok(());
+    }
+    match fs::read(ledger) {
+        Ok(raw) => {
+            let mut previous: RecoveryAttempt = serde_json::from_slice(&raw)?;
+            match previous.phase {
+                RecoveryPhase::Preparing => {
+                    let action = if previous.boot == sample.boot {
+                        "cancel"
+                    } else {
+                        "complete"
+                    };
+                    if peer_recovery(commands, action, &previous, "") {
+                        fs::remove_file(ledger)?;
+                    }
+                    return Ok(());
+                }
+                RecoveryPhase::RebootRequested => {
+                    if previous.boot != sample.boot
+                        && peer_recovery(commands, "complete", &previous, "")
+                    {
+                        previous.phase = RecoveryPhase::Complete;
+                        atomic(ledger, &previous, true)?;
+                        emit("event=wifi_recovery_rejoined");
+                    }
+                    return Ok(());
+                }
+                RecoveryPhase::Complete
+                    if wall - previous.wall < 3600.
+                        || (previous.boot != sample.boot && uptime < 3600.) =>
+                {
+                    return Ok(());
+                }
+                RecoveryPhase::Complete => (),
+            }
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+        Err(error) => return Err(error),
+    }
+    let Some(reason) = recovery_reason(sample, uptime) else {
+        return Ok(());
+    };
+    if !uplink_is_down(root) {
+        return Ok(());
+    }
+    let id = read(&root.join("proc/sys/kernel/random/uuid"));
+    if id.len() != 36 {
+        return Ok(());
+    }
+    let mut attempt = RecoveryAttempt {
+        boot: sample.boot.clone(),
+        id,
+        wall,
+        phase: RecoveryPhase::Preparing,
+    };
+    atomic(ledger, &attempt, true)?;
+    if !peer_recovery(commands, "reserve", &attempt, reason) || !uplink_is_down(root) {
+        if peer_recovery(commands, "cancel", &attempt, "") {
+            fs::remove_file(ledger)?;
+        }
+        return Ok(());
+    }
+    attempt.phase = RecoveryPhase::RebootRequested;
+    atomic(ledger, &attempt, true)?;
+    emit(&format!("event=wifi_recovery_reboot reason={reason}"));
+    if commands
+        .run(&["/usr/bin/systemctl", "reboot", "--no-block"], 2.)
+        .is_none()
+    {
+        emit("event=wifi_recovery_reboot_unconfirmed");
+    }
+    Ok(())
+}
+
 fn run() -> Result<(), &'static str> {
+    let started = Instant::now();
     unsafe {
         libc::umask(0o077);
     }
@@ -539,25 +773,40 @@ fn run() -> Result<(), &'static str> {
         }
         return Err("OSError");
     }
-    let commands = SystemCommands(Instant::now() + Duration::from_secs(8));
+    let commands = SystemCommands(started + Duration::from_secs(8));
     let uptime = clock(libc::CLOCK_BOOTTIME).map_err(|_| "OSError")?;
     let now = clock(libc::CLOCK_MONOTONIC).map_err(|_| "OSError")?;
     let wall = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|_| "OSError")?
         .as_secs_f64();
-    observe(
+    let persistent = Path::new("/var/lib/desk-wifi-watch");
+    let sample = observe(
         &config,
         &commands,
         Path::new("/"),
         Path::new("/run/desk-wifi-watch"),
-        Path::new("/var/lib/desk-wifi-watch"),
+        persistent,
         now,
         wall,
         uptime,
         |event| println!("{event}"),
     )
-    .map_err(|_| "OSError")
+    .map_err(|_| "OSError")?;
+    if config.recovery {
+        let commands = SystemCommands(started + Duration::from_secs(18));
+        recover(
+            &commands,
+            Path::new("/"),
+            &persistent.join("recovery.json"),
+            &sample,
+            wall,
+            uptime,
+            |event| println!("{event}"),
+        )
+        .map_err(|_| "RecoveryStateError")?;
+    }
+    Ok(())
 }
 
 fn main() {
@@ -570,6 +819,150 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::RefCell;
+
+    const BOOT: &str = "12345678-1234-1234-1234-123456789abc";
+    const NEW_BOOT: &str = "22345678-1234-1234-1234-123456789abc";
+
+    fn failed_sample() -> Sample {
+        serde_json::from_value(json!({
+            "version": 1, "boot": BOOT, "mono": 905, "wall": 12000,
+            "emitted": 800, "start": 604, "kernel_wall": 12000,
+            "fails": 3, "stall": 3, "outage": true, "class": "wlan_path_down",
+            "rx": null, "assoc_no_data": false
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn recovery_requires_a_confirmed_failure_and_current_boot_evidence() {
+        let mut sample = failed_sample();
+        assert_eq!(recovery_reason(&sample, 905.), None);
+        let mut evidence = RecoveryObservation::default();
+        evidence.kernel("AICWFDBG cmd timed-out");
+        sample.recovery = Some(evidence);
+        assert_eq!(recovery_reason(&sample, 905.), None);
+        sample
+            .recovery
+            .as_mut()
+            .unwrap()
+            .kernel("wlan error reset flow.");
+        assert_eq!(recovery_reason(&sample, 600.), None);
+        assert_eq!(recovery_reason(&sample, 905.), Some("driver_crash"));
+        sample.outage = false;
+        assert_eq!(recovery_reason(&sample, 905.), None);
+        sample.outage = true;
+        let mut evidence = RecoveryObservation::default();
+        evidence.kernel("AICWFDBG(LOGERROR) CMD QUEUE CRASHED");
+        sample.recovery = Some(evidence);
+        assert_eq!(recovery_reason(&sample, 905.), Some("driver_crash"));
+    }
+
+    #[test]
+    fn recovery_requires_more_than_five_continuous_minutes_in_path_down() {
+        let mut sample = failed_sample();
+        sample.recovery = Some(RecoveryObservation {
+            path_down_since: Some(605.),
+            ..Default::default()
+        });
+        assert_eq!(recovery_reason(&sample, 905.), None);
+        sample.mono += 1.;
+        assert_eq!(recovery_reason(&sample, 906.), Some("wlan_path_down"));
+        sample.class_name = "isolated".into();
+        assert_eq!(recovery_reason(&sample, 906.), None);
+        sample.class_name = "wlan_path_down".into();
+        sample.recovery.as_mut().unwrap().path_down_since = Some(400.);
+        assert_eq!(recovery_reason(&sample, 906.), None);
+    }
+
+    struct RecoveryCommands<'a> {
+        ledger: &'a Path,
+        reserved: bool,
+        steps: &'a RefCell<Vec<String>>,
+    }
+
+    impl Commands for RecoveryCommands<'_> {
+        fn run(&self, args: &[&str], _: f64) -> Option<String> {
+            if args[0] == "/usr/bin/python3" {
+                let action = args[4];
+                self.steps.borrow_mut().push(action.into());
+                if action == "reserve" && !self.reserved {
+                    return None;
+                }
+                return Some("ok".into());
+            }
+            assert_eq!(args, ["/usr/bin/systemctl", "reboot", "--no-block"]);
+            let saved: RecoveryAttempt = serde_json::from_str(&read(self.ledger)).unwrap();
+            assert!(saved.phase == RecoveryPhase::RebootRequested);
+            self.steps.borrow_mut().push("reboot".into());
+            Some(String::new())
+        }
+
+        fn pings(&self, _: &[(&str, &str)]) -> Vec<bool> {
+            panic!("recovery must reuse the published gateway sample")
+        }
+    }
+
+    #[test]
+    fn recovery_orders_votes_cooldown_journal_and_reboot() {
+        let root = std::env::temp_dir().join(format!("desk-recovery-{}", std::process::id()));
+        fs::create_dir_all(root.join("proc/sys/kernel/random")).unwrap();
+        fs::create_dir_all(root.join("run/desk-uplink")).unwrap();
+        fs::write(root.join("proc/uptime"), "905 0").unwrap();
+        fs::write(root.join("proc/sys/kernel/random/uuid"), NEW_BOOT).unwrap();
+        let path = root.join("run/desk-uplink/local");
+        let ledger = root.join("recovery.json");
+        let steps = RefCell::new(Vec::new());
+        let mut commands = RecoveryCommands {
+            ledger: &ledger,
+            reserved: false,
+            steps: &steps,
+        };
+        let mut sample = failed_sample();
+        sample.recovery = Some(RecoveryObservation {
+            queue_crash: true,
+            ..Default::default()
+        });
+        let check = |commands: &RecoveryCommands, sample: &Sample, wall, uptime| {
+            recover(commands, &root, &ledger, sample, wall, uptime, |event| {
+                steps.borrow_mut().push(event.into())
+            })
+            .unwrap();
+        };
+
+        fs::write(&path, "down 899.9").unwrap();
+        check(&commands, &sample, 12000., 905.);
+        assert!(steps.borrow().is_empty());
+        fs::write(&path, "down 900").unwrap();
+        check(&commands, &sample, 12000., 905.);
+        assert_eq!(*steps.borrow(), ["reserve", "cancel"]);
+        assert!(!ledger.exists());
+        steps.borrow_mut().clear();
+
+        commands.reserved = true;
+        check(&commands, &sample, 12000., 905.);
+        check(&commands, &sample, 12030., 935.);
+        assert_eq!(
+            *steps.borrow(),
+            [
+                "reserve",
+                "event=wifi_recovery_reboot reason=driver_crash",
+                "reboot"
+            ]
+        );
+        sample.boot = NEW_BOOT.into();
+        check(&commands, &sample, 12060., 20.);
+        assert!(steps
+            .borrow()
+            .ends_with(&["complete".into(), "event=wifi_recovery_rejoined".into()]));
+        steps.borrow_mut().clear();
+        check(&commands, &sample, 15599., 3600.);
+        check(&commands, &sample, 15600., 3599.);
+        assert!(steps.borrow().is_empty());
+        check(&commands, &sample, 15600., 3600.);
+        assert_eq!(steps.borrow().last().map(String::as_str), Some("reboot"));
+        fs::remove_dir_all(root).unwrap();
+    }
 
     struct FixtureCommands(bool, Vec<bool>);
     impl Commands for FixtureCommands {

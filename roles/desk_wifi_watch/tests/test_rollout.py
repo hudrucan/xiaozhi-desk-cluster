@@ -95,6 +95,9 @@ if 'start' in args and 'desk-wifi-watch.service' in args:
             config=json.loads((self.directory/node/'etc/desk-wifi-watch.json').read_text())
             self.assertEqual(len(config['management_peers']),2)
             self.assertNotIn('192.168.1.'+str(101+NODES.index(node)),config['management_peers'])
+            self.assertFalse(config['recovery'])
+            unit = self.directory / node / 'etc/systemd/system/desk-wifi-watch.service'
+            self.assertIn('MemoryMax=32M\n', unit.read_text())
         result=self.run_play()
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)
         for node in NODES: self.assertRegex(result.stdout,node+r'\s+:.*changed=1')  # enable/start is represented by a command stub
@@ -102,6 +105,8 @@ if 'start' in args and 'desk-wifi-watch.service' in args:
             for directory in ('var/lib/desk-wifi-watch','run/desk-wifi-watch'):
                 path=self.directory/node/directory; path.mkdir(parents=True)
                 (path/'state.json').write_text('{}')
+        retained = self.directory / NODES[0] / 'var/lib/desk-wifi-watch/recovery.json'
+        retained.write_text('{"phase":"RebootRequested"}')
         before=len(self.read_events())
         result=self.run_play('absent')
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)
@@ -111,8 +116,10 @@ if 'start' in args and 'desk-wifi-watch.service' in args:
             self.assertIn('stopped',events[NODES.index(node)*3][2])
             for path in ('etc/systemd/system/desk-wifi-watch.timer','etc/systemd/system/desk-wifi-watch.service',
                          'etc/desk-wifi-watch.json','usr/local/libexec/desk-wifi-watch.py',
-                         'var/lib/desk-wifi-watch','run/desk-wifi-watch'):
+                         'var/lib/desk-wifi-watch/state.json','run/desk-wifi-watch'):
                 self.assertFalse((self.directory/node/path).exists())
+        self.assertTrue(retained.is_file())
+        self.assertFalse((self.directory/NODES[1]/'var/lib/desk-wifi-watch').exists())
         result=self.run_play('absent')
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)
         self.assertEqual(self.read_events()[before:],events)
@@ -129,7 +136,7 @@ if 'start' in args and 'desk-wifi-watch.service' in args:
     def test_unit_limits_and_absent_stop_before_delete(self):
         unit=(ROLE/'templates/desk-wifi-watch.service.j2').read_text()
         for setting in ('Type=oneshot','TimeoutStartSec=20s','Nice=19','IOSchedulingClass=idle',
-                        'CPUQuota=30%','MemoryMax=32M','TasksMax=32','PrivateTmp=yes','ProtectSystem=strict',
+                        'CPUQuota=30%','TasksMax=32','PrivateTmp=yes','ProtectSystem=strict',
                         'ReadWritePaths=/var/lib/desk-wifi-watch /run/desk-wifi-watch','NoNewPrivileges=yes',
                         'CapabilityBoundingSet=CAP_NET_RAW','User=root','SyslogIdentifier=desk-wifi-watch',
                         'RuntimeDirectoryPreserve=yes','StateDirectoryMode=0700','RuntimeDirectoryMode=0700'):
@@ -139,11 +146,12 @@ if 'start' in args and 'desk-wifi-watch.service' in args:
         absent=yaml.safe_load((ROLE/'tasks/absent.yml').read_text())
         self.assertEqual(absent[1]['ansible.builtin.systemd_service']['state'],'stopped')
         self.assertFalse(absent[1]['ansible.builtin.systemd_service']['enabled'])
-        self.assertEqual(absent[2]['ansible.builtin.file']['state'],'absent')
+        self.assertEqual(absent[3]['ansible.builtin.file']['state'],'absent')
         source=(ROLE/'files/desk-wifi-watch.py').read_text()
         self.assertIn('fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)',source)
         self.assertNotIn('desk_wifi_watch_recovery',source)
         self.assertFalse(yaml.safe_load((ROLE/'defaults/main.yml').read_text())['desk_wifi_watch_recovery'])
+        self.assertIn("'recovery': desk_wifi_watch_recovery", (ROLE/'templates/config.json.j2').read_text())
 
 
 if __name__=='__main__': unittest.main()

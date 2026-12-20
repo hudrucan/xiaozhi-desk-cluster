@@ -4,6 +4,8 @@
     that:
       - desk_wifi_watch_state in ['present', 'absent']
       - desk_wifi_watch_recovery is boolean
+      - not desk_wifi_watch_recovery or (desk_wifi_watch_native_enabled | default(false) | bool)
+      - not desk_wifi_watch_recovery or (desk_node_control_enabled | default(false) | bool)
 - name: Install the observer
   ansible.builtin.import_tasks: present.yml
   when: desk_wifi_watch_state == 'present'

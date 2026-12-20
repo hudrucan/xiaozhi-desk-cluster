@@ -9,6 +9,7 @@ from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import hmac
+from http.client import HTTPConnection, HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import ipaddress
 import json
@@ -38,6 +39,8 @@ HISTORY_TERMINAL = frozenset(('rejoined', 'resumed'))
 HISTORY_ORDER = ('accepted', 'draining', 'releasing_vips', 'maintenance', 'rebooting',
     'offline', 'starting', 'services_ready', 'configuration_synced', 'recovering',
     'needs_attention', 'resumed', 'rejoined')
+WIFI_ROUTE = '/peer/wifi-recovery/'
+WIFI_REASONS = ('driver_crash', 'wlan_path_down')
 
 
 class Failure(Exception):
@@ -51,6 +54,45 @@ def encode(value):
 
 def boot_id():
     return Path(BOOT_PATH).read_text().strip()
+
+
+def wifi_id(value):
+    return (isinstance(value, str) and len(value) == 36
+            and all(c in '0123456789abcdef-' for c in value))
+
+
+def wifi_sample():
+    """A positive or negative observation expires after two missed Go checks."""
+    try:
+        uptime = float(Path('/proc/uptime').read_text().split()[0])
+        state, sampled = Path('/run/desk-uplink/local').read_text().split()
+        if state in ('up', 'down') and 0 <= uptime - float(sampled) <= 5:
+            return state, uptime
+    except (OSError, ValueError, IndexError):
+        pass
+    return None, 0
+
+
+def signature(key, path, raw, stamp, nonce):
+    return hmac.new(key, path.encode() + b'\n' + stamp.encode() + b'\n' + nonce.encode() + b'\n' + raw, hashlib.sha256).hexdigest()
+
+
+def send_peer(opener, key, private, port, path, value, timeout):
+    raw, stamp, nonce = encode(value), str(int(time.time())), secrets.token_hex(16)
+    headers = {'Content-Type': 'application/json', 'X-Desk-Time': stamp, 'X-Desk-Nonce': nonce,
+               'X-Desk-Signature': signature(key, path, raw, stamp, nonce)}
+    url = f"http://{private}:{port}{path}"
+    try:
+        with opener.open(Request(url, data=raw, headers=headers, method='POST'), timeout=timeout) as response:
+            data = response.read(MAX_BODY + 1)
+            if len(data) > MAX_BODY: raise ValueError()
+            reply = json.loads(data)
+            if not isinstance(reply, dict): raise ValueError()
+            return reply
+    except HTTPError as error:
+        raise Failure(error.code if error.code in (409, 412, 503) else 503, 'Peer did not accept the operation') from None
+    except (OSError, ValueError):
+        raise Failure(503, 'Peer is unavailable') from None
 
 
 def dns_ready(host, port):
@@ -107,7 +149,8 @@ class Control:
         self.nonces = {}
         self.cached_health = (0, None)
         self.opener = build_opener(ProxyHandler({}))
-        self.state = {'lease': None, 'executed': None, 'completed': None, 'maintenance': None, 'history': []}
+        self.state = {'lease': None, 'executed': None, 'completed': None, 'maintenance': None, 'history': [],
+                      'wifi_hold': None}
         if self.path.exists():
             try:
                 value = json.loads(self.path.read_text())
@@ -190,7 +233,8 @@ class Control:
         temporary = self.path.with_suffix('.tmp')
         with temporary.open('w') as stream:
             os.chmod(temporary, 0o600)
-            json.dump(self.state, stream)
+            json.dump({key: value for key, value in self.state.items()
+                       if key != 'wifi_hold' or value is not None}, stream)
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temporary, self.path)
@@ -249,7 +293,7 @@ class Control:
         return result
 
     def signature(self, path, raw, stamp, nonce):
-        return hmac.new(self.key, path.encode() + b'\n' + stamp.encode() + b'\n' + nonce.encode() + b'\n' + raw, hashlib.sha256).hexdigest()
+        return signature(self.key, path, raw, stamp, nonce)
 
     def authenticate(self, path, raw, headers):
         stamp, nonce, signature = (headers.get(k, '') for k in ('X-Desk-Time', 'X-Desk-Nonce', 'X-Desk-Signature'))
@@ -267,22 +311,82 @@ class Control:
     def peer(self, node, path, value):
         if node == self.node:
             return self.peer_action(path, value)
-        raw, stamp, nonce = encode(value), str(int(time.time())), secrets.token_hex(16)
-        headers = {'Content-Type': 'application/json', 'X-Desk-Time': stamp, 'X-Desk-Nonce': nonce,
-                   'X-Desk-Signature': self.signature(path, raw, stamp, nonce)}
-        url = f"http://{self.members[node]['private']}:{self.config['port']}{path}"
         timeout = 4
         if path.startswith('/peer/xiaozhi-power/'):
             timeout = 14 if path.endswith('/apply') else 2
+        return send_peer(self.opener, self.key, self.members[node]['private'],
+                         self.config['port'], path, value, timeout)
+
+    def wifi_action(self, action, value, source):
+        if action != 'release' and not self.config.get('wifi_recovery_enabled'):
+            raise Failure(404, 'Wi-Fi recovery is disabled')
+        if action == 'status' and value == {}:
+            state, _ = wifi_sample()
+            return {'node': self.node, 'uplink': state}
+        candidate = value.get('node')
+        boot, attempt = value.get('boot'), value.get('attempt')
+        if (not isinstance(candidate, str) or candidate not in self.members
+                or self.members[candidate]['private'] != source
+                or not wifi_id(boot) or not wifi_id(attempt)):
+            raise Failure(403, 'Invalid Wi-Fi recovery owner')
+        owner = {'node': candidate, 'boot': boot, 'attempt': attempt}
+        if action == 'reserve' and value == owner:
+            if candidate == self.node:
+                uplink, uptime = wifi_sample()
+                if boot != boot_id() or uplink != 'down' or uptime <= 600:
+                    raise Failure(412, 'Local WLAN or boot eligibility changed')
+            with self.lock:
+                hold = self.state['wifi_hold']
+                if (self.active() or self.state['maintenance']
+                        or (hold is not None and hold != owner)):
+                    raise Failure(409, 'Another node operation has the lock')
+                self.state['wifi_hold'] = owner
+                try:
+                    self.save()
+                except OSError:
+                    # Keep the vote in memory on an ambiguous disk failure.
+                    # A retry must persist it again before receiving an acknowledgement.
+                    raise Failure(503, 'Could not persist Wi-Fi recovery lock') from None
+            return {'held': True}
+        if action == 'release' and value == owner:
+            with self.lock:
+                if self.state['wifi_hold'] == owner:
+                    self.state['wifi_hold'] = None
+                    try:
+                        self.save()
+                    except OSError:
+                        self.state['wifi_hold'] = owner
+                        raise Failure(503, 'Could not release Wi-Fi recovery lock') from None
+            return {'released': True}
+        if action == 'notify' and set(value) == {*owner, 'reason'} and value['reason'] in WIFI_REASONS:
+            with self.lock:
+                if self.state['wifi_hold'] != owner:
+                    raise Failure(409, 'The Wi-Fi recovery lock is missing')
+            if candidate == self.node or wifi_sample()[0] != 'up':
+                raise Failure(412, 'Notification requires a survivor with a fresh uplink')
+            self.notify_wifi_recovery(candidate, value['reason'])
+            return {'notified': True}
+        raise Failure(400, 'Invalid Wi-Fi recovery request')
+
+    def notify_wifi_recovery(self, candidate, reason):
+        token = self.config.get('wifi_recovery_ntfy_token')
+        if not token:
+            raise Failure(503, 'Wi-Fi recovery publisher unavailable')
+        conn = HTTPConnection(self.members[self.node]['private'], 2588, timeout=2)
         try:
-            with self.opener.open(Request(url, data=raw, headers=headers, method='POST'), timeout=timeout) as response:
-                data = response.read(MAX_BODY + 1)
-                if len(data) > MAX_BODY: raise ValueError()
-                return json.loads(data)
-        except HTTPError as error:
-            raise Failure(error.code if error.code in (409, 412, 503) else 503, 'Peer did not accept the operation') from None
-        except (OSError, ValueError):
-            raise Failure(503, 'Peer is unavailable') from None
+            conn.request('POST', '/desk-events', f'{candidate} is rebooting after a Wi-Fi failure ({reason}).', {
+                'Authorization': 'Bearer ' + token,
+                'Title': 'Desk Wi-Fi recovery',
+                'Content-Type': 'text/plain; charset=utf-8',
+            })
+            with conn.getresponse() as response:
+                if 200 <= response.status < 300:
+                    return
+        except (OSError, HTTPException):
+            pass
+        finally:
+            conn.close()
+        raise Failure(503, 'Wi-Fi recovery notification was not confirmed')
 
     def views(self):
         def one(node):
@@ -478,7 +582,7 @@ class Control:
             if value['node'] == self.node: raise Failure(400, 'Target cannot hold a survivor lease')
             with self.lock:
                 current = self.active()
-                if current is not None and current != value:
+                if self.state['wifi_hold'] is not None or (current is not None and current != value):
                     raise Failure(409, 'Another operation holds this node')
                 self.state['lease'] = value
                 self.save()
@@ -491,6 +595,8 @@ class Control:
             if view.get('lease') != value or not view.get('ready'):
                 raise Failure(412, 'Both survivors must hold the same operation and remain healthy')
         with self.lock:
+            if self.state['wifi_hold'] is not None:
+                raise Failure(409, 'Wi-Fi recovery holds this node')
             if self.state['executed'] and self.state['executed']['id'] == value['id']:
                 raise Failure(409, 'Reboot was already scheduled')
             self.state['executed'] = value
@@ -795,7 +901,11 @@ class Handler(BaseHTTPRequestHandler):
                 control.authenticate(self.path, raw, self.headers)
                 value = json.loads(raw)
                 if not isinstance(value, dict): raise Failure(400, 'Invalid body')
-                self.respond(200, control.peer_action(self.path, value)); return
+                if self.path.startswith(WIFI_ROUTE):
+                    result = control.wifi_action(self.path.removeprefix(WIFI_ROUTE), value, self.client_address[0])
+                else:
+                    result = control.peer_action(self.path, value)
+                self.respond(200, result); return
             host = control.config['public_host']
             origin = same_origin(self.headers, host)
             if is_power:
@@ -825,11 +935,16 @@ class Handler(BaseHTTPRequestHandler):
 def load_config(path):
     value = json.loads(Path(path).read_text())
     required = {'node', 'port', 'members', 'key', 'public_host', 'dashboard_port', 'dns_port', 'nats_port'}
-    if (not required <= set(value) <= required | {'xiaozhi_power_enabled', 'power_ntfy_token'}
+    if (not required <= set(value) <= required | {'xiaozhi_power_enabled', 'power_ntfy_token', 'wifi_recovery_enabled', 'wifi_recovery_ntfy_token'}
             or type(value.get('xiaozhi_power_enabled', False)) is not bool
             or not isinstance(value.get('power_ntfy_token', ''), str)
             or (value.get('power_ntfy_token') and (len(value['power_ntfy_token']) != 32
                 or not value['power_ntfy_token'].isascii() or not value['power_ntfy_token'].isalnum()))
+            or type(value.get('wifi_recovery_enabled', False)) is not bool
+            or not isinstance(value.get('wifi_recovery_ntfy_token', ''), str)
+            or (value.get('wifi_recovery_enabled') and (
+                len(value.get('wifi_recovery_ntfy_token', '')) != 32
+                or not value['wifi_recovery_ntfy_token'].isascii() or not value['wifi_recovery_ntfy_token'].isalnum()))
             or len(value['members']) != 3 or len(bytes.fromhex(value['key'])) != 32
             or not ipaddress.ip_address(value['public_host']).is_private): raise ValueError('Invalid node operation config')
     members = value['members']
@@ -841,9 +956,74 @@ def load_config(path):
     return value
 
 
+def coordinate_wifi_recovery(config, action, boot, attempt, reason, call, observe=wifi_sample, current_boot=boot_id):
+    """Hold three durable votes. A partial transaction cannot authorize a reboot."""
+    node = config['node']
+    members = sorted(m['id'] for m in config['members'])
+    survivors = [m for m in members if m != node]
+    owner = {'node': node, 'boot': boot, 'attempt': attempt}
+
+    def release():
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            return all(list(pool.map(lambda m: request(m, 'release', owner).get('released') is True, members)))
+
+    def request(member, path, payload):
+        try:
+            return call(member, path, payload)
+        except Failure:
+            return {}
+
+    def witnesses():
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            reports = list(pool.map(lambda m: request(m, 'status', {}), survivors))
+        if any(report.get('node') != member for member, report in zip(survivors, reports)):
+            return []
+        return [m for m, report in zip(survivors, reports) if report.get('uplink') == 'up']
+
+    actual_boot = current_boot()
+    if action == 'complete':
+        return boot != actual_boot and observe()[0] == 'up' and release()
+    if action == 'cancel':
+        return boot == actual_boot and release()
+    if action != 'reserve' or reason not in WIFI_REASONS or boot != actual_boot:
+        return False
+    if not config.get('wifi_recovery_enabled') or not witnesses():
+        return False
+    if any(request(m, 'reserve', owner).get('held') is not True for m in members):
+        release()
+        return False
+    state, uptime = observe()
+    if state == 'down' and uptime > 600:
+        ready = witnesses()
+        if ready and request(ready[0], 'notify', {**owner, 'reason': reason}).get('notified') is True:
+            return True
+    release()
+    return False
+
+
+def wifi_recovery_client(config, action, boot, attempt, reason=''):
+    peers = {m['id']: m['private'] for m in config['members']}
+    key = bytes.fromhex(config['key'])
+    opener = build_opener(ProxyHandler({}))
+
+    def call(member, operation, payload):
+        timeout = 3 if operation == 'notify' else 0.8
+        return send_peer(opener, key, peers[member], config['port'],
+                         WIFI_ROUTE + operation, payload, timeout)
+
+    return coordinate_wifi_recovery(config, action, boot, attempt, reason, call)
+
+
 def main():
     import sys
     config = load_config(sys.argv[1])
+    if len(sys.argv) > 2:
+        if not (6 <= len(sys.argv) <= 7 and sys.argv[2] == 'wifi-recovery'):
+            sys.exit(2)
+        if wifi_recovery_client(config, *sys.argv[3:]):
+            print('ok')
+            return
+        sys.exit(1)
     control = Control(config, '/var/lib/desk-node-control/state.json')
     host = control.members[control.node]['private']
     server = ThreadingHTTPServer((host, config['port']), Handler)

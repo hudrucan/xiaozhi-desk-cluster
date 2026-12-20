@@ -1,5 +1,5 @@
 ---
-- name: Manage the observation-only Wi-Fi monitor one node at a time
+- name: Manage the Wi-Fi observer one node at a time
   hosts: deskboxes
   become: true
   gather_facts: false

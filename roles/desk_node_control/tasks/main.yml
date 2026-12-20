@@ -11,19 +11,28 @@
         that:
           - desk_xiaozhi_power_enabled is boolean
           - desk_xiaozhi_power_enabled or not desk_xiaozhi_power_gate.stat.exists
-    - name: Load the scoped Xiaozhi Power publisher from the ignored publisher file
+    - name: Load only the configured integrations' scoped publishers
       ansible.builtin.set_fact:
-        xiaozhi_power_publishers: "{{ lookup('ansible.builtin.file', desk_repo_root + '/secret/ntfy/publishers.json') | from_json }}"
-      when: desk_xiaozhi_power_enabled
+        node_control_publishers: "{{ lookup('ansible.builtin.file', desk_repo_root + '/secret/ntfy/publishers.json') | from_json }}"
+      when: desk_xiaozhi_power_enabled or (desk_wifi_watch_recovery | default(false) | bool)
       no_log: true
     - name: Require a dedicated Xiaozhi Power token
       ansible.builtin.assert:
         that:
-          - xiaozhi_power_publishers.xiaozhi_power is defined
-          - xiaozhi_power_publishers.xiaozhi_power is string
-          - xiaozhi_power_publishers.xiaozhi_power is match('^[A-Za-z0-9]{32}$')
-          - xiaozhi_power_publishers.values() | select('equalto', xiaozhi_power_publishers.xiaozhi_power) | list | length == 1
+          - node_control_publishers.xiaozhi_power is defined
+          - node_control_publishers.xiaozhi_power is string
+          - node_control_publishers.xiaozhi_power is match('^[A-Za-z0-9]{32}$')
+          - node_control_publishers.values() | select('equalto', node_control_publishers.xiaozhi_power) | list | length == 1
       when: desk_xiaozhi_power_enabled
+      no_log: true
+    - name: Require a dedicated Wi-Fi recovery publisher
+      ansible.builtin.assert:
+        that:
+          - node_control_publishers.wifi_recovery is defined
+          - node_control_publishers.wifi_recovery is string
+          - node_control_publishers.wifi_recovery is match('^[A-Za-z0-9]{32}$')
+          - node_control_publishers.values() | select('equalto', node_control_publishers.wifi_recovery) | list | length == 1
+      when: desk_wifi_watch_recovery | default(false) | bool
       no_log: true
     - name: Create ignored controller action-key directory
       ansible.builtin.file:

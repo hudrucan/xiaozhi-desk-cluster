@@ -1,1 +1,19 @@
-{{ {'node': inventory_hostname, 'port': desk_node_control_port, 'members': dashboard_members, 'key': node_control_key, 'public_host': node_control_public_host.stdout, 'dashboard_port': desk_dashboard_port, 'xiaozhi_power_enabled': desk_xiaozhi_power_enabled, 'power_ntfy_token': xiaozhi_power_publishers.xiaozhi_power if desk_xiaozhi_power_enabled else '', 'dns_port': desk_dns_test_port | default(5353), 'nats_port': nats_monitor_port | default(8222)} | to_nice_json }}
+{% set config = {
+  'node': inventory_hostname,
+  'port': desk_node_control_port,
+  'members': dashboard_members,
+  'key': node_control_key,
+  'public_host': node_control_public_host.stdout,
+  'dashboard_port': desk_dashboard_port,
+  'xiaozhi_power_enabled': desk_xiaozhi_power_enabled,
+  'power_ntfy_token': node_control_publishers.xiaozhi_power if desk_xiaozhi_power_enabled else '',
+  'dns_port': desk_dns_test_port | default(5353),
+  'nats_port': nats_monitor_port | default(8222)
+} %}
+{% if desk_wifi_watch_recovery | default(false) | bool %}
+{% set config = config | combine({
+  'wifi_recovery_enabled': true,
+  'wifi_recovery_ntfy_token': node_control_publishers.wifi_recovery
+}) %}
+{% endif %}
+{{ config | to_nice_json }}

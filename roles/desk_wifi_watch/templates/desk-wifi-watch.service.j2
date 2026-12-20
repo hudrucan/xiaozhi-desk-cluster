@@ -1,5 +1,5 @@
 [Unit]
-Description=Observe Wi-Fi connectivity without changing networking
+Description=Observe Wi-Fi connectivity{% if desk_wifi_watch_recovery %} and coordinate reboot recovery{% endif %}
 After=NetworkManager.service
 
 [Service]
@@ -10,7 +10,7 @@ User=root
 Nice=19
 IOSchedulingClass=idle
 CPUQuota=30%
-MemoryMax=32M
+MemoryMax={{ '64M' if desk_wifi_watch_recovery else '32M' }}
 TasksMax=32
 PrivateTmp=yes
 ProtectSystem=strict
