@@ -23,7 +23,7 @@ setRingBuffersSize(1000)
 newServer({address="{{ addresses.private }}:5443", tls="openssl", caStore="/etc/desk-dns/backend/peer.crt", subjectName="dns-backend.desk.cluster", dohPath="/dns-query", addXForwardedHeaders=true,
 {% else %}
 newServer({address="{{ addresses.private }}:{{ desk_dns_backend_port }}",
-{% endif %} name="{{ node }}", source="{{ cluster_ip }}", weight=1, checkName="health.desk-dns.test.", checkType="A", mustResolve=true, checkInterval=2, checkTimeout=1000, maxCheckFailures=2, rise=3})
+{% endif %} name="{{ node }}", source="{{ cluster_ip }}", weight=1, checkName="health.desk-dns.test.", checkType="A", mustResolve=true, checkInterval={% if desk_dns_client_identity_enabled | default(false) and desk_wifi_uplink_gateway | default('') %}1{% else %}2{% endif %}, checkTimeout=1000, maxCheckFailures=2, rise=3})
 {% endfor %}
 -- No frontend packet cache: every eligible query reaches one of the AGH nodes.
 

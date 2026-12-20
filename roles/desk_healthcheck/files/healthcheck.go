@@ -3,15 +3,19 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/binary"
 	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"io"
 	"net"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -21,6 +25,53 @@ import (
 const maxStats = 1024 * 1024
 
 var unavailable = errors.New("healthcheck unavailable")
+
+const uplinkDirectory = "/run/desk-uplink"
+
+func gatewayUp(gateway string) bool {
+	if ip := net.ParseIP(gateway); ip == nil || ip.To4() == nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 600*time.Millisecond)
+	defer cancel()
+	return exec.CommandContext(ctx, "/usr/bin/ping", "-n", "-I", "wlan0", "-c", "1", "-W", "0.5", gateway).Run() == nil
+}
+
+func writeUplinkFile(directory, name, contents string) error {
+	if err := os.MkdirAll(directory, 0755); err != nil {
+		return err
+	}
+	file, err := os.CreateTemp(directory, ".sample-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	err = file.Chmod(0644)
+	if err == nil {
+		_, err = file.WriteString(contents)
+	}
+	closeErr := file.Close()
+	if err != nil || closeErr != nil {
+		return errors.Join(err, closeErr)
+	}
+	return os.Rename(file.Name(), filepath.Join(directory, name))
+}
+
+func publishUplink(directory string, up bool) error {
+	raw, err := os.ReadFile("/proc/uptime")
+	if err != nil {
+		return err
+	}
+	uptime, _, found := strings.Cut(string(raw), " ")
+	if !found {
+		return unavailable
+	}
+	state := "down"
+	if up {
+		state = "up"
+	}
+	return writeUplinkFile(directory, "local", state+" "+uptime+"\n")
+}
 
 func statsReady(payload []byte, expected []string) bool {
 	if len(payload) == 0 || len(payload) > maxStats || len(expected) != 3 {
@@ -285,11 +336,24 @@ func run(args []string) error {
 	host := flags.String("host", "", "")
 	port := flags.Int("port", 5353, "")
 	state := flags.String("state", "/etc/xiaozhi-ingress.json", "")
+	gateway := flags.String("uplink-gateway", "", "")
 	if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 {
 		return unavailable
 	}
 	switch args[0] {
 	case "ingress":
+		if *gateway != "" {
+			// Keep the existing HAProxy readiness deadline independent of the ping.
+			observed := make(chan error, 1)
+			go func() {
+				observed <- publishUplink(uplinkDirectory, gatewayUp(*gateway))
+			}()
+			err := ingressReady(*socket, strings.Split(*nodes, ","))
+			if observationErr := <-observed; observationErr != nil {
+				fmt.Fprintln(os.Stderr, "desk-healthcheck uplink:", observationErr)
+			}
+			return err
+		}
 		return ingressReady(*socket, strings.Split(*nodes, ","))
 	case "dns":
 		if err := dnsExchange(*host, *port, false); err != nil {

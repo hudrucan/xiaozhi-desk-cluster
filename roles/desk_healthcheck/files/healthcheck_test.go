@@ -5,7 +5,9 @@ import (
 	"encoding/binary"
 	"io"
 	"net"
+	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -191,5 +193,36 @@ func BenchmarkIngressStats(b *testing.B) {
 		if !statsReady(payload, members) {
 			b.Fatal("healthy stats rejected")
 		}
+	}
+}
+
+func TestPublishUplinkReplacesReadableBootLocalSample(t *testing.T) {
+	directory := filepath.Join(t.TempDir(), "uplink")
+	for _, sample := range []struct {
+		up   bool
+		want string
+	}{{true, "up"}, {false, "down"}, {true, "up"}} {
+		if err := publishUplink(directory, sample.up); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(directory, "local")
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fields := strings.Fields(string(data))
+		if len(fields) != 2 || fields[0] != sample.want {
+			t.Fatalf("sample = %q", data)
+		}
+		if _, err := strconv.ParseFloat(fields[1], 64); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Stat(path)
+		if err != nil || info.Mode().Perm() != 0644 {
+			t.Fatalf("sample permissions: %v %v", info, err)
+		}
+	}
+	if gatewayUp("127.0.0.1;example") {
+		t.Fatal("invalid gateway accepted")
 	}
 }

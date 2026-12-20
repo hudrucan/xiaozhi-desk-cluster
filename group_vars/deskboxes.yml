@@ -28,6 +28,8 @@ desk_monitoring_sync_source: deskb1x
 
 # Native readiness probes retain the existing checks and VRRP timing.
 desk_healthcheck_native_enabled: true
+# Reuse the ingress check to sample the WLAN default gateway once per 2 seconds.
+desk_wifi_uplink_gateway: 192.168.1.1
 # Resident Rust daemons replace short Python timers (Task 55).
 desk_peer_arp_native_enabled: true
 desk_wifi_watch_native_enabled: true

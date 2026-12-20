@@ -52,3 +52,29 @@ disabling the flag renders the original Python commands in those normal playbook
 GO111MODULE=off go test -ldflags=-linkmode=external roles/desk_healthcheck/files/healthcheck.go roles/desk_healthcheck/files/healthcheck_test.go
 python3 -m unittest discover -s roles/desk_healthcheck/tests -p 'test_*.py'
 ```
+
+## WLAN gateway signal for DNS
+
+On the three mesh DoH nodes, the existing two-second ingress readiness script
+also pings the configured gateway via `wlan0`. The ping runs concurrently with
+the existing HAProxy readiness check and has a 600 ms process deadline. It
+writes the latest observation atomically to `/run/desk-uplink/local`. A
+missing, malformed or more than five-second-old sample is unavailable.
+
+The private DNS proxy returns HTTP 503 for the reserved
+`health.desk-dns.test.` DoH question while the sample is unavailable or down.
+dnsdist uses two failed checks one second apart and three successful checks for
+readmission. Direct AdGuard probes, frontend readiness, status metadata and
+real-client routing keep their existing paths. A gateway ping measures the
+local path to the router. An upstream outage beyond a reachable router is
+outside this signal. The configured emergency pool and DNS VIP election retain
+their existing roles if every backend is down.
+
+For the initial cutover, use `playbooks/cluster/wifi-uplink-dns.yml` with
+`--limit` for each node, placing the DNS VIP owner last. It backs up managed
+configuration, checks the live sample and requires the existing DNS probe to
+reach all three backends before completion. Verify DNS and the cluster panel
+after each node. A temporary gateway ICMP drop during the audit should remove
+only that backend from the VIP owner's pool and restore it after three
+successful checks. Measure withdrawal time, query results and node CPU on the
+same workload before and after rollout.

@@ -1,0 +1,117 @@
+---
+# Use --limit for one node at a time, with the current DNS VIP owner last.
+- name: Connect existing DNS backend checks to the ingress WLAN sample
+  hosts: deskboxes
+  become: true
+  gather_facts: true
+  serial: 1
+  any_errors_fatal: true
+  tasks:
+    - name: Require the supported native mesh DoH configuration
+      ansible.builtin.assert:
+        that:
+          - desk_healthcheck_native_enabled | bool
+          - desk_dns_client_identity_enabled | bool
+          - desk_wifi_uplink_gateway | length > 0
+          - inventory_hostname in groups['desk_dns']
+          - inventory_hostname in groups['xiaozhi_ingress']
+    - name: Install the extended native probe
+      ansible.builtin.include_role:
+        name: desk_healthcheck
+    - name: Install and validate the scoped uplink changes
+      when: not ansible_check_mode
+      block:
+        - name: Add the WLAN sample to the existing ingress check
+          ansible.builtin.replace:
+            path: /etc/keepalived/keepalived.conf
+            regexp: '^(    script "/usr/local/libexec/desk-healthcheck ingress --socket [^ ]+ --nodes [^ "]+)(?: --uplink-gateway [^ "]+)?"$'
+            replace: '\1 --uplink-gateway {{ desk_wifi_uplink_gateway }}"'
+            validate: /usr/sbin/keepalived --config-test -f %s
+            backup: true
+          register: wifi_uplink_ingress
+        - name: Reload the existing ingress checker
+          ansible.builtin.command:
+            argv: [systemctl, kill, --kill-whom=main, --signal=HUP, keepalived]
+          when: wifi_uplink_ingress.changed
+          changed_when: true
+        - name: Require a fresh positive sample from the running ingress check
+          ansible.builtin.command:
+            argv:
+              - /usr/bin/python3
+              - -c
+              - |
+                from pathlib import Path
+                state, sampled = Path('/run/desk-uplink/local').read_text().split()
+                now = float(Path('/proc/uptime').read_text().split()[0])
+                raise SystemExit(0 if state == 'up' and 0 <= now - float(sampled) <= 5 else 1)
+          register: wifi_uplink_sample
+          until: wifi_uplink_sample.rc == 0
+          retries: 6
+          delay: 1
+          changed_when: false
+        - name: Install the DNS backend's read-only WLAN gate
+          ansible.builtin.template:
+            src: "{{ desk_repo_root }}/roles/desk_dns/templates/maintenance-health.lua.j2"
+            dest: /usr/local/libexec/desk-dns/maintenance-health.lua
+            mode: '0644'
+            backup: true
+          register: wifi_uplink_lua
+        - name: Validate and install the DNS backend health route
+          ansible.builtin.template:
+            src: "{{ desk_repo_root }}/roles/desk_dns/templates/backend-haproxy.cfg.j2"
+            dest: /etc/desk-dns/backend-haproxy.cfg
+            mode: '0644'
+            backup: true
+            validate: /usr/sbin/haproxy -c -f %s
+          register: wifi_uplink_backend
+        - name: Bound backend withdrawal time without replacing forwarding policy
+          ansible.builtin.replace:
+            path: /etc/desk-dns/dnsdist.conf
+            regexp: '(checkName="health\.desk-dns\.test\.", checkType="A", mustResolve=true, checkInterval=)2,'
+            replace: '\g<1>1,'
+            backup: true
+            validate: /usr/bin/dnsdist --check-config -C %s
+          register: wifi_uplink_dnsdist
+        - name: Restart changed DNS processes only
+          ansible.builtin.systemd_service:
+            name: "{{ item.name }}"
+            state: restarted
+          loop:
+            - {name: desk-dns-backend, changed: "{{ wifi_uplink_lua.changed or wifi_uplink_backend.changed }}"}
+            - {name: desk-dnsdist, changed: "{{ wifi_uplink_dnsdist.changed }}"}
+          when: item.changed | bool
+        - name: Require existing DNS health, filtering and all backend identities over UDP and TCP
+          ansible.builtin.command:
+            argv: [/usr/bin/python3, /usr/local/libexec/desk-dns/dns-probe.py, balanced, --config, /etc/desk-dns/public.json, --host, "{{ ansible_host }}", --port, '5353']
+          register: wifi_uplink_dns_ready
+          until: wifi_uplink_dns_ready.rc == 0
+          retries: 6
+          delay: 2
+          changed_when: false
+      rescue:
+        - name: Restore each changed configuration
+          ansible.builtin.copy:
+            src: "{{ item.result.backup_file }}"
+            dest: "{{ item.path }}"
+            remote_src: true
+          loop:
+            - {result: "{{ wifi_uplink_lua | default({}) }}", path: /usr/local/libexec/desk-dns/maintenance-health.lua}
+            - {result: "{{ wifi_uplink_backend | default({}) }}", path: /etc/desk-dns/backend-haproxy.cfg}
+            - {result: "{{ wifi_uplink_dnsdist | default({}) }}", path: /etc/desk-dns/dnsdist.conf}
+            - {result: "{{ wifi_uplink_ingress | default({}) }}", path: /etc/keepalived/keepalived.conf}
+          when: item.result.backup_file is defined
+        - name: Resume the previous DNS processes
+          ansible.builtin.systemd_service:
+            name: "{{ item.name }}"
+            state: restarted
+          loop:
+            - {name: desk-dns-backend, changed: "{{ (wifi_uplink_lua | default({})).changed | default(false) or (wifi_uplink_backend | default({})).changed | default(false) }}"}
+            - {name: desk-dnsdist, changed: "{{ (wifi_uplink_dnsdist | default({})).changed | default(false) }}"}
+          when: item.changed | bool
+        - name: Reload the restored ingress checker
+          ansible.builtin.command:
+            argv: [systemctl, kill, --kill-whom=main, --signal=HUP, keepalived]
+          when: (wifi_uplink_ingress | default({})).backup_file is defined
+          changed_when: true
+        - ansible.builtin.fail:
+            msg: DNS uplink rollout did not pass on this node. Its prior configuration was restored.

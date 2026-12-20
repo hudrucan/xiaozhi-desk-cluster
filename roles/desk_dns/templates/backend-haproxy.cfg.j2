@@ -17,6 +17,9 @@ frontend private_dns_backend
     # Only the reserved health question withdraws; real DNS stays available.
     acl dns_health_question req.body,hex,lower -m sub 066865616c7468086465736b2d646e73047465737400
     http-request deny deny_status 503 if dns_query dns_health_question { lua.desk_node_draining -m bool }
+{% if desk_wifi_uplink_gateway | default('') %}
+    http-request deny deny_status 503 if dns_query dns_health_question !{ lua.desk_uplink_up -m bool }
+{% endif %}
     acl peer_api path_beg /desk-observe/control/ /desk-observe/policy/ /desk-observe/ui/
     http-request deny unless dns_query or peer_api
     http-request del-header CF-Connecting-IP

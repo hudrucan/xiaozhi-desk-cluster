@@ -21,3 +21,21 @@ core.register_fetches("desk_node_draining", function(txn)
         and expires ~= nil and expires > now and expires <= now + 660
     return cached
 end)
+{% if desk_wifi_uplink_gateway | default('') %}
+
+-- This file is refreshed by the existing ingress script. A boot-local sample
+-- expires if the observer stops. Monotonic uptime avoids clock corrections.
+core.register_fetches("desk_uplink_up", function(txn)
+    local sample = io.open("/run/desk-uplink/local", "r")
+    if not sample then return false end
+    local raw = sample:read(64) or ""
+    sample:close()
+    local observed = tonumber(raw:match("^up (%d+%.%d+)\n$"))
+    if not observed then return false end
+    local uptime = io.open("/proc/uptime", "r")
+    if not uptime then return false end
+    local now = tonumber((uptime:read(64) or ""):match("^(%d+%.%d+) "))
+    uptime:close()
+    return now ~= nil and now >= observed and now - observed <= 5
+end)
+{% endif %}
