@@ -78,6 +78,14 @@ func observeUplink(gateway string) (bool, int, error) {
 }
 
 func publishUplink(directory string, up bool, uptime string) (int, error) {
+	// keepalived runs scripts under umask 0177; the DNS backend reads these
+	// samples as an unprivileged user, so the directory mode is set explicitly.
+	if err := os.MkdirAll(directory, 0755); err != nil {
+		return 0, err
+	}
+	if err := os.Chmod(directory, 0755); err != nil {
+		return 0, err
+	}
 	failures := 0
 	state := "down"
 	if up {

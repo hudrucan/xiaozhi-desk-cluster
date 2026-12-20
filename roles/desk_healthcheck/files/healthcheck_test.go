@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -305,5 +306,21 @@ func TestUplinkPeersAcceptDistinctIPv4AddressesFromInventory(t *testing.T) {
 		if validUplinkPeers(peers) {
 			t.Fatalf("invalid peers accepted: %v", peers)
 		}
+	}
+}
+
+func TestPublishUplinkDirectoryIgnoresRestrictiveUmask(t *testing.T) {
+	directory := filepath.Join(t.TempDir(), "uplink")
+	old := syscall.Umask(0177)
+	defer syscall.Umask(old)
+	if _, err := publishUplink(directory, true, "100.00"); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0755 {
+		t.Fatalf("directory mode %v, want 0755", info.Mode().Perm())
 	}
 }
