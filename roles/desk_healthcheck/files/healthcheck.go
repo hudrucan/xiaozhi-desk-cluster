@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/binary"
 	"encoding/csv"
 	"encoding/json"
@@ -13,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,6 +30,7 @@ const maxStats = 1024 * 1024
 var unavailable = errors.New("healthcheck unavailable")
 
 const uplinkDirectory = "/run/desk-uplink"
+const vipFaultFile = "/run/desk-wifi-vip-fault"
 
 func gatewayUp(gateway string) bool {
 	if ip := net.ParseIP(gateway); ip == nil || ip.To4() == nil {
@@ -71,6 +75,86 @@ func publishUplink(directory string, up bool) error {
 		state = "up"
 	}
 	return writeUplinkFile(directory, "local", state+" "+uptime+"\n")
+}
+
+func peerGatewayUp(peers []string) bool {
+	if len(peers) != 2 || peers[0] == peers[1] {
+		return false
+	}
+	for _, peer := range peers {
+		if peer != "10.10.10.11" && peer != "10.10.10.12" && peer != "10.10.10.13" {
+			return false
+		}
+	}
+	pem, err := os.ReadFile("/etc/desk-dns/backend/peer.crt")
+	roots := x509.NewCertPool()
+	if err != nil || !roots.AppendCertsFromPEM(pem) {
+		return false
+	}
+	transport := &http.Transport{TLSClientConfig: &tls.Config{
+		MinVersion: tls.VersionTLS12,
+		ServerName: "dns-backend.desk.cluster",
+		RootCAs:    roots,
+	}}
+	defer transport.CloseIdleConnections()
+	ctx, cancel := context.WithTimeout(context.Background(), 600*time.Millisecond)
+	defer cancel()
+	client := http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}
+	results := make(chan bool, len(peers))
+	for _, peer := range peers {
+		go func() {
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+peer+":5443/desk-uplink", nil)
+			if err != nil {
+				results <- false
+				return
+			}
+			resp, err := client.Do(req)
+			if err != nil {
+				results <- false
+				return
+			}
+			resp.Body.Close()
+			results <- resp.StatusCode == http.StatusNoContent
+		}()
+	}
+	for range peers {
+		if <-results {
+			return true
+		}
+	}
+	return false
+}
+
+func nextVIPFault(current int, localUp, anyPeerUp bool) int {
+	if localUp {
+		if current > 0 {
+			return current - 1
+		}
+		return 0
+	}
+	if anyPeerUp {
+		return 3
+	}
+	return 0
+}
+
+func publishVIPFault(path string, localUp bool, peers []string) error {
+	raw, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	current, parseErr := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if parseErr != nil || current < 0 || current > 3 {
+		current = 0
+	}
+	next := nextVIPFault(current, localUp, !localUp && peerGatewayUp(peers))
+	value := strconv.Itoa(next) + "\n"
+	if string(raw) == value {
+		return nil
+	}
+	return writeUplinkFile(filepath.Dir(path), filepath.Base(path), value)
 }
 
 func statsReady(payload []byte, expected []string) bool {
@@ -337,6 +421,7 @@ func run(args []string) error {
 	port := flags.Int("port", 5353, "")
 	state := flags.String("state", "/etc/xiaozhi-ingress.json", "")
 	gateway := flags.String("uplink-gateway", "", "")
+	uplinkPeers := flags.String("uplink-peers", "", "")
 	if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 {
 		return unavailable
 	}
@@ -346,7 +431,12 @@ func run(args []string) error {
 			// Keep the existing HAProxy readiness deadline independent of the ping.
 			observed := make(chan error, 1)
 			go func() {
-				observed <- publishUplink(uplinkDirectory, gatewayUp(*gateway))
+				up := gatewayUp(*gateway)
+				err := publishUplink(uplinkDirectory, up)
+				if *uplinkPeers != "" {
+					err = errors.Join(err, publishVIPFault(vipFaultFile, up, strings.Split(*uplinkPeers, ",")))
+				}
+				observed <- err
 			}()
 			err := ingressReady(*socket, strings.Split(*nodes, ","))
 			if observationErr := <-observed; observationErr != nil {

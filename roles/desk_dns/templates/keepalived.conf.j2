@@ -33,6 +33,15 @@ vrrp_script avoid_xiaozhi_vip {
     init_fail
 }
 
+{% if desk_wifi_uplink_vip_tracking | default(false) %}
+# BEGIN DESK WIFI UPLINK FILE
+vrrp_track_file desk_wifi_uplink {
+    file "/run/desk-wifi-vip-fault"
+    weight 0
+}
+# END DESK WIFI UPLINK FILE
+
+{% endif %}
 vrrp_instance DESK_DNS {
     state BACKUP
     interface {{ desk_dns_snapshot.topology.interface }}
@@ -58,6 +67,13 @@ vrrp_instance DESK_DNS {
     virtual_ipaddress_excluded {
         {{ desk_dns_ipv6_vip }}/128 dev {{ desk_dns_snapshot.topology.interface }}
     }
+{% endif %}
+{% if desk_wifi_uplink_vip_tracking | default(false) %}
+    # BEGIN DESK WIFI UPLINK TRACKING
+    track_file {
+        desk_wifi_uplink
+    }
+    # END DESK WIFI UPLINK TRACKING
 {% endif %}
     track_script {
         dns_ready

@@ -30,6 +30,7 @@ desk_monitoring_sync_source: deskb1x
 desk_healthcheck_native_enabled: true
 # Reuse the ingress check to sample the WLAN default gateway once per 2 seconds.
 desk_wifi_uplink_gateway: 192.168.1.1
+desk_wifi_uplink_vip_tracking: true
 # Resident Rust daemons replace short Python timers (Task 55).
 desk_peer_arp_native_enabled: true
 desk_wifi_watch_native_enabled: true

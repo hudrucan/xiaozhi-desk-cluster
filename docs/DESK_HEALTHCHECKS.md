@@ -78,3 +78,28 @@ after each node. A temporary gateway ICMP drop during the audit should remove
 only that backend from the VIP owner's pool and restore it after three
 successful checks. Measure withdrawal time, query results and node CPU on the
 same workload before and after rollout.
+
+### Shared WLAN fault for the VIPs
+
+The same ingress invocation checks both mesh peers in parallel only when its
+gateway ping fails. It uses the pinned DNS backend certificate and the
+peer-only `/desk-uplink` route on the existing DoH listener. A peer returns 204
+only while its gateway sample is positive and fresh. The HTTP checks have a
+shared 600 ms deadline. No peer query runs on the healthy path.
+
+One fresh positive peer makes the local node ineligible for the Xiaozhi
+`.186`, DNS `.250` (including its IPv6 address) and VPN `.254` VIPs.
+Keepalived tracks the same boot-local file at weight zero in each existing
+instance. The Go check clears the fault after three consecutive local
+successes, or immediately when there is no longer a positive peer. During a
+total router outage or loss of the mesh witness, the existing VRRP rules
+decide VIP ownership. The raw DNS backend health check is independent of the
+VRRP fallback.
+
+Apply the DNS uplink play on all three nodes with this revision so every
+peer can report its sample. Then run `playbooks/cluster/wifi-uplink-vips.yml`
+one node at a time, moving current VIP owners last where possible. Use the
+DNS and panel checks after each node. The VIP play only reloads the three
+Keepalived processes. Its rescue restores the registered configuration
+backups. For a manual rollback, restore those files and send HUP to the
+Keepalived, desk-dns-vip and desk-vpn-vip units.

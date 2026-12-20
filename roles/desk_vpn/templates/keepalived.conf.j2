@@ -34,6 +34,15 @@ vrrp_script avoid_dns_vip {
     init_fail
 }
 
+{% if desk_wifi_uplink_vip_tracking | default(false) %}
+# BEGIN DESK WIFI UPLINK FILE
+vrrp_track_file desk_wifi_uplink {
+    file "/run/desk-wifi-vip-fault"
+    weight 0
+}
+# END DESK WIFI UPLINK FILE
+
+{% endif %}
 vrrp_instance DESK_VPN {
     state BACKUP
     interface wlan0
@@ -58,6 +67,13 @@ vrrp_instance DESK_VPN {
     notify_backup "/usr/bin/python3 /usr/local/libexec/desk-vpn/owner.py backup"
     notify_fault "/usr/bin/python3 /usr/local/libexec/desk-vpn/owner.py backup"
     notify_stop "/usr/bin/python3 /usr/local/libexec/desk-vpn/owner.py backup"
+{% if desk_wifi_uplink_vip_tracking | default(false) %}
+    # BEGIN DESK WIFI UPLINK TRACKING
+    track_file {
+        desk_wifi_uplink
+    }
+    # END DESK WIFI UPLINK TRACKING
+{% endif %}
     track_script {
         vpn_ready
         avoid_xiaozhi_vip

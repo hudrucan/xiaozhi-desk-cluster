@@ -42,9 +42,12 @@ class UplinkHealthTest(unittest.TestCase):
         enabled = template.render(**self.config)
         disabled = template.render(**{**self.config, "desk_wifi_uplink_gateway": ""})
         added = set(enabled.splitlines()) - set(disabled.splitlines())
-        self.assertEqual(added - {""}, {
-            "    http-request deny deny_status 503 if dns_query dns_health_question !{ lua.desk_uplink_up -m bool }"
+        self.assertEqual({line for line in added if "http-request" in line}, {
+            "    http-request deny deny_status 503 if dns_query dns_health_question !{ lua.desk_uplink_up -m bool }",
+            "    http-request return status 204 if uplink_sample METH_GET { lua.desk_uplink_up -m bool }",
+            "    http-request return status 503 if uplink_sample METH_GET",
         })
+        self.assertLess(enabled.index("http-request deny unless { src"), enabled.index("acl uplink_sample"))
 
 
 if __name__ == "__main__":

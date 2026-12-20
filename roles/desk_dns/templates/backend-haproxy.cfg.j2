@@ -19,6 +19,10 @@ frontend private_dns_backend
     http-request deny deny_status 503 if dns_query dns_health_question { lua.desk_node_draining -m bool }
 {% if desk_wifi_uplink_gateway | default('') %}
     http-request deny deny_status 503 if dns_query dns_health_question !{ lua.desk_uplink_up -m bool }
+    # Peer-only view of the raw sample on the existing mesh listener.
+    acl uplink_sample path /desk-uplink
+    http-request return status 204 if uplink_sample METH_GET { lua.desk_uplink_up -m bool }
+    http-request return status 503 if uplink_sample METH_GET
 {% endif %}
     acl peer_api path_beg /desk-observe/control/ /desk-observe/policy/ /desk-observe/ui/
     http-request deny unless dns_query or peer_api

@@ -226,3 +226,26 @@ func TestPublishUplinkReplacesReadableBootLocalSample(t *testing.T) {
 		t.Fatal("invalid gateway accepted")
 	}
 }
+
+func TestVIPFaultRequiresPositivePeerAndRecoversAfterThreeSamples(t *testing.T) {
+	current := 0
+	for index, step := range []struct {
+		localUp, peerUp bool
+		want            int
+	}{
+		{false, false, 0}, // Whole-router outage preserves the existing election.
+		{false, true, 3},
+		{true, true, 2},
+		{false, true, 3}, // A bad sample resets admission.
+		{true, true, 2},
+		{true, false, 1},
+		{true, false, 0},
+		{false, true, 3},
+		{false, false, 0}, // The peer's last positive sample expired.
+	} {
+		current = nextVIPFault(current, step.localUp, step.peerUp)
+		if current != step.want {
+			t.Fatalf("step %d: fault = %d, want %d", index, current, step.want)
+		}
+	}
+}

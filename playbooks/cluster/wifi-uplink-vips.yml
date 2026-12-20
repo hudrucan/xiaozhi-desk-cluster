@@ -1,0 +1,96 @@
+---
+# Run the DNS uplink play on all members before attaching the file to any VIP.
+- name: Track the shared WLAN fault in the three existing VRRP instances
+  hosts: deskboxes
+  become: true
+  gather_facts: true
+  serial: 1
+  any_errors_fatal: true
+  vars:
+    wifi_vip_peers: "{{ groups['xiaozhi_ingress'] | sort | reject('equalto', inventory_hostname) | map('extract', hostvars, 'cluster_ip') | join(',') }}"
+    wifi_vrrp_configs:
+      - {service: keepalived, path: /etc/keepalived/keepalived.conf, instance: XIAOZHI_SETTINGS}
+      - {service: desk-dns-vip, path: /etc/desk-dns/keepalived.conf, instance: DESK_DNS}
+      - {service: desk-vpn-vip, path: /etc/desk-vpn/keepalived.conf, instance: DESK_VPN}
+  tasks:
+    - name: Require the deployed mesh DNS gate and the native observer
+      ansible.builtin.assert:
+        that:
+          - desk_healthcheck_native_enabled | bool
+          - desk_wifi_uplink_vip_tracking | bool
+          - desk_dns_client_identity_enabled | bool
+          - desk_wifi_uplink_gateway | length > 0
+    - name: Install the native probe with VIP tracking
+      ansible.builtin.include_role:
+        name: desk_healthcheck
+    - name: Attach the shared decision to the running instances
+      when: not ansible_check_mode
+      block:
+        - name: Supply the two mesh peers to the running ingress script
+          ansible.builtin.replace:
+            path: /etc/keepalived/keepalived.conf
+            regexp: '^(    script "/usr/local/libexec/desk-healthcheck ingress --socket [^ ]+ --nodes [^ "]+ --uplink-gateway [^ "]+)(?: --uplink-peers [^ "]+)?"$'
+            replace: '\1 --uplink-peers {{ wifi_vip_peers }}"'
+            validate: /usr/sbin/keepalived --config-test -f %s
+            backup: true
+          register: wifi_vip_ingress
+        - name: Require the peer option on the installed ingress script
+          ansible.builtin.command:
+            argv: [grep, -Fq, --, '--uplink-peers {{ wifi_vip_peers }}"', /etc/keepalived/keepalived.conf]
+          changed_when: false
+        - name: Define the single tracked file in each VRRP config
+          ansible.builtin.blockinfile:
+            path: "{{ item.path }}"
+            insertbefore: '^vrrp_instance {{ item.instance }} \{'
+            marker: '# {mark} DESK WIFI UPLINK FILE'
+            block: |
+              vrrp_track_file desk_wifi_uplink {
+                  file "/run/desk-wifi-vip-fault"
+                  weight 0
+              }
+            validate: /usr/sbin/keepalived --config-test -f %s
+            backup: true
+          loop: "{{ wifi_vrrp_configs }}"
+          register: wifi_vip_files
+        - name: Apply the hard fault to each VRRP instance
+          ansible.builtin.blockinfile:
+            path: "{{ item.path }}"
+            insertbefore: '^    track_script \{'
+            marker: '    # {mark} DESK WIFI UPLINK TRACKING'
+            block: |2
+                  track_file {
+                      desk_wifi_uplink
+                  }
+            validate: /usr/sbin/keepalived --config-test -f %s
+            backup: true
+          loop: "{{ wifi_vrrp_configs }}"
+          register: wifi_vip_tracks
+        - name: Reload the existing VRRP processes in ingress, DNS, VPN order
+          ansible.builtin.command:
+            argv: [systemctl, kill, --kill-whom=main, --signal=HUP, "{{ item.service }}"]
+          loop: "{{ wifi_vrrp_configs }}"
+          changed_when: true
+          when: wifi_vip_ingress.changed or wifi_vip_files.changed or wifi_vip_tracks.changed
+        - name: Require working DNS after the VRRP reload
+          ansible.builtin.command:
+            argv: [/usr/bin/python3, /usr/local/libexec/desk-dns/dns-probe.py, balanced, --config, /etc/desk-dns/public.json, --host, "{{ ansible_host }}", --port, '5353']
+          register: wifi_vip_dns
+          retries: 6
+          delay: 2
+          until: wifi_vip_dns.rc == 0
+          changed_when: false
+      rescue:
+        - name: Restore modified VRRP configuration in reverse order
+          ansible.builtin.copy:
+            src: "{{ item.backup_file }}"
+            dest: "{{ item.get('item', {}).get('path', '/etc/keepalived/keepalived.conf') }}"
+            remote_src: true
+          loop: "{{ (wifi_vip_tracks.results | default([])) + (wifi_vip_files.results | default([])) + [wifi_vip_ingress | default({})] }}"
+          when: item.backup_file is defined
+        - name: Reload the restored VRRP processes
+          ansible.builtin.command:
+            argv: [systemctl, kill, --kill-whom=main, --signal=HUP, "{{ item.service }}"]
+          loop: "{{ wifi_vrrp_configs }}"
+          changed_when: true
+        - ansible.builtin.fail:
+            msg: WLAN VIP rollout did not pass on this node. Its prior configuration was restored.
