@@ -75,6 +75,13 @@ The watch service requires all of these conditions before requesting a reboot.
   minutes. An outage sample gap over 120 seconds resets the observation.
 - Local uptime above ten minutes and a 60-minute cooldown for the last automatic
   reboot, recorded in `/var/lib/desk-wifi-watch/recovery.json`.
+- Fewer than three automatic reboot requests in the preceding 24 hours on this
+  node. The same ledger stores the request times across boots. If another
+  eligible failure hits the cap, the observer records the block and makes one
+  attempt to publish a manual-intervention notice through a survivor. Check
+  `wifi_recovery_limit_notification_unconfirmed` in the journal if delivery
+  could not be confirmed. Recovery can resume when the oldest request reaches
+  24 hours.
 - Signed replies from both `end0` peers, at least one with a fresh positive
   gateway sample, and exclusive, durable votes from all three controllers. A
   conflicting Node Control operation can block recovery.

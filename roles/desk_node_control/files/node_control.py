@@ -41,6 +41,7 @@ HISTORY_ORDER = ('accepted', 'draining', 'releasing_vips', 'maintenance', 'reboo
     'needs_attention', 'resumed', 'rejoined')
 WIFI_ROUTE = '/peer/wifi-recovery/'
 WIFI_REASONS = ('driver_crash', 'wlan_path_down')
+WIFI_REBOOT_LIMIT = 'reboot_limit'
 
 
 class Failure(Exception):
@@ -358,13 +359,16 @@ class Control:
                         self.state['wifi_hold'] = owner
                         raise Failure(503, 'Could not release Wi-Fi recovery lock') from None
             return {'released': True}
-        if action == 'notify' and set(value) == {*owner, 'reason'} and value['reason'] in WIFI_REASONS:
-            with self.lock:
-                if self.state['wifi_hold'] != owner:
-                    raise Failure(409, 'The Wi-Fi recovery lock is missing')
+        if (action == 'notify' and set(value) == {*owner, 'reason'}
+                and value['reason'] in (*WIFI_REASONS, WIFI_REBOOT_LIMIT)):
+            reason = value['reason']
+            if reason != WIFI_REBOOT_LIMIT:
+                with self.lock:
+                    if self.state['wifi_hold'] != owner:
+                        raise Failure(409, 'The Wi-Fi recovery lock is missing')
             if candidate == self.node or wifi_sample()[0] != 'up':
                 raise Failure(412, 'Notification requires a survivor with a fresh uplink')
-            self.notify_wifi_recovery(candidate, value['reason'])
+            self.notify_wifi_recovery(candidate, reason)
             return {'notified': True}
         raise Failure(400, 'Invalid Wi-Fi recovery request')
 
@@ -372,9 +376,14 @@ class Control:
         token = self.config.get('wifi_recovery_ntfy_token')
         if not token:
             raise Failure(503, 'Wi-Fi recovery publisher unavailable')
+        if reason == WIFI_REBOOT_LIMIT:
+            message = (f'{candidate} reached its limit of 3 automatic Wi-Fi reboots in 24 hours. '
+                       'Manual intervention is required.')
+        else:
+            message = f'{candidate} is rebooting after a Wi-Fi failure ({reason}).'
         conn = HTTPConnection(self.members[self.node]['private'], 2588, timeout=2)
         try:
-            conn.request('POST', '/desk-events', f'{candidate} is rebooting after a Wi-Fi failure ({reason}).', {
+            conn.request('POST', '/desk-events', message, {
                 'Authorization': 'Bearer ' + token,
                 'Title': 'Desk Wi-Fi recovery',
                 'Content-Type': 'text/plain; charset=utf-8',
@@ -957,7 +966,7 @@ def load_config(path):
 
 
 def coordinate_wifi_recovery(config, action, boot, attempt, reason, call, observe=wifi_sample, current_boot=boot_id):
-    """Hold three durable votes. A partial transaction cannot authorize a reboot."""
+    """Coordinate reboot votes or send a rate-limit notice through a survivor."""
     node = config['node']
     members = sorted(m['id'] for m in config['members'])
     survivors = [m for m in members if m != node]
@@ -985,9 +994,15 @@ def coordinate_wifi_recovery(config, action, boot, attempt, reason, call, observ
         return boot != actual_boot and observe()[0] == 'up' and release()
     if action == 'cancel':
         return boot == actual_boot and release()
-    if action != 'reserve' or reason not in WIFI_REASONS or boot != actual_boot:
+    if boot != actual_boot or not config.get('wifi_recovery_enabled'):
         return False
-    if not config.get('wifi_recovery_enabled') or not witnesses():
+    if action == 'notify-limit' and reason == '':
+        state, uptime = observe()
+        ready = witnesses() if state == 'down' and uptime > 600 else []
+        return bool(ready) and request(
+            ready[0], 'notify', {**owner, 'reason': WIFI_REBOOT_LIMIT}
+        ).get('notified') is True
+    if action != 'reserve' or reason not in WIFI_REASONS or not witnesses():
         return False
     if any(request(m, 'reserve', owner).get('held') is not True for m in members):
         release()

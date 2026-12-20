@@ -594,6 +594,64 @@ struct RecoveryAttempt {
     phase: RecoveryPhase,
 }
 
+const REBOOT_COOLDOWN: f64 = 3600.;
+const REBOOT_WINDOW: f64 = 24. * 3600.;
+const REBOOT_LIMIT: usize = 3;
+
+#[derive(Deserialize, Serialize)]
+struct RebootRecord {
+    boot: String,
+    wall: f64,
+}
+
+impl From<&RecoveryAttempt> for RebootRecord {
+    fn from(attempt: &RecoveryAttempt) -> Self {
+        Self {
+            boot: attempt.boot.clone(),
+            wall: attempt.wall,
+        }
+    }
+}
+
+#[derive(Default, Deserialize, Serialize)]
+struct RecoveryLedger {
+    attempt: Option<RecoveryAttempt>,
+    reboot_history: Vec<RebootRecord>,
+    limit_notice_attempted: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum SavedRecovery {
+    Ledger(RecoveryLedger),
+    Legacy(RecoveryAttempt),
+}
+
+impl RecoveryLedger {
+    fn load(path: &Path) -> io::Result<Self> {
+        let raw = match fs::read(path) {
+            Ok(raw) => raw,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(error) => return Err(error),
+        };
+        Ok(match serde_json::from_slice(&raw)? {
+            SavedRecovery::Ledger(ledger) => ledger,
+            SavedRecovery::Legacy(attempt) => {
+                let reboot_history = if attempt.phase == RecoveryPhase::Preparing {
+                    Vec::new()
+                } else {
+                    vec![RebootRecord::from(&attempt)]
+                };
+                Self {
+                    attempt: Some(attempt),
+                    reboot_history,
+                    limit_notice_attempted: false,
+                }
+            }
+        })
+    }
+}
+
 fn recovery_reason(sample: &Sample, uptime: f64) -> Option<&'static str> {
     let evidence = sample.recovery.as_ref()?;
     if uptime <= 600. || !sample.outage {
@@ -662,42 +720,37 @@ fn recover(
     if sample.boot.len() != 36 {
         return Ok(());
     }
-    match fs::read(ledger) {
-        Ok(raw) => {
-            let mut previous: RecoveryAttempt = serde_json::from_slice(&raw)?;
-            match previous.phase {
-                RecoveryPhase::Preparing => {
-                    let action = if previous.boot == sample.boot {
-                        "cancel"
-                    } else {
-                        "complete"
-                    };
-                    if peer_recovery(commands, action, &previous, "") {
-                        fs::remove_file(ledger)?;
-                    }
-                    return Ok(());
+    let mut saved = RecoveryLedger::load(ledger)?;
+    if let Some(previous) = saved.attempt.as_mut() {
+        match previous.phase {
+            RecoveryPhase::Preparing => {
+                let action = if previous.boot == sample.boot {
+                    "cancel"
+                } else {
+                    "complete"
+                };
+                if peer_recovery(commands, action, previous, "") {
+                    saved.attempt = None;
+                    atomic(ledger, &saved, true)?;
                 }
-                RecoveryPhase::RebootRequested => {
-                    if previous.boot != sample.boot
-                        && peer_recovery(commands, "complete", &previous, "")
-                    {
-                        previous.phase = RecoveryPhase::Complete;
-                        atomic(ledger, &previous, true)?;
-                        emit("event=wifi_recovery_rejoined");
-                    }
-                    return Ok(());
-                }
-                RecoveryPhase::Complete
-                    if wall - previous.wall < 3600.
-                        || (previous.boot != sample.boot && uptime < 3600.) =>
-                {
-                    return Ok(());
-                }
-                RecoveryPhase::Complete => (),
+                return Ok(());
             }
+            RecoveryPhase::RebootRequested => {
+                if previous.boot != sample.boot && peer_recovery(commands, "complete", previous, "")
+                {
+                    previous.phase = RecoveryPhase::Complete;
+                    atomic(ledger, &saved, true)?;
+                    emit("event=wifi_recovery_rejoined");
+                }
+                return Ok(());
+            }
+            RecoveryPhase::Complete => (),
         }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => (),
-        Err(error) => return Err(error),
+    }
+    if saved.reboot_history.last().is_some_and(|last| {
+        wall - last.wall < REBOOT_COOLDOWN || (last.boot != sample.boot && uptime < REBOOT_COOLDOWN)
+    }) {
+        return Ok(());
     }
     let Some(reason) = recovery_reason(sample, uptime) else {
         return Ok(());
@@ -705,25 +758,47 @@ fn recover(
     if !uplink_is_down(root) {
         return Ok(());
     }
+    saved
+        .reboot_history
+        .retain(|reboot| wall - reboot.wall < REBOOT_WINDOW);
+    let capped = saved.reboot_history.len() >= REBOOT_LIMIT;
+    if capped && saved.limit_notice_attempted {
+        return Ok(());
+    }
     let id = read(&root.join("proc/sys/kernel/random/uuid"));
     if id.len() != 36 {
         return Ok(());
     }
-    let mut attempt = RecoveryAttempt {
+    let attempt = RecoveryAttempt {
         boot: sample.boot.clone(),
         id,
         wall,
         phase: RecoveryPhase::Preparing,
     };
-    atomic(ledger, &attempt, true)?;
-    if !peer_recovery(commands, "reserve", &attempt, reason) || !uplink_is_down(root) {
-        if peer_recovery(commands, "cancel", &attempt, "") {
-            fs::remove_file(ledger)?;
+    if capped {
+        // A lost acknowledgement must not lead to another ntfy publish.
+        saved.limit_notice_attempted = true;
+        atomic(ledger, &saved, true)?;
+        emit("event=wifi_recovery_limit_reached");
+        if !peer_recovery(commands, "notify-limit", &attempt, "") {
+            emit("event=wifi_recovery_limit_notification_unconfirmed");
+        }
+        return Ok(());
+    }
+    saved.limit_notice_attempted = false;
+    saved.attempt = Some(attempt);
+    atomic(ledger, &saved, true)?;
+    let attempt = saved.attempt.as_mut().unwrap();
+    if !peer_recovery(commands, "reserve", attempt, reason) || !uplink_is_down(root) {
+        if peer_recovery(commands, "cancel", attempt, "") {
+            saved.attempt = None;
+            atomic(ledger, &saved, true)?;
         }
         return Ok(());
     }
     attempt.phase = RecoveryPhase::RebootRequested;
-    atomic(ledger, &attempt, true)?;
+    saved.reboot_history.push(RebootRecord::from(&*attempt));
+    atomic(ledger, &saved, true)?;
     emit(&format!("event=wifi_recovery_reboot reason={reason}"));
     if commands
         .run(&["/usr/bin/systemctl", "reboot", "--no-block"], 2.)
@@ -892,8 +967,10 @@ mod tests {
                 return Some("ok".into());
             }
             assert_eq!(args, ["/usr/bin/systemctl", "reboot", "--no-block"]);
-            let saved: RecoveryAttempt = serde_json::from_str(&read(self.ledger)).unwrap();
-            assert!(saved.phase == RecoveryPhase::RebootRequested);
+            let saved = RecoveryLedger::load(self.ledger).unwrap();
+            let attempt = saved.attempt.unwrap();
+            assert!(attempt.phase == RecoveryPhase::RebootRequested);
+            assert_eq!(saved.reboot_history.last().unwrap().wall, attempt.wall);
             self.steps.borrow_mut().push("reboot".into());
             Some(String::new())
         }
@@ -936,7 +1013,9 @@ mod tests {
         fs::write(&path, "down 900").unwrap();
         check(&commands, &sample, 12000., 905.);
         assert_eq!(*steps.borrow(), ["reserve", "cancel"]);
-        assert!(!ledger.exists());
+        let saved = RecoveryLedger::load(&ledger).unwrap();
+        assert!(saved.attempt.is_none());
+        assert!(saved.reboot_history.is_empty());
         steps.borrow_mut().clear();
 
         commands.reserved = true;
@@ -961,6 +1040,84 @@ mod tests {
         assert!(steps.borrow().is_empty());
         check(&commands, &sample, 15600., 3600.);
         assert_eq!(steps.borrow().last().map(String::as_str), Some("reboot"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn recovery_blocks_a_fourth_reboot_until_the_rolling_window_expires() {
+        let root = std::env::temp_dir().join(format!("desk-recovery-limit-{}", std::process::id()));
+        fs::create_dir_all(root.join("proc/sys/kernel/random")).unwrap();
+        fs::create_dir_all(root.join("run/desk-uplink")).unwrap();
+        fs::write(root.join("proc/uptime"), "3600 0").unwrap();
+        fs::write(root.join("proc/sys/kernel/random/uuid"), NEW_BOOT).unwrap();
+        fs::write(root.join("run/desk-uplink/local"), "down 3600").unwrap();
+        let ledger = root.join("recovery.json");
+        let steps = RefCell::new(Vec::new());
+        let mut commands = RecoveryCommands {
+            ledger: &ledger,
+            reserved: true,
+            steps: &steps,
+        };
+        let mut sample = failed_sample();
+        sample.recovery = Some(RecoveryObservation {
+            queue_crash: true,
+            ..Default::default()
+        });
+        let check = |commands: &RecoveryCommands, sample: &Sample, wall| {
+            recover(commands, &root, &ledger, sample, wall, 3600., |event| {
+                steps.borrow_mut().push(event.into())
+            })
+            .unwrap();
+        };
+        let count = |step| steps.borrow().iter().filter(|value| *value == step).count();
+
+        // Seed the first reboot in the pre-upgrade ledger format.
+        atomic(
+            &ledger,
+            &RecoveryAttempt {
+                boot: BOOT.into(),
+                id: NEW_BOOT.into(),
+                wall: 12000.,
+                phase: RecoveryPhase::Complete,
+            },
+            true,
+        )
+        .unwrap();
+        sample.boot = NEW_BOOT.into();
+        check(&commands, &sample, 15600.);
+        sample.boot = "32345678-1234-1234-1234-123456789abc".into();
+        check(&commands, &sample, 15660.); // Rejoin after the second reboot.
+
+        commands.reserved = false;
+        check(&commands, &sample, 19200.);
+        assert_eq!(
+            RecoveryLedger::load(&ledger).unwrap().reboot_history.len(),
+            2
+        );
+        commands.reserved = true;
+        check(&commands, &sample, 19230.);
+        sample.boot = "42345678-1234-1234-1234-123456789abc".into();
+        check(&commands, &sample, 19290.); // Rejoin after the third reboot.
+        assert_eq!(count("reboot"), 2);
+
+        steps.borrow_mut().clear();
+        check(&commands, &sample, 22830.);
+        check(&commands, &sample, 22860.);
+        check(&commands, &sample, 12000. + REBOOT_WINDOW - 1.);
+        assert_eq!(
+            *steps.borrow(),
+            ["event=wifi_recovery_limit_reached", "notify-limit"]
+        );
+        let saved = RecoveryLedger::load(&ledger).unwrap();
+        assert!(saved.limit_notice_attempted);
+        assert_eq!(saved.reboot_history.len(), 3);
+
+        check(&commands, &sample, 12000. + REBOOT_WINDOW);
+        assert_eq!(count("reboot"), 1);
+        assert_eq!(count("notify-limit"), 1);
+        let saved = RecoveryLedger::load(&ledger).unwrap();
+        assert!(!saved.limit_notice_attempted);
+        assert_eq!(saved.reboot_history.len(), 3);
         fs::remove_dir_all(root).unwrap();
     }
 

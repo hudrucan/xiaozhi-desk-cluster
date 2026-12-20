@@ -118,6 +118,26 @@ class RecoveryTest(unittest.TestCase):
         self.assertFalse(self.coordinate())
         self.assertTrue(all(control.state['wifi_hold'] is None for control in self.controls.values()))
 
+    def test_reboot_limit_notifies_one_survivor_without_taking_votes(self):
+        self.status[THIRD] = ('up', 900)
+        self.assertTrue(self.coordinate('notify-limit', reason=''))
+        self.assertEqual([event for event in self.events if event[1] != 'status'], [(SECOND, 'notify')])
+        self.controls[SECOND].notify_wifi_recovery.assert_called_once_with(FIRST, nc.WIFI_REBOOT_LIMIT)
+        self.controls[THIRD].notify_wifi_recovery.assert_not_called()
+        self.assertTrue(all(control.state['wifi_hold'] is None for control in self.controls.values()))
+
+    def test_reboot_limit_message_calls_for_manual_intervention(self):
+        control = self.controls[SECOND]
+        control.config['wifi_recovery_ntfy_token'] = 'fixture'
+        with patch.object(nc, 'HTTPConnection') as connection:
+            connection.return_value.getresponse.return_value.__enter__.return_value.status = 204
+            nc.Control.notify_wifi_recovery(control, FIRST, nc.WIFI_REBOOT_LIMIT)
+        method, path, message, _ = connection.return_value.request.call_args.args
+        self.assertEqual((method, path), ('POST', '/desk-events'))
+        self.assertIn(FIRST, message)
+        self.assertIn('3 automatic Wi-Fi reboots in 24 hours', message)
+        self.assertIn('Manual intervention is required.', message)
+
     def test_release_cannot_clear_a_new_attempt_or_another_nodes_vote(self):
         control = self.controls[SECOND]
         control.wifi_action('reserve', OWNER, MEMBERS[0]['private'])
