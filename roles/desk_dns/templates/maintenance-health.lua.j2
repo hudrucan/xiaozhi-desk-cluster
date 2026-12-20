@@ -23,19 +23,29 @@ core.register_fetches("desk_node_draining", function(txn)
 end)
 {% if desk_wifi_uplink_gateway | default('') %}
 
--- This file is refreshed by the existing ingress script. A boot-local sample
--- expires if the observer stops. Monotonic uptime avoids clock corrections.
-core.register_fetches("desk_uplink_up", function(txn)
-    local sample = io.open("/run/desk-uplink/local", "r")
+-- The existing ingress script refreshes both files. Samples expire if the
+-- observer stops. Monotonic uptime avoids clock corrections.
+local function fresh_uplink_sample(path, pattern)
+    local sample = io.open(path, "r")
     if not sample then return false end
     local raw = sample:read(64) or ""
     sample:close()
-    local observed = tonumber(raw:match("^up (%d+%.%d+)\n$"))
+    local value, observed = raw:match(pattern)
+    observed = tonumber(observed)
     if not observed then return false end
     local uptime = io.open("/proc/uptime", "r")
     if not uptime then return false end
     local now = tonumber((uptime:read(64) or ""):match("^(%d+%.%d+) "))
     uptime:close()
-    return now ~= nil and now >= observed and now - observed <= 5
+    return now ~= nil and now >= observed and now - observed <= 5 and value
+end
+
+core.register_fetches("desk_uplink_up", function(txn)
+    return fresh_uplink_sample("/run/desk-uplink/local", "^(up) (%d+%.%d+)\n$") == "up"
+end)
+
+core.register_fetches("desk_dns_uplink_ready", function(txn)
+    local failures = fresh_uplink_sample("/run/desk-uplink/failures", "^([0-3]) (%d+%.%d+)\n$")
+    return failures == "0" or failures == "1"
 end)
 {% endif %}

@@ -16,6 +16,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -31,6 +32,7 @@ var unavailable = errors.New("healthcheck unavailable")
 
 const uplinkDirectory = "/run/desk-uplink"
 const vipFaultFile = "/run/desk-wifi-vip-fault"
+const vipFailureThreshold = 3
 
 func gatewayUp(gateway string) bool {
 	if ip := net.ParseIP(gateway); ip == nil || ip.To4() == nil {
@@ -61,30 +63,68 @@ func writeUplinkFile(directory, name, contents string) error {
 	return os.Rename(file.Name(), filepath.Join(directory, name))
 }
 
-func publishUplink(directory string, up bool) error {
+func observeUplink(gateway string) (bool, int, error) {
+	up := gatewayUp(gateway)
 	raw, err := os.ReadFile("/proc/uptime")
 	if err != nil {
-		return err
+		return up, 0, err
 	}
 	uptime, _, found := strings.Cut(string(raw), " ")
 	if !found {
-		return unavailable
+		return up, 0, unavailable
 	}
+	failures, err := publishUplink(uplinkDirectory, up, uptime)
+	return up, failures, err
+}
+
+func publishUplink(directory string, up bool, uptime string) (int, error) {
+	failures := 0
 	state := "down"
 	if up {
 		state = "up"
+	} else {
+		raw, err := os.ReadFile(filepath.Join(directory, "failures"))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return 0, err
+		}
+		failures = min(previousUplinkFailures(string(raw), uptime)+1, vipFailureThreshold)
 	}
-	return writeUplinkFile(directory, "local", state+" "+uptime+"\n")
+	// Keep the raw two-field sample for peer checks and the recovery observer.
+	return failures, errors.Join(
+		writeUplinkFile(directory, "local", state+" "+uptime+"\n"),
+		writeUplinkFile(directory, "failures", strconv.Itoa(failures)+" "+uptime+"\n"),
+	)
 }
 
-func peerGatewayUp(peers []string) bool {
+func previousUplinkFailures(raw, uptime string) int {
+	count, timestamp, _ := strings.Cut(strings.TrimSpace(raw), " ")
+	failures, countErr := strconv.Atoi(count)
+	observed, timestampErr := strconv.ParseFloat(timestamp, 64)
+	now, uptimeErr := strconv.ParseFloat(uptime, 64)
+	age := now - observed
+	if countErr == nil && timestampErr == nil && uptimeErr == nil &&
+		failures >= 0 && failures <= vipFailureThreshold && age >= 0 && age <= 5 {
+		return failures
+	}
+	return 0
+}
+
+func validUplinkPeers(peers []string) bool {
 	if len(peers) != 2 || peers[0] == peers[1] {
 		return false
 	}
 	for _, peer := range peers {
-		if peer != "10.10.10.11" && peer != "10.10.10.12" && peer != "10.10.10.13" {
+		ip, err := netip.ParseAddr(peer)
+		if err != nil || !ip.Is4() || !ip.IsGlobalUnicast() {
 			return false
 		}
+	}
+	return true
+}
+
+func peerGatewayUp(peers []string) bool {
+	if !validUplinkPeers(peers) {
+		return false
 	}
 	pem, err := os.ReadFile("/etc/desk-dns/backend/peer.crt")
 	roots := x509.NewCertPool()
@@ -127,29 +167,22 @@ func peerGatewayUp(peers []string) bool {
 	return false
 }
 
-func nextVIPFault(current int, localUp, anyPeerUp bool) int {
-	if localUp {
-		if current > 0 {
-			return current - 1
-		}
-		return 0
-	}
-	if anyPeerUp {
-		return 3
-	}
-	return 0
-}
-
-func publishVIPFault(path string, localUp bool, peers []string) error {
+func publishVIPFault(path string, localUp bool, failures int, checkPeers func() bool) error {
 	raw, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	current, parseErr := strconv.Atoi(strings.TrimSpace(string(raw)))
-	if parseErr != nil || current < 0 || current > 3 {
+	if parseErr != nil || current < 0 || current > vipFailureThreshold {
 		current = 0
 	}
-	next := nextVIPFault(current, localUp, !localUp && peerGatewayUp(peers))
+	next := 0
+	switch {
+	case localUp:
+		next = max(current-1, 0)
+	case (current > 0 || failures >= vipFailureThreshold) && checkPeers():
+		next = vipFailureThreshold
+	}
 	value := strconv.Itoa(next) + "\n"
 	if string(raw) == value {
 		return nil
@@ -431,10 +464,11 @@ func run(args []string) error {
 			// Keep the existing HAProxy readiness deadline independent of the ping.
 			observed := make(chan error, 1)
 			go func() {
-				up := gatewayUp(*gateway)
-				err := publishUplink(uplinkDirectory, up)
-				if *uplinkPeers != "" {
-					err = errors.Join(err, publishVIPFault(vipFaultFile, up, strings.Split(*uplinkPeers, ",")))
+				up, failures, err := observeUplink(*gateway)
+				if err == nil && *uplinkPeers != "" {
+					err = publishVIPFault(vipFaultFile, up, failures, func() bool {
+						return peerGatewayUp(strings.Split(*uplinkPeers, ","))
+					})
 				}
 				observed <- err
 			}()

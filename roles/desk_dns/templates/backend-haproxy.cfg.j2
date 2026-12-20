@@ -18,7 +18,7 @@ frontend private_dns_backend
     acl dns_health_question req.body,hex,lower -m sub 066865616c7468086465736b2d646e73047465737400
     http-request deny deny_status 503 if dns_query dns_health_question { lua.desk_node_draining -m bool }
 {% if desk_wifi_uplink_gateway | default('') %}
-    http-request deny deny_status 503 if dns_query dns_health_question !{ lua.desk_uplink_up -m bool }
+    http-request deny deny_status 503 if dns_query dns_health_question !{ lua.desk_dns_uplink_ready -m bool }
     # Peer-only view of the raw sample on the existing mesh listener.
     acl uplink_sample path /desk-uplink
     http-request return status 204 if uplink_sample METH_GET { lua.desk_uplink_up -m bool }

@@ -24,8 +24,8 @@
         - name: Add the WLAN sample to the existing ingress check
           ansible.builtin.replace:
             path: /etc/keepalived/keepalived.conf
-            regexp: '^(    script "/usr/local/libexec/desk-healthcheck ingress --socket [^ ]+ --nodes [^ "]+)(?: --uplink-gateway [^ "]+)?"$'
-            replace: '\1 --uplink-gateway {{ desk_wifi_uplink_gateway }}"'
+            regexp: '^(    script "/usr/local/libexec/desk-healthcheck ingress --socket [^ ]+ --nodes [^ "]+)(?: --uplink-gateway [^ "]+)?( --uplink-peers [^ "]+)?"$'
+            replace: '\1 --uplink-gateway {{ desk_wifi_uplink_gateway }}\2"'
             validate: /usr/sbin/keepalived --config-test -f %s
             backup: true
           register: wifi_uplink_ingress
@@ -42,8 +42,11 @@
               - |
                 from pathlib import Path
                 state, sampled = Path('/run/desk-uplink/local').read_text().split()
+                failures, measured = Path('/run/desk-uplink/failures').read_text().split()
                 now = float(Path('/proc/uptime').read_text().split()[0])
-                raise SystemExit(0 if state == 'up' and 0 <= now - float(sampled) <= 5 else 1)
+                raise SystemExit(0 if state == 'up' and failures == '0' and
+                                 0 <= now - float(sampled) <= 5 and
+                                 0 <= now - float(measured) <= 5 else 1)
           register: wifi_uplink_sample
           until: wifi_uplink_sample.rc == 0
           retries: 6

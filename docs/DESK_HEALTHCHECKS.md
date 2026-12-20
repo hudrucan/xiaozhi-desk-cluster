@@ -58,13 +58,17 @@ python3 -m unittest discover -s roles/desk_healthcheck/tests -p 'test_*.py'
 On the three mesh DoH nodes, the existing two-second ingress readiness script
 also pings the configured gateway via `wlan0`. The ping runs concurrently with
 the existing HAProxy readiness check and has a 600 ms process deadline. It
-writes the latest observation atomically to `/run/desk-uplink/local`. A
-missing, malformed or more than five-second-old sample is unavailable.
+writes the raw observation atomically to `/run/desk-uplink/local` and the
+consecutive failure count to `/run/desk-uplink/failures`. A successful ping
+resets the count. A missing, malformed or more than five-second-old sample is
+unavailable, and the next observation starts a new streak.
 
 The private DNS proxy returns HTTP 503 for the reserved
-`health.desk-dns.test.` DoH question while the sample is unavailable or down.
-dnsdist uses two failed checks one second apart and three successful checks for
-readmission. Direct AdGuard probes, frontend readiness, status metadata and
+`health.desk-dns.test.` DoH question when the count is unavailable or two or
+more consecutive pings have failed (about four seconds of failed probes).
+An isolated miss keeps the backend eligible. dnsdist uses two failed checks
+one second apart and three successful checks for readmission. Direct AdGuard
+probes, frontend readiness, status metadata and
 real-client routing keep their existing paths. A gateway ping measures the
 local path to the router. An upstream outage beyond a reachable router is
 outside this signal. The configured emergency pool and DNS VIP election retain
@@ -81,11 +85,13 @@ same workload before and after rollout.
 
 ### Shared WLAN fault for the VIPs
 
-The same ingress invocation checks both mesh peers in parallel only when its
-gateway ping fails. It uses the pinned DNS backend certificate and the
-peer-only `/desk-uplink` route on the existing DoH listener. A peer returns 204
-only while its gateway sample is positive and fresh. The HTTP checks have a
-shared 600 ms deadline. No peer query runs on the healthy path.
+After three consecutive gateway ping failures (about six seconds of failed
+probes), the same ingress invocation checks both mesh peers in parallel.
+Keepalived passes their `cluster_ip` values from inventory. The probe uses the
+pinned DNS backend certificate and the peer-only `/desk-uplink` route on the
+existing DoH listener. A peer returns 204 only while its raw gateway sample is
+positive and fresh. The HTTP checks have a shared 600 ms deadline. Once a fault
+is active, each failed local ping rechecks the peers.
 
 One fresh positive peer makes the local node ineligible for the Xiaozhi
 `.186`, DNS `.250` (including its IPv6 address) and VPN `.254` VIPs.

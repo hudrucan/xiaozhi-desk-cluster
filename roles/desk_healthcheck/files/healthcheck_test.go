@@ -198,11 +198,12 @@ func BenchmarkIngressStats(b *testing.B) {
 
 func TestPublishUplinkReplacesReadableBootLocalSample(t *testing.T) {
 	directory := filepath.Join(t.TempDir(), "uplink")
-	for _, sample := range []struct {
+	for i, sample := range []struct {
 		up   bool
 		want string
 	}{{true, "up"}, {false, "down"}, {true, "up"}} {
-		if err := publishUplink(directory, sample.up); err != nil {
+		uptime := strconv.Itoa(100+2*i) + ".00"
+		if _, err := publishUplink(directory, sample.up, uptime); err != nil {
 			t.Fatal(err)
 		}
 		path := filepath.Join(directory, "local")
@@ -214,8 +215,8 @@ func TestPublishUplinkReplacesReadableBootLocalSample(t *testing.T) {
 		if len(fields) != 2 || fields[0] != sample.want {
 			t.Fatalf("sample = %q", data)
 		}
-		if _, err := strconv.ParseFloat(fields[1], 64); err != nil {
-			t.Fatal(err)
+		if fields[1] != uptime {
+			t.Fatalf("sample timestamp = %q, want %q", fields[1], uptime)
 		}
 		info, err := os.Stat(path)
 		if err != nil || info.Mode().Perm() != 0644 {
@@ -227,25 +228,82 @@ func TestPublishUplinkReplacesReadableBootLocalSample(t *testing.T) {
 	}
 }
 
-func TestVIPFaultRequiresPositivePeerAndRecoversAfterThreeSamples(t *testing.T) {
-	current := 0
+func TestVIPFaultRequiresThreeFailuresAndPositivePeerAndRecoversAfterThreeSuccesses(t *testing.T) {
+	directory := t.TempDir()
+	path := filepath.Join(directory, "vip-fault")
 	for index, step := range []struct {
-		localUp, peerUp bool
-		want            int
+		localUp, peerUp, queryPeers bool
+		wantFailures, wantFault     int
 	}{
-		{false, false, 0}, // Whole-router outage preserves the existing election.
-		{false, true, 3},
-		{true, true, 2},
-		{false, true, 3}, // A bad sample resets admission.
-		{true, true, 2},
-		{true, false, 1},
-		{true, false, 0},
-		{false, true, 3},
-		{false, false, 0}, // The peer's last positive sample expired.
+		{true, true, false, 0, 0},
+		{false, true, false, 1, 0}, // Isolated loss with a healthy peer.
+		{true, true, false, 0, 0},
+		{false, true, false, 1, 0},
+		{false, true, false, 2, 0},
+		{false, false, true, 3, 0}, // Whole-router outage preserves the election.
+		{false, true, true, 3, 3},
+		{true, true, false, 0, 2},
+		{false, true, true, 1, 3}, // A miss resets an existing fault's recovery.
+		{true, true, false, 0, 2},
+		{true, false, false, 0, 1},
+		{true, false, false, 0, 0},
+		{false, true, false, 1, 0},
+		{false, true, false, 2, 0},
+		{false, true, true, 3, 3},
+		{false, false, true, 3, 0}, // The positive peer sample expired.
 	} {
-		current = nextVIPFault(current, step.localUp, step.peerUp)
-		if current != step.want {
-			t.Fatalf("step %d: fault = %d, want %d", index, current, step.want)
+		uptime := strconv.Itoa(100+2*index) + ".00"
+		failures, err := publishUplink(directory, step.localUp, uptime)
+		if err != nil || failures != step.wantFailures {
+			t.Fatalf("step %d: failures = %d, want %d (%v)", index, failures, step.wantFailures, err)
+		}
+		streak, err := os.ReadFile(filepath.Join(directory, "failures"))
+		if want := strconv.Itoa(step.wantFailures) + " " + uptime + "\n"; err != nil || string(streak) != want {
+			t.Fatalf("step %d: recorded failures = %q, want %q (%v)", index, streak, want, err)
+		}
+		queried := false
+		if err := publishVIPFault(path, step.localUp, failures, func() bool {
+			queried = true
+			return step.peerUp
+		}); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := os.ReadFile(path)
+		if want := strconv.Itoa(step.wantFault) + "\n"; err != nil || string(raw) != want || queried != step.queryPeers {
+			t.Fatalf("step %d: fault = %q, want %q; queried peers = %t, want %t (%v)", index, raw, want, queried, step.queryPeers, err)
+		}
+	}
+}
+
+func TestUplinkFailureStreakResetsOnInvalidOrStaleSample(t *testing.T) {
+	directory := t.TempDir()
+	for _, previous := range []string{"3 14.99\n", "3 20.01\n", "3 invalid\n", "9 18.00\n", "3 NaN\n"} {
+		if err := writeUplinkFile(directory, "failures", previous); err != nil {
+			t.Fatal(err)
+		}
+		failures, err := publishUplink(directory, false, "20.00")
+		if err != nil || failures != 1 {
+			t.Fatalf("previous sample %q: failures = %d, want 1 (%v)", previous, failures, err)
+		}
+	}
+}
+
+func TestUplinkPeersAcceptDistinctIPv4AddressesFromInventory(t *testing.T) {
+	if !validUplinkPeers([]string{"172.23.0.5", "172.23.0.8"}) {
+		t.Fatal("inventory peer addresses rejected")
+	}
+	for _, peers := range [][]string{
+		nil,
+		{"172.23.0.5"},
+		{"172.23.0.5", "172.23.0.5"},
+		{"172.23.0.5", "172.23.0.8", "172.23.0.9"},
+		{"172.23.0.5", "peer.invalid"},
+		{"172.23.0.5", "172.23.0.8:5443"},
+		{"172.23.0.5", "127.0.0.1"},
+		{"172.23.0.5", "::ffff:172.23.0.8"},
+	} {
+		if validUplinkPeers(peers) {
+			t.Fatalf("invalid peers accepted: %v", peers)
 		}
 	}
 }
