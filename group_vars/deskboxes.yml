@@ -34,6 +34,8 @@ desk_wifi_uplink_vip_tracking: true
 # Resident Rust daemons replace short Python timers (Task 55).
 desk_peer_arp_native_enabled: true
 desk_wifi_watch_native_enabled: true
+# Coordinated reboot after a Wi-Fi driver crash; max 3 per node per 24 h.
+desk_wifi_watch_recovery: true
 desk_dns_pull_daemon_enabled: true
 
 # Read-only overview at the shared management VIP; metadata stays in RAM.
