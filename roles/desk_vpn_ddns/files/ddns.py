@@ -1,9 +1,10 @@
 #!/usr/bin/python3
 """Owner-only bounded Cloudflare A update. Independent of VPN election health."""
-import ipaddress,json,os,re,ssl,subprocess,time,urllib.error,urllib.request
+import ipaddress,json,os,re,ssl,subprocess,time,urllib.error,urllib.parse,urllib.request
 from pathlib import Path
 HOST='vpn.huynm.dev';VIP='192.168.1.254';BASE='https://api.cloudflare.com/client/v4'
 MAX_BYTES=32768
+RETRY_BUDGET=25
 class Failure(Exception):pass
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):raise Failure('redirect_rejected')
@@ -55,17 +56,24 @@ def record(value,record_id):
     return value
 
 class Client:
-    def __init__(self,token):
-        self.token=token
+    # One retry per GET absorbs a single lost TLS handshake. The deadline keeps
+    # the worst case inside the unit's TimeoutStartSec=45.
+    def __init__(self,token,clock=time.monotonic,sleep=time.sleep):
+        self.token=token;self.clock=clock;self.sleep=sleep;self.deadline=clock()+RETRY_BUDGET
         self.opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect(),urllib.request.HTTPSHandler(context=ssl.create_default_context()))
+    def open(self,req):
+        with self.opener.open(req,timeout=5) as response:return response.read(MAX_BYTES+1)
     def request(self,url,body=None,cloud=False):
         headers={'User-Agent':'Desk-Cluster-DDNS/1'}
         if cloud:headers.update({'Authorization':'Bearer '+self.token,'Content-Type':'application/json'})
         req=urllib.request.Request(url,data=json.dumps(body).encode() if body is not None else None,headers=headers,method='PATCH' if body is not None else 'GET')
-        try:
-            with self.opener.open(req,timeout=5) as response:raw=response.read(MAX_BYTES+1)
-        except urllib.error.HTTPError as e:raise Failure('cloud_http_'+str(e.code) if cloud else 'public_ip_http') from None
-        except (OSError,urllib.error.URLError):raise Failure('network_unavailable') from None
+        source=urllib.parse.urlsplit(url).hostname
+        for attempt in (0,1):
+            try:raw=self.open(req);break
+            except urllib.error.HTTPError as e:raise Failure('cloud_http_'+str(e.code) if cloud else 'public_ip_http') from None
+            except (OSError,urllib.error.URLError):
+                if attempt or body is not None or self.deadline-self.clock()<7:raise Failure('network_unavailable:'+source) from None
+                self.sleep(1)
         if len(raw)>MAX_BYTES:raise Failure('response_oversize')
         if not cloud:return raw.decode('ascii').strip()
         value=json.loads(raw)

@@ -77,6 +77,29 @@ class DDNS(unittest.TestCase):
             self.assertIn('ownership_changed',str(out.call_args))
             self.assertFalse(any(call[1] for call in c.calls if isinstance(call,tuple)))
 
+    def test_get_retries_once_after_a_network_error(self):
+        c=d.Client('fixture_token_1234567890',clock=lambda:0,sleep=lambda _:None)
+        attempts=[OSError('reset'),b'8.8.8.8\n']
+        def opened(req):
+            r=attempts.pop(0)
+            if isinstance(r,Exception):raise r
+            return r
+        c.open=opened
+        self.assertEqual(c.request('https://api.ipify.org/'),'8.8.8.8');self.assertFalse(attempts)
+    def test_second_network_error_names_the_source(self):
+        c=d.Client('fixture_token_1234567890',clock=lambda:0,sleep=lambda _:None);calls=[]
+        def opened(req):calls.append(req);raise OSError('reset')
+        c.open=opened
+        with self.assertRaises(d.Failure) as e:c.request('https://checkip.amazonaws.com/')
+        self.assertEqual(str(e.exception),'network_unavailable:checkip.amazonaws.com');self.assertEqual(len(calls),2)
+    def test_patch_and_exhausted_budget_are_not_retried(self):
+        now=[0];c=d.Client('fixture_token_1234567890',clock=lambda:now[0],sleep=lambda _:None);calls=[]
+        def opened(req):calls.append(req);raise OSError('reset')
+        c.open=opened
+        with self.assertRaises(d.Failure):c.request(d.BASE+'/x',body={'content':'8.8.8.8'},cloud=True)
+        now[0]=25
+        with self.assertRaises(d.Failure):c.request('https://api.ipify.org/')
+        self.assertEqual(len(calls),2)
     def test_failure_never_outputs_token(self):
         with patch.object(d,'is_owner',return_value=True),patch.object(d,'load',side_effect=OSError(SECRET['api_token'])),patch('builtins.print') as out,patch.dict(d.os.environ,{'CREDENTIALS_DIRECTORY':'/fake'}):
             self.assertEqual(d.main(),1)
